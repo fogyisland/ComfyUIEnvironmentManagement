@@ -41,10 +41,10 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
     private bool _userHiddenConsole;
     private string _query = "";
     private ModelKind? _activeKindFilter;
-    // v0.6.22+:是否显示 NSFW/Mature 模型。默认 true(用户开启 marketplace 的预期就是看到所有内容,
-    // CivitAI API 已 nsfw=true 全部拉回);UI 提供 CheckBox 切换,filter 在 ApplyFilter 内做。
-    // 不影响 service 层(始终全量 fetch),只影响 _allModels → Models 投影。
-    private bool _includeNsfw = true;
+    // v1.0.0.x (2026-09-17):运行时 NSFW 实际状态 — 启动时从 Settings.EnableNsfwInMarketplace
+    // 初始化(默认 false,避免尴尬)。setter 在 settings 关时被 guard 拒绝写 true,UI 自动灰掉。
+    // 不持久化到 .inf(由 SettingsVM 的 EnableNsfwInMarketplace 负责),VM 只存运行时覆盖。
+    private bool _includeNsfw;
     private bool _isBusy;
     // v0.6.22 T6:source 单选 radio — 默认 CivitAI,切换自动重跑当前 query。
     private ModelSourceKind _activeSource = ModelSourceKind.CivitAi;
@@ -119,6 +119,11 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
         _settings = settings;
         _logger = logger;
         _settingsRepo = settingsRepo;
+        // v1.0.0.x (2026-09-17):从 settings 初始化 NSFW 开关 — settings 关闭时 _includeNsfw
+        // 起步就 false,UI checkbox 自动 unchecked。用户在 Settings 页改 settings 后再
+        // 下次重启或重新打开 view 时才生效(R4 决策:settings POCO 无 INPC,跨 VM 通知复杂)。
+        // 兼容测试 ctor 传 null settings:fallback 到 false(默认行为,不破坏既有 5 参测试)。
+        _includeNsfw = settings?.EnableNsfwInMarketplace ?? false;
 
         RefreshCommand = new RelayCommand(async _ => await RefreshAsync(), _ => !IsBusy);
         // v0.6.22 T6:SearchCommand — 复用 RefreshAsync 实现,语义 = "用当前输入 + 当前 source 重查"。
@@ -208,18 +213,46 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
     /// <see cref="RefreshAsync"/> 重 fetch(用户 2026-08-20 反馈
     /// "因为我们就需要完整的非NSFW数据" — 仅 post-filter 缓存拿的是旧 nsfw=true
     /// 拉回的子集,不是 source 全量 SFW 数据)。
+    ///
+    /// v1.0.0.x (2026-09-17) 改:derived getter pattern ——
+    /// 关闭 settings.EnableNsfwInMarketplace 时 getter 永远返 false,UI 自动 unchecked,
+    /// setter 拒绝写 true(避免"尴尬"场景)。用户在 Settings 勾选启用后,setter 走原逻辑。
+    /// 持久化由 SettingsVM.EnableNsfwInMarketplace 负责,VM 只存运行时覆盖(_includeNsfw)。
     /// </summary>
     public bool IncludeNsfw
     {
-        get => _includeNsfw;
+        // 兼容测试 ctor 传 null settings:fallback false(永远关 NSFW 跟测试场景无冲突)
+        get => _includeNsfw && (_settings?.EnableNsfwInMarketplace ?? false);
         set
         {
+            // settings 关 → 强制 false,不触发 refresh,提示用户先在 Settings 启用
+            if (!(_settings?.EnableNsfwInMarketplace ?? false))
+            {
+                OnPropertyChanged(); // 强制 UI 重新读 getter(回到 false)
+                return;
+            }
             if (_includeNsfw == value) return;
             _includeNsfw = value;
             OnPropertyChanged();
             _ = RefreshAsync();
         }
     }
+
+    /// <summary>
+    /// v1.0.0.x (2026-09-17):用户是否在 Settings 启用 NSFW 模型查询。
+    /// View 绑 IsEnabled — 关闭时 NSFW CheckBox 灰掉,鼠标 hover tooltip 提示先开 Settings。
+    /// 与 IncludeNsfw 区别:EnableNsfwInMarketplace 是「开关是否启用」(gating),
+    /// IncludeNsfw 是「当前 view 是否要显示」(runtime toggle)。Settings 关 → 两者都强制 false。
+    /// </summary>
+    public bool EnableNsfwInMarketplace => _settings?.EnableNsfwInMarketplace ?? false;
+
+    /// <summary>
+    /// v1.0.0.x (2026-09-17):NSFW checkbox IsEnabled 绑定的语义化别名。
+    /// 直接 return EnableNsfwInMarketplace — 让 XAML 名字更具语义(IsNsfwCheckboxEnabled 一看就懂
+    /// 是 checkbox 能否交互,EnableNsfwInMarketplace 偏向"是否启用这个 feature")。
+    /// 兼容测试 ctor 传 null settings:fallback false(checkbox 灰掉跟 tests 场景无冲突)。
+    /// </summary>
+    public bool IsNsfwCheckboxEnabled => _settings?.EnableNsfwInMarketplace ?? false;
 
     /// <summary>
     /// v0.6.22 T6:toolbar source 单选 radio — 默认 CivitAI,切换 radio 自动用当前 query

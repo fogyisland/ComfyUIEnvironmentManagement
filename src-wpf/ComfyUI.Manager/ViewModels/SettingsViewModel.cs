@@ -1062,6 +1062,21 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         set { _settings.DefaultModelsDirectory = value ?? ""; MarkDirty(nameof(DefaultModelsDirectory)); RaisePropertyChanged(); }
     }
 
+    // v1.0.0.x (2026-09-17):用户显式 gate NSFW 模型查询。关 = marketplace 不显示/不拉取 NSFW。
+    // 默认 false。ModelMarketplaceViewModel ctor 读这个字段初始化 _includeNsfw,
+    // 关闭时强制 setter 拒绝写 true + UI 灰掉。
+    public bool EnableNsfwInMarketplace
+    {
+        get => _settings.EnableNsfwInMarketplace;
+        set
+        {
+            if (_settings.EnableNsfwInMarketplace == value) return;
+            _settings.EnableNsfwInMarketplace = value;
+            MarkDirty(nameof(EnableNsfwInMarketplace));
+            RaisePropertyChanged();
+        }
+    }
+
     // v1.0.0.x (2026-09-05) feat/nodelist-directory:节点列表目录 ——
     // 含 custom-node-list.json 的根目录(递归扫描)。
     public string NodelistDirectory

@@ -71,6 +71,10 @@
          绑 UpdatedAt/PushedAt/FirstSeenAt/LastIngestedAt/FetchedAt 全走这个转换器,
          解析失败/null/空 → 原样输出(避免丢信息)。 -->
     <converters:IsoDateTimeConverter x:Key="IsoDateTimeConverter" />
+    <!-- v1.0.0.x (2026-09-17):ModelMarketplace kind chips 多选选中态 ——
+         values[0]=chip item, values[1]=VM.KindFilters 集合,
+         Equals 命中 → true。ConvertBack 不支持,见 CollectionContainsConverter.cs。 -->
+    <converters:CollectionContainsConverter x:Key="CollectionContains" />
 
     <!-- v1.0.0.x (2026-09-17) T47:ViewMode selector 用的 3 个 DataTemplate。
          DataType="{x:Type sys:Int32}" 不是 view 类 ——

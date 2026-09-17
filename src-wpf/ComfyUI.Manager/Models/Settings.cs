@@ -122,6 +122,14 @@ public class Settings
     [JsonPropertyName("local_models_filter")]
     public string LocalModelsFilter { get; set; } = "";
     /// <summary>
+    /// v1.0.0.x (2026-09-17):用户在 Settings 显式 gate NSFW 模型查询。
+    /// 关 = ModelMarketplace 不显示/不返回 NSFW 内容(避免尴尬场景,如有人路过看到 Mature 模型)。
+    /// 默认 false(关闭),用户必须显式勾选才能看 NSFW。ModelMarketplaceViewModel
+    /// 读这个字段强制 _includeNsfw getter 在关闭时永远返 false,UI 自动 unchecked。
+    /// </summary>
+    [JsonPropertyName("enable_nsfw_in_marketplace")]
+    public bool EnableNsfwInMarketplace { get; set; } = false;
+    /// <summary>
     /// v1.0.0.x (2026-08-29):Forge env 模型目录 per-type 覆盖(6 个 ComfyUI 风格
     /// 子目录:checkpoints / loras / vae / embeddings / hypernetworks / controlnet)。
     /// 任意字段非空 → <see cref="ProcessLauncher.BuildStartCommand"/> 把该
@@ -300,6 +308,7 @@ public class Settings
         // v1.0.0.x (2026-09-17) T46:LocalModelsView 搜索框持久化字段 —
         // 应用关闭重开,SettingsViewModel.SaveCommand 镜像后 user leaves 应用也能还原。
         target.LocalModelsFilter = source.LocalModelsFilter;
+        target.EnableNsfwInMarketplace = source.EnableNsfwInMarketplace;
         // v1.0.0.x:ForgePaths 子对象 — 6 个 nullable string 字段就地复制
         // (sub-object 引用共享,逐字段写更明确)。
         target.ForgePaths.CheckpointsDir = source.ForgePaths.CheckpointsDir;

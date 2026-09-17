@@ -10,6 +10,98 @@
              d:DataContext="{d:DesignInstance Type=vm:ModelMarketplaceViewModel}"
              Background="{DynamicResource BackgroundBrush}">
   <!--
+    v1.0.0.x (2026-09-17):4 类 chip 选中态统一 3D 风格(灰色 + 描边),不再用 PrimaryBrush 实色块。
+    kind chips 多选用 CollectionContainsConverter(items[0]=chip item,items[1]=VM.KindFilters 集合);
+    sort/period/baseModel 单选仍用 EnumEqualsMultiConverter。
+    MarketplaceChipToggleStyle 提供选中态 Setter(MultiBinding -> bool -> DataTrigger.Value=True),
+    4 类 chip 都 BasedOn={StaticResource MarketplaceChipToggleStyle} + 各自 MultiBinding。
+
+    用户 2026-09-17 反馈"选中的按钮依然是黑色,和其他一样 也是3D 样式就好了"。
+    镜像 LocalModelsView 的 KindChipRadioStyle line 29-62 视觉:
+    Background=SurfaceVariantBrush + BorderBrush=OutlineBrush + Foreground=OnSurfaceBrush。
+  -->
+  <UserControl.Resources>
+    <!-- v1.0.0.x (2026-09-17):4 类 chip 选中态统一 3D 风格 ——
+         镜像 LocalModelsView.xaml line 29-62 KindChipRadioStyle。
+         Background=SurfaceVariantBrush + BorderBrush=OutlineBrush + Foreground=OnSurfaceBrush。
+         取消 PrimaryBrush 实色块(用户反馈"选中的按钮依然是黑色")。
+         4 个具体 Style(单选 vs 多选,EnumEqualsMultiConverter vs CollectionContainsConverter)
+         各自承担一个 chip group 的选中态判定 ——
+         因为 MultiBinding 必须在 DataTrigger.Binding 内嵌,不能提取共用。-->
+    <Style x:Key="MarketplaceKindChipStyle" TargetType="ToggleButton"
+           BasedOn="{StaticResource {x:Type ToggleButton}}">
+      <Style.Triggers>
+        <DataTrigger Value="True">
+          <DataTrigger.Binding>
+            <MultiBinding Converter="{StaticResource CollectionContains}">
+              <Binding />
+              <Binding Path="DataContext.KindFilters"
+                         RelativeSource="{RelativeSource AncestorType=UserControl}" />
+            </MultiBinding>
+          </DataTrigger.Binding>
+          <Setter Property="Background" Value="{DynamicResource SurfaceVariantBrush}" />
+          <Setter Property="BorderBrush" Value="{DynamicResource OutlineBrush}" />
+          <Setter Property="BorderThickness" Value="1" />
+          <Setter Property="Foreground" Value="{DynamicResource OnSurfaceBrush}" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="MarketplaceSortChipStyle" TargetType="ToggleButton"
+           BasedOn="{StaticResource {x:Type ToggleButton}}">
+      <Style.Triggers>
+        <DataTrigger Value="True">
+          <DataTrigger.Binding>
+            <MultiBinding Converter="{StaticResource EnumEqualsMultiConverter}">
+              <Binding />
+              <Binding Path="DataContext.ActiveSort"
+                         RelativeSource="{RelativeSource AncestorType=UserControl}" />
+            </MultiBinding>
+          </DataTrigger.Binding>
+          <Setter Property="Background" Value="{DynamicResource SurfaceVariantBrush}" />
+          <Setter Property="BorderBrush" Value="{DynamicResource OutlineBrush}" />
+          <Setter Property="BorderThickness" Value="1" />
+          <Setter Property="Foreground" Value="{DynamicResource OnSurfaceBrush}" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="MarketplacePeriodChipStyle" TargetType="ToggleButton"
+           BasedOn="{StaticResource {x:Type ToggleButton}}">
+      <Style.Triggers>
+        <DataTrigger Value="True">
+          <DataTrigger.Binding>
+            <MultiBinding Converter="{StaticResource EnumEqualsMultiConverter}">
+              <Binding />
+              <Binding Path="DataContext.ActivePeriod"
+                         RelativeSource="{RelativeSource AncestorType=UserControl}" />
+            </MultiBinding>
+          </DataTrigger.Binding>
+          <Setter Property="Background" Value="{DynamicResource SurfaceVariantBrush}" />
+          <Setter Property="BorderBrush" Value="{DynamicResource OutlineBrush}" />
+          <Setter Property="BorderThickness" Value="1" />
+          <Setter Property="Foreground" Value="{DynamicResource OnSurfaceBrush}" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="MarketplaceBaseModelChipStyle" TargetType="ToggleButton"
+           BasedOn="{StaticResource {x:Type ToggleButton}}">
+      <Style.Triggers>
+        <DataTrigger Value="True">
+          <DataTrigger.Binding>
+            <MultiBinding Converter="{StaticResource EnumEqualsMultiConverter}">
+              <Binding />
+              <Binding Path="DataContext.ActiveBaseModel"
+                         RelativeSource="{RelativeSource AncestorType=UserControl}" />
+            </MultiBinding>
+          </DataTrigger.Binding>
+          <Setter Property="Background" Value="{DynamicResource SurfaceVariantBrush}" />
+          <Setter Property="BorderBrush" Value="{DynamicResource OutlineBrush}" />
+          <Setter Property="BorderThickness" Value="1" />
+          <Setter Property="Foreground" Value="{DynamicResource OnSurfaceBrush}" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+  </UserControl.Resources>
+  <!--
     v0.6.20 T8:模型市场 view — 镜像 v0.6.19 WorkflowMarketplaceView toolbar / filter chips /
     card grid / console 4-row 布局,卡片内容 = ModelEntry (title + Kind badge pill +
     NsfwKind badge pill + per-version CheckBox 多选)。
@@ -144,16 +236,21 @@
           <DataTemplate>
             <ToggleButton x:Name="KindChip" Content="{Binding}" Margin="2" Padding="8,4"
                           Tag="{Binding}"
+                          Style="{StaticResource MarketplaceKindChipStyle}"
                           Click="OnKindChipClicked" />
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
       <!-- v0.6.22+:NSFW 过滤 CheckBox — 默认勾选(显示全部),取消勾选 = 只显示 SFW。
-           位置在 kind chips 末尾之后(分隔 8px margin),跟 source radio 区分开。-->
+           位置在 kind chips 末尾之后(分隔 8px margin),跟 source radio 区分开。
+           v1.0.0.x (2026-09-17):IsEnabled 绑 IsNsfwCheckboxEnabled — Settings 关 NSFW 时灰掉,
+           tooltip 提示先去 Settings 启用(避免尴尬)。VM IncludeNsfw getter 在 settings 关时
+           永远返 false,UI 自动 unchecked,setter 拒绝写 true。-->
       <CheckBox Content="显示 NSFW"
                 IsChecked="{Binding IncludeNsfw}"
+                IsEnabled="{Binding IsNsfwCheckboxEnabled}"
                 Margin="12,0,0,0" VerticalAlignment="Center"
-                ToolTip="取消勾选只显示 SFW 模型(Mature/NSFW 隐藏)" />
+                ToolTip="取消勾选只显示 SFW 模型(Mature/NSFW 隐藏)。需先在「设置」启用 NSFW 查询才能切换此项" />
     </DockPanel>
 
     <!-- v0.6.22+:Sort + Period filter row — CivitAI API 参数(用户 2026-08-20 反馈
@@ -174,26 +271,8 @@
           <DataTemplate>
             <ToggleButton x:Name="SortChip" Content="{Binding}" Margin="2" Padding="8,4"
                           Tag="{Binding}"
-                          Click="OnSortChipClicked">
-              <ToggleButton.Style>
-                <Style TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
-                  <Style.Triggers>
-                    <DataTrigger Value="True">
-                      <DataTrigger.Binding>
-                        <MultiBinding Converter="{StaticResource EnumEqualsMultiConverter}">
-                          <Binding />
-                          <Binding Path="DataContext.ActiveSort"
-                          RelativeSource="{RelativeSource AncestorType=UserControl}" />
-                        </MultiBinding>
-                      </DataTrigger.Binding>
-                      <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
-                      <Setter Property="Foreground" Value="White" />
-                      <Setter Property="FontWeight" Value="Bold" />
-                    </DataTrigger>
-                  </Style.Triggers>
-                </Style>
-              </ToggleButton.Style>
-            </ToggleButton>
+                          Style="{StaticResource MarketplaceSortChipStyle}"
+                          Click="OnSortChipClicked" />
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
@@ -206,26 +285,8 @@
           <DataTemplate>
             <ToggleButton x:Name="PeriodChip" Content="{Binding}" Margin="2" Padding="8,4"
                           Tag="{Binding}"
-                          Click="OnPeriodChipClicked">
-              <ToggleButton.Style>
-                <Style TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
-                  <Style.Triggers>
-                    <DataTrigger Value="True">
-                      <DataTrigger.Binding>
-                        <MultiBinding Converter="{StaticResource EnumEqualsMultiConverter}">
-                          <Binding />
-                          <Binding Path="DataContext.ActivePeriod"
-                          RelativeSource="{RelativeSource AncestorType=UserControl}" />
-                        </MultiBinding>
-                      </DataTrigger.Binding>
-                      <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
-                      <Setter Property="Foreground" Value="White" />
-                      <Setter Property="FontWeight" Value="Bold" />
-                    </DataTrigger>
-                  </Style.Triggers>
-                </Style>
-              </ToggleButton.Style>
-            </ToggleButton>
+                          Style="{StaticResource MarketplacePeriodChipStyle}"
+                          Click="OnPeriodChipClicked" />
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
@@ -250,26 +311,8 @@
           <DataTemplate>
             <ToggleButton x:Name="BaseModelChip" Content="{Binding}" Margin="2" Padding="8,4"
                           Tag="{Binding}"
-                          Click="OnBaseModelChipClicked">
-              <ToggleButton.Style>
-                <Style TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
-                  <Style.Triggers>
-                    <DataTrigger Value="True">
-                      <DataTrigger.Binding>
-                        <MultiBinding Converter="{StaticResource EnumEqualsMultiConverter}">
-                          <Binding />
-                          <Binding Path="DataContext.ActiveBaseModel"
-                          RelativeSource="{RelativeSource AncestorType=UserControl}" />
-                        </MultiBinding>
-                      </DataTrigger.Binding>
-                      <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
-                      <Setter Property="Foreground" Value="White" />
-                      <Setter Property="FontWeight" Value="Bold" />
-                    </DataTrigger>
-                  </Style.Triggers>
-                </Style>
-              </ToggleButton.Style>
-            </ToggleButton>
+                          Style="{StaticResource MarketplaceBaseModelChipStyle}"
+                          Click="OnBaseModelChipClicked" />
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
