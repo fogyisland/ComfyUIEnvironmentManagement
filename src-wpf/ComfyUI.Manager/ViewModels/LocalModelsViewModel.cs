@@ -245,8 +245,28 @@ public sealed class LocalModelsViewModel : INotifyPropertyChanged
 
                 var rows = await Task.Run(() => _scanner.Scan(dir)).ConfigureAwait(true);
                 _streamedRaw.Clear();
-                foreach (var r in rows) _streamedRaw.Add(r);
-                RebuildCardsAndChips();
+                // v1.0.0.x (2026-09-18):按 kind 分批 flush 到 UI ——
+                // 用户反馈"数据没有依次写入",根因不是 scanner 慢(speedup 已修),
+                // 而是 192 个文件一次性 RebuildCardsAndChips → FilteredModels 192 次
+                // CollectionChanged → WPF 布局 starv → 视觉"瞬间空白→突然全部"。
+                // 按 kind 切批:每收完一个 kind 的文件就 RebuildCardsAndChips 一次,
+                // 用户看到 kind chip + 该 kind cards 逐步出现。
+                if (rows.Count > 0)
+                {
+                    var sw2 = System.Diagnostics.Stopwatch.StartNew();
+                    var byKind = rows.GroupBy(r => r.Kind).OrderBy(g => g.Key.ToString());
+                    foreach (var group in byKind)
+                    {
+                        foreach (var r in group) _streamedRaw.Add(r);
+                        RebuildCardsAndChips();
+                    }
+                    _logger?.Info("local-models",
+                        $"[scan] streamed {rows.Count} files in {byKind.Count()} kind batches, ui-flush {(int)sw2.ElapsedMilliseconds} ms");
+                }
+                else
+                {
+                    RebuildCardsAndChips();
+                }
                 EmptyMessage = _allCards.Count == 0 ? "暂无已下载模型" : null;
                 _logger?.Info("local-models",
                     $"[scan] 完成,枚举到 {rows.Count} 个文件,耗时 {(int)sw.ElapsedMilliseconds} ms");
