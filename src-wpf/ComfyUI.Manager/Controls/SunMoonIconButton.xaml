@@ -11,8 +11,11 @@
                   Style="{StaticResource SunMoonIconButtonStyle}">
         <Viewbox Width="20" Height="20">
             <Grid Width="24" Height="24">
-                <!-- 太阳(IsChecked=true → 当前是 Light) -->
-                <Path Fill="{DynamicResource OnSurfaceBrush}"
+                <!-- v1.0.0.x (2026-09-18):用户反馈「右上角的黄色小太阳又变成了黑色小太阳」——
+                     太阳 Path 不再用 OnSurfaceBrush(随主题变成纯黑/纯白看不出"太阳"语义),
+                     改成固定 amber #FFB300(跟 Dark palette WarningColor 同值,跨 Light/Dark 一致)。
+                     月亮仍绑 OnSurfaceBrush(随主题切换暗/亮),符合"太阳暖色 + 月亮中性色"的视觉语义。 -->
+                <Path Fill="#FFB300"
                       Data="M12,4 a8,8 0 1,0 0,16 a8,8 0 1,0 0,-16 Z M12,2 v3 M12,19 v3 M2,12 h3 M19,12 h3 M4.5,4.5 l2,2 M17.5,17.5 l2,2 M4.5,19.5 l2,-2 M17.5,6.5 l2,-2"
                       Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}}" />
                 <!-- 月亮(IsChecked=false → 当前是 Dark) -->
