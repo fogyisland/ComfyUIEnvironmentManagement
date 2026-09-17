@@ -922,11 +922,16 @@ public partial class App : Application
         // 现在加 2 个 dev 仓库专用 marker: assets/(项目 logo 资源,只 dev 有) + build_release.ps1(脚本)。
         // staging D:\ToolDevelop\ComfyUI\release\staging\ComfyUIManagement 没这两个,
         // → fallback exeDir = projectRoot 正确。
+        // v1.0.0.x (2026-09-18) bug fix:把 marker 从 build_release.ps1 改成 pyproject.toml —
+        // 实际仓库根只有 poetry 项目 pyproject.toml + src/ + tests/ + assets/,没有 build_release.ps1。
+        // 老 marker 永不命中 → ResolveDevProjectRoot 永远 fallback 到 exeDir = bin/Debug/net8.0-windows,
+        // → LocalDataPaths 用 bin 路径 → settings.inf / state.db / localnodes 全在 bin 下污染,
+        // 每次 build 清空 user data。改用 pyproject.toml(poetry 唯一 marker,staging 不会有)同样区分。
         for (var i = 0; i < 8 && !string.IsNullOrEmpty(probe); i++)
         {
             if (Directory.Exists(Path.Combine(probe, "src-wpf"))
                 && Directory.Exists(Path.Combine(probe, "assets"))
-                && File.Exists(Path.Combine(probe, "build_release.ps1")))
+                && File.Exists(Path.Combine(probe, "pyproject.toml")))
             {
                 return probe.TrimEnd('\\');
             }

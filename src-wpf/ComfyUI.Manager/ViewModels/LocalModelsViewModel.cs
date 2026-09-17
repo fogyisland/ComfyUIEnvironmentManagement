@@ -254,14 +254,14 @@ public sealed class LocalModelsViewModel : INotifyPropertyChanged
                 if (rows.Count > 0)
                 {
                     var sw2 = System.Diagnostics.Stopwatch.StartNew();
-                    var byKind = rows.GroupBy(r => r.Kind).OrderBy(g => g.Key.ToString());
+                    var byKind = rows.GroupBy(r => r.Kind).OrderBy(g => g.Key.ToString()).ToList();
                     foreach (var group in byKind)
                     {
                         foreach (var r in group) _streamedRaw.Add(r);
                         RebuildCardsAndChips();
                     }
                     _logger?.Info("local-models",
-                        $"[scan] streamed {rows.Count} files in {byKind.Count()} kind batches, ui-flush {(int)sw2.ElapsedMilliseconds} ms");
+                        $"[scan] streamed {rows.Count} files in {byKind.Count} kind batches, ui-flush {(int)sw2.ElapsedMilliseconds} ms");
                 }
                 else
                 {

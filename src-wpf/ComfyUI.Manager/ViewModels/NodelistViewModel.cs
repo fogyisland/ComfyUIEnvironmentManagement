@@ -38,6 +38,7 @@ public sealed class NodelistViewModel : ViewModelBase
     private readonly NodelistRepository _repo;
     private readonly string _defaultDirectory;  // <projectRoot>/nodelist,VM 永远有 fallback 路径
     private readonly Action<string>? _onConfiguredDirectoryChanged;  // 把有效路径写回 Settings
+    private readonly AppLogger? _logger;  // v1.0.0.x (2026-09-18):ctor ReloadAsync 失败日志
 
     // v1.0.0.x (2026-09-15) T43g+user:详情 Action Bar 三个按钮依赖的 service。
     // 全 nullable 保留向后兼容(测试 ctor / 早期 caller 不传),App.xaml.cs 总是传。
@@ -324,6 +325,8 @@ public sealed class NodelistViewModel : ViewModelBase
         // Settings 的 NodelistServerUrl/NodelistApiToken 不再直接走(只作 .inf 镜像)。
         // sourceConfig 由 MainViewModel 注入,caller 先设 Host/Token 也可(向后兼容)。
         NodelistSourceConfigRepository? sourceConfig = null,
+        // v1.0.0.x (2026-09-18):ctor ReloadAsync 失败日志。可空保留向后兼容。
+        AppLogger? logger = null,
         // v1.0.0.x (2026-09-15) T43g+user 「顶部 header + action bar」:
         // BrowserLauncher —— 详情「🌐 浏览器打开」按钮走 OpenWithChromeFallback 统一入口。
         IBrowserLauncher? browserLauncher = null,
@@ -347,6 +350,7 @@ public sealed class NodelistViewModel : ViewModelBase
         _defaultDirectory = defaultDirectory;
         _onConfiguredDirectoryChanged = onConfiguredDirectoryChanged;
         _sourceConfig = sourceConfig;
+        _logger = logger;
         _browserLauncher = browserLauncher;
         _envRepo = envRepo;
         _nodeOps = nodeOps;
@@ -401,6 +405,21 @@ public sealed class NodelistViewModel : ViewModelBase
         ShowRawJsonCommand = new RelayCommand(
             _ => ShowRawJsonDialog(),
             _ => SelectedDetails.FirstOrDefault()?.RawJson is { Length: > 0 });
+
+        // v1.0.0.x (2026-09-18):VM ctor 自动 fire ReloadAsync —— SQLite nodelist_entries
+        // → Entries + CurrentPageItems。用户切到节点 view 立即看到已有数据(不需手动点刷新)。
+        // LocalModels VM 早走「placeholder 提示手动刷新」模式,但 Nodelist 用户反馈
+        // 「节点为空」是因为 MainViewModel 切过来只 fire EnsureSeededAsync(download+ingest)
+        // 不 reload → 已有 entry 不显示。SQLite 读很快,fire-and-forget 安全。
+        _ = Task.Run(async () =>
+        {
+            try { await ReloadAsync(); }
+            catch (Exception ex)
+            {
+                StatusText = $"加载节点列表失败:{ex.Message}";
+                _logger?.Warn("nodelist", $"ctor ReloadAsync failed: {ex.Message}");
+            }
+        });
     }
 
     private readonly NodelistSourceConfigRepository? _sourceConfig;
