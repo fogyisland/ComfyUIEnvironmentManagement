@@ -71,26 +71,6 @@
          绑 UpdatedAt/PushedAt/FirstSeenAt/LastIngestedAt/FetchedAt 全走这个转换器,
          解析失败/null/空 → 原样输出(避免丢信息)。 -->
     <converters:IsoDateTimeConverter x:Key="IsoDateTimeConverter" />
-    <!-- v1.0.0 T11:LocalModelCard.Source(string) == "Local" → 显示 [查询 CivitAI] 按钮。
-         EnumEqualsVisibilityConverter 要求 enum 类型,Source 是 scanner 来的字符串 ——
-         写专门的 string 版本。ConvertBack 走 Binding.DoNothing(OneWay)。 -->
-    <views:CardSourceVisibilityConverter x:Key="CardSourceVisibility" />
-    <!-- v1.0.0 T13-7:本地模型卡片右下角 status dot — MatchedDetail 非 null → 绿 / null → 灰 -->
-    <views:MatchStatusToBrushConverter x:Key="MatchStatusToBrush" />
-    <!-- v1.0.0 T13-7:本地模型卡片右下角 status dot tooltip — MatchSource enum → 人话 -->
-    <views:MatchSourceToTooltipConverter x:Key="MatchSourceToTooltip" />
-    <!-- v1.0.0.x:卡片 visual selection — (card instance) ReferenceEquals (VM.SelectedCard) → bool
-         → DataTrigger 切 border 视觉态。卡片 click → SelectedCard = card(单击卡片选中)。
-         toolbar「🔎 CivitAI 查询」按钮 IsEnabled 走 IsLookupEnabledForSelectedCard(VM 侧守卫),
-         XAML 视觉态独立于此 converter。 -->
-    <views:ReferenceEqualsMultiConverter x:Key="ReferenceEquals" />
-    <!-- v1.0.0.x (2026-09-17) T46i.2:多 binding fallback — 返回第一个非空非 null 的 string。
-         LocalModelsView card Title 优先 MatchedDetail.Title(Civitai 查到的),fallback scanner Title。
-         同样适用于 BaseModel / Username — 没 MatchedDetail 时整行 Visibility=Collapsed 不显示。 -->
-    <converters:FallbackStringMultiConverter x:Key="FallbackString" />
-    <!-- v1.0.0.x (2026-09-17) T47:true → Visible / false → Collapsed。
-         用于 3 视图 UserControl(CardsView / ThumbnailsView)的 Star 角标 Visibility 绑定。 -->
-    <converters:BoolToVisibilityConverter x:Key="BoolToVis" />
 
     <!-- v1.0.0.x (2026-09-17) T47:ViewMode selector 用的 3 个 DataTemplate。
          DataType="{x:Type sys:Int32}" 不是 view 类 ——

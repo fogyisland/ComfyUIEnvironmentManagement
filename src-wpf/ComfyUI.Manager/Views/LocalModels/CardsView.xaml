@@ -13,20 +13,14 @@
                         ContextMenu="{StaticResource LocalModelCardContextMenu}">
                     <Grid>
                         <StackPanel Width="200">
-                            <!-- 标题 / 类型 / 大小 / hash 跟现有 LocalModelsView.xaml 完全一致 -->
+                            <!-- v1.0.0.x (2026-09-17) T48:strip 到 file-list-only — 删 Hash。
+                                 留 Title / Kind / Source 给用户看模型基本元数据;Hash 链
+                                 (LocalModelOperations / CivitaiMatcherOrchestrator)整链下线。 -->
                             <TextBlock Text="{Binding DisplayTitle}" FontWeight="Bold"
                                        TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{Binding Kind}" />
                             <TextBlock Text="{Binding Source}" />
-                            <TextBlock Text="{Binding Hash}" FontFamily="Consolas" />
                         </StackPanel>
-                        <!-- Star 角标 -->
-                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4"
-                                Background="#80000000" CornerRadius="8" Padding="4"
-                                IsHitTestVisible="False"
-                                Visibility="{Binding IsStarred, Converter={StaticResource BoolToVis}}">
-                            <TextBlock Text="⭐" Foreground="Gold" FontSize="14" />
-                        </Border>
                     </Grid>
                 </Border>
             </DataTemplate>

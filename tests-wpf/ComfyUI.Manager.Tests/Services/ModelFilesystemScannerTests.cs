@@ -1,14 +1,15 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using ComfyUI.Manager.Models;
 using ComfyUI.Manager.Services;
 using Xunit;
 
 namespace ComfyUI.Manager.Tests.Services;
 
+/// <summary>v1.0.0.x (2026-09-17) T48:rewrite ModelFilesystemScanner tests to new <c>Scan()</c> API.
+/// meta.json sidecar 整链已被 T48 task 1 删除。本文件改用 Scan() API + 父目录 kind 白名单
+/// (无 meta.json 依赖)+ preview sibling scan (spec §12.2 硬约束)。</summary>
 public class ModelFilesystemScannerTests : IDisposable
 {
     private readonly string _tmp;
@@ -41,193 +42,259 @@ public class ModelFilesystemScannerTests : IDisposable
     }
 
     [Fact]
-    public void Scan_OneVersionFolder_ReturnsOneEntry()
+    public void Scan_NullOrWhitespace_ReturnsEmpty()
+    {
+        var scanner = new ModelFilesystemScanner();
+        Assert.Empty(scanner.Scan(null!));
+        Assert.Empty(scanner.Scan(""));
+        Assert.Empty(scanner.Scan("   "));
+    }
+
+    [Fact]
+    public void Scan_OneKindOneFile_ReturnsOneRow()
     {
         var kindDir = Path.Combine(_tmp, "checkpoints");
-        var verDir = Path.Combine(kindDir, "realistic-vision-12345678");
-        var versionDir = Path.Combine(verDir, "v50-fp16-87654321");
-        Directory.CreateDirectory(versionDir);
-        File.WriteAllText(Path.Combine(versionDir, "model.safetensors"), "fake");
-        File.WriteAllText(Path.Combine(versionDir, "meta.json"),
-            JsonSerializer.Serialize(new ModelMetaSidecar
-            {
-                Title = "Realistic Vision v5.0",
-                Kind = ModelKind.Checkpoint,
-                Source = "civitai",
-                SourceId = "12345",
-                SourceVersionId = "87654321",
-                SourceUrl = "https://civitai.com/models/12345",
-                PrimaryFilename = "model.safetensors",
-                SizeBytes = 6789012345,
-                NsfwLevel = 0,
-                DownloadedAt = DateTime.UtcNow,
-            }));
+        Directory.CreateDirectory(kindDir);
+        File.WriteAllText(Path.Combine(kindDir, "modela.safetensors"), "fake");
 
         var scanner = new ModelFilesystemScanner();
         var result = scanner.Scan(_tmp);
 
         Assert.Single(result);
-        Assert.Equal("v50-fp16-87654321", result[0].SubfolderName);
-        Assert.Equal(ModelKind.Checkpoint, result[0].Kind);
-        Assert.Equal("12345", result[0].SourceId);
-        Assert.Equal("87654321", result[0].SourceVersionId);
+        var r = result[0];
+        Assert.Equal("checkpoints", r.SubfolderName);
+        Assert.Equal("Local", r.Source);
+        Assert.Equal(ModelKind.Checkpoint, r.Kind);
+        Assert.Equal("local:checkpoints/modela", r.SourceId);
+        Assert.Equal("Modela", r.Title);
     }
 
     [Fact]
-    public void Scan_MultipleKindsAndVersions_ReturnsAll()
+    public void Scan_MultipleKinds_ReturnsAll()
     {
-        // checkpoints / realistic-vision-12345678 / v50-fp16-87654321 / meta.json
-        CreateVersion("checkpoints", "realistic-vision-12345678", "v50-fp16-87654321", "Realistic Vision");
-        CreateVersion("checkpoints", "realistic-vision-12345678", "v51-fp32-11223344", "Realistic Vision");
-        CreateVersion("loras", "detail-totaling-23456789", "v1-99887766", "Detail Totaling");
+        CreateFlatFile("checkpoints", "modela.safetensors");
+        CreateFlatFile("loras", "lorab.safetensors");
+        CreateFlatFile("vae", "vaec.safetensors");
+        CreateFlatFile("controlnet", "cn.safetensors");
+        CreateFlatFile("unet", "unet.safetensors");
 
         var scanner = new ModelFilesystemScanner();
         var result = scanner.Scan(_tmp);
 
-        Assert.Equal(3, result.Count);
-        Assert.Contains(result, r => r.SubfolderName == "v50-fp16-87654321");
-        Assert.Contains(result, r => r.SubfolderName == "v51-fp32-11223344");
-        Assert.Contains(result, r => r.SubfolderName == "v1-99887766");
+        Assert.Equal(5, result.Count);
+        Assert.All(result, r => Assert.Equal("Local", r.Source));
+        Assert.Contains(result, r => r.Kind == ModelKind.Checkpoint);
+        Assert.Contains(result, r => r.Kind == ModelKind.LORA);
+        Assert.Contains(result, r => r.Kind == ModelKind.VAE);
+        Assert.Contains(result, r => r.Kind == ModelKind.Controlnet);
+        Assert.Contains(result, r => r.Kind == ModelKind.Diffusers);
     }
 
     [Fact]
-    public void Scan_VersionFolderMissingMetaJson_SkippedWithWarn()
+    public void Scan_OnlyAllowedKinds_SkipsOtherDirs()
+    {
+        // spec §12.1:only checkpoint / controlnet / vae / lora / unet directories scanned
+        // (case-insensitive + singular/plural)
+        Directory.CreateDirectory(Path.Combine(_tmp, "checkpoint"));        // OK
+        Directory.CreateDirectory(Path.Combine(_tmp, "loras"));             // OK
+        Directory.CreateDirectory(Path.Combine(_tmp, "VAE"));               // OK (case-insensitive)
+        Directory.CreateDirectory(Path.Combine(_tmp, "embeddings"));        // SKIP (not whitelisted)
+        Directory.CreateDirectory(Path.Combine(_tmp, "ipadapter"));         // SKIP
+        Directory.CreateDirectory(Path.Combine(_tmp, "diffusion_models"));  // SKIP
+        Directory.CreateDirectory(Path.Combine(_tmp, "unet"));               // OK
+
+        File.WriteAllBytes(Path.Combine(_tmp, "checkpoint", "a.safetensors"), new byte[10]);
+        File.WriteAllBytes(Path.Combine(_tmp, "loras", "b.safetensors"), new byte[10]);
+        File.WriteAllBytes(Path.Combine(_tmp, "VAE", "c.safetensors"), new byte[10]);
+        File.WriteAllBytes(Path.Combine(_tmp, "embeddings", "d.safetensors"), new byte[10]);
+        File.WriteAllBytes(Path.Combine(_tmp, "ipadapter", "e.safetensors"), new byte[10]);
+        File.WriteAllBytes(Path.Combine(_tmp, "diffusion_models", "f.safetensors"), new byte[10]);
+        File.WriteAllBytes(Path.Combine(_tmp, "unet", "g.safetensors"), new byte[10]);
+
+        var scanner = new ModelFilesystemScanner();
+        var rows = scanner.Scan(_tmp);
+
+        Assert.Equal(4, rows.Count);  // checkpoint/loras/VAE/unet
+        Assert.Contains(rows, r => r.SubfolderName.Equals("checkpoint", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(rows, r => r.SubfolderName.Equals("loras", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(rows, r => r.SubfolderName.Equals("VAE", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(rows, r => r.SubfolderName.Equals("unet", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Scan_FlatLayout_PicksTopLevelFiles()
+    {
+        Directory.CreateDirectory(Path.Combine(_tmp, "checkpoint"));
+        File.WriteAllBytes(Path.Combine(_tmp, "checkpoint", "x.safetensors"), new byte[10]);
+        File.WriteAllBytes(Path.Combine(_tmp, "checkpoint", "y.ckpt"), new byte[10]);
+
+        var scanner = new ModelFilesystemScanner();
+        var rows = scanner.Scan(_tmp);
+
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.Equal("checkpoint", r.SubfolderName));
+        Assert.All(rows, r => Assert.Equal(ModelKind.Checkpoint, r.Kind));
+    }
+
+    [Fact]
+    public void Scan_KindComesFromParentDirOnly_NotFromMetadata()
+    {
+        // spec §12.1:Kind = 父目录 kind 名,与 file 内容 / 子目录 / CivitAI 无关
+        Directory.CreateDirectory(Path.Combine(_tmp, "lora"));
+        // 即使 lora 目录里有 model_index.json (Diffusers 标识),Kind 仍 = Lora
+        var modelDir = Path.Combine(_tmp, "lora", "fakemodel");
+        Directory.CreateDirectory(modelDir);
+        File.WriteAllText(Path.Combine(modelDir, "model_index.json"), "{}");
+        File.WriteAllBytes(Path.Combine(modelDir, "x.safetensors"), new byte[10]);
+
+        var scanner = new ModelFilesystemScanner();
+        var rows = scanner.Scan(_tmp);
+
+        // lora/fakemodel 有 model_index.json → BuildDirModel → 1 个 row,Kind = Lora(父目录)
+        Assert.Single(rows);
+        Assert.Equal(ModelKind.LORA, rows[0].Kind);
+        Assert.Equal("lora", rows[0].SubfolderName);
+    }
+
+    [Fact]
+    public void Scan_PreviewSibling_PngFound()
+    {
+        // spec §12.2:preview 必须就地找 sibling .png/.jpg/.jpeg
+        var kindDir = Path.Combine(_tmp, "checkpoint");
+        Directory.CreateDirectory(kindDir);
+        File.WriteAllBytes(Path.Combine(kindDir, "model.safetensors"), new byte[10]);
+        File.WriteAllBytes(Path.Combine(kindDir, "model.png"), new byte[] { 0x89 });
+
+        var scanner = new ModelFilesystemScanner();
+        var rows = scanner.Scan(_tmp);
+
+        Assert.Single(rows);
+        Assert.NotNull(rows[0].PreviewImagePath);
+        Assert.Equal(Path.Combine(kindDir, "model.png"), rows[0].PreviewImagePath);
+    }
+
+    [Fact]
+    public void Scan_PreviewSibling_JpgAccepted()
+    {
+        var kindDir = Path.Combine(_tmp, "lora");
+        Directory.CreateDirectory(kindDir);
+        File.WriteAllBytes(Path.Combine(kindDir, "model.safetensors"), new byte[10]);
+        File.WriteAllBytes(Path.Combine(kindDir, "model.jpg"), new byte[] { 0xFF });
+
+        var scanner = new ModelFilesystemScanner();
+        var rows = scanner.Scan(_tmp);
+
+        Assert.Single(rows);
+        Assert.NotNull(rows[0].PreviewImagePath);
+        Assert.EndsWith("model.jpg", rows[0].PreviewImagePath!);
+    }
+
+    [Fact]
+    public void Scan_PreviewSibling_NoSibling_NullPath()
+    {
+        // spec §12.2:无 sibling preview → null(从不网络查询)
+        var kindDir = Path.Combine(_tmp, "checkpoint");
+        Directory.CreateDirectory(kindDir);
+        File.WriteAllBytes(Path.Combine(kindDir, "model.safetensors"), new byte[10]);
+        // no .png / .jpg / .jpeg sibling
+
+        var scanner = new ModelFilesystemScanner();
+        var rows = scanner.Scan(_tmp);
+
+        Assert.Single(rows);
+        Assert.Null(rows[0].PreviewImagePath);
+    }
+
+    [Fact]
+    public void Scan_TitlePrettyPrinted()
+    {
+        // PrettyPrint = Replace('-', ' ').Replace('_', ' ').ToLowerInvariant().ToTitleCase()
+        var kindDir = Path.Combine(_tmp, "checkpoints");
+        Directory.CreateDirectory(kindDir);
+        File.WriteAllText(Path.Combine(kindDir, "my-cool-model.safetensors"), "fake");
+        File.WriteAllText(Path.Combine(kindDir, "animateLight_v1Final.safetensors"), "fake");
+
+        var scanner = new ModelFilesystemScanner();
+        var rows = scanner.Scan(_tmp);
+
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, r => r.Title == "My Cool Model");
+        Assert.Contains(rows, r => r.Title == "Animatelight V1final");
+    }
+
+    [Fact]
+    public void Scan_DownloadedAtIsFileMtime()
     {
         var kindDir = Path.Combine(_tmp, "checkpoints");
-        var verDir = Path.Combine(kindDir, "realistic-vision-12345678");
-        var versionDir = Path.Combine(verDir, "v50-fp16-87654321");
-        Directory.CreateDirectory(versionDir);
-        File.WriteAllText(Path.Combine(versionDir, "model.safetensors"), "fake");
-        // No meta.json → skip
+        Directory.CreateDirectory(kindDir);
+        var oldFile = Path.Combine(kindDir, "old.safetensors");
+        var newFile = Path.Combine(kindDir, "new.safetensors");
+        File.WriteAllText(oldFile, "old");
+        File.WriteAllText(newFile, "new");
+        // 用 local DateTime 让 File.GetLastWriteTime 返回的 DateTime Kind 保持 Local 一致
+        var oldStamp = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Local);
+        var newStamp = new DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Local);
+        File.SetLastWriteTime(oldFile, oldStamp);
+        File.SetLastWriteTime(newFile, newStamp);
 
         var scanner = new ModelFilesystemScanner();
-        var result = scanner.Scan(_tmp);
+        var rows = scanner.Scan(_tmp);
 
-        Assert.Empty(result);
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(oldStamp.Ticks, rows.Single(r => r.Title == "Old").DownloadedAt.Ticks);
+        Assert.Equal(newStamp.Ticks, rows.Single(r => r.Title == "New").DownloadedAt.Ticks);
     }
 
     [Fact]
-    public void Scan_MetaJsonWithEnumString_RoundTripsKindCorrectly()
+    public void Scan_IgnoresNonModelFileExtensions()
     {
-        // Mirror T5 ModelDownloader: writes Kind as string via JsonStringEnumConverter.
-        // Scanner must use the same converter to read it back.
+        var kindDir = Path.Combine(_tmp, "checkpoints");
+        Directory.CreateDirectory(kindDir);
+        File.WriteAllText(Path.Combine(kindDir, "model.safetensors"), "fake");
+        File.WriteAllText(Path.Combine(kindDir, "readme.txt"), "readme");
+        File.WriteAllText(Path.Combine(kindDir, "config.json"), "{}");
+        File.WriteAllText(Path.Combine(kindDir, "notes.md"), "notes");
+
+        var scanner = new ModelFilesystemScanner();
+        var rows = scanner.Scan(_tmp);
+
+        // 只扫 .safetensors/.ckpt/.pt/.pth/.bin/.onnx/.gguf — 其他忽略
+        Assert.Single(rows);
+        Assert.Equal("Model", rows[0].Title);
+    }
+
+    [Fact]
+    public void Scan_SourceVersionId_IsEmptyForFlatLayout()
+    {
         var kindDir = Path.Combine(_tmp, "loras");
-        var modelDir = Path.Combine(kindDir, "detail-totaling-23456789");
-        var versionDir = Path.Combine(modelDir, "v1-99887766");
-        Directory.CreateDirectory(versionDir);
-        File.WriteAllText(Path.Combine(versionDir, "model.safetensors"), "fake");
-        File.WriteAllText(Path.Combine(versionDir, "meta.json"),
-            JsonSerializer.Serialize(new ModelMetaSidecar
-            {
-                Title = "Detail Totaling",
-                Kind = ModelKind.LORA,
-                Source = "civitai",
-                SourceId = "23456789",
-                SourceVersionId = "99887766",
-                SourceUrl = "https://civitai.com/models/23456789",
-                PrimaryFilename = "model.safetensors",
-                SizeBytes = 12345,
-                NsfwLevel = 0,
-                DownloadedAt = DateTime.UtcNow,
-            }, new JsonSerializerOptions { Converters = { new JsonStringEnumConverter() } }));
+        Directory.CreateDirectory(kindDir);
+        File.WriteAllText(Path.Combine(kindDir, "foo.safetensors"), "fake");
 
         var scanner = new ModelFilesystemScanner();
-        var result = scanner.Scan(_tmp);
+        var rows = scanner.Scan(_tmp);
 
-        Assert.Single(result);
-        Assert.Equal(ModelKind.LORA, result[0].Kind);
+        Assert.Single(rows);
+        Assert.Equal("", rows[0].SourceVersionId);   // flat 布局无 version 概念
     }
 
     [Fact]
-    public void Scan_MetaJsonPath_PreviewImagePath_AlwaysNull()
+    public void Scan_Source_IsLocal()
     {
-        // v1.0.0 T10:meta.json 路径(marketplace 下载)PreviewImagePath 永远 null,
-        // 即使 sibling 有 .png 也不扫(零本地预览图)。
-        var versionDir = Path.Combine(_tmp, "checkpoints", "realistic-vision-12345678", "v50-fp16-87654321");
-        Directory.CreateDirectory(versionDir);
-        File.WriteAllText(Path.Combine(versionDir, "model.safetensors"), "fake");
-        // 同目录放 preview.png — scanner 必须忽略
-        File.WriteAllBytes(Path.Combine(versionDir, "model.png"), new byte[] { 0x89 });
-        File.WriteAllText(Path.Combine(versionDir, "meta.json"),
-            JsonSerializer.Serialize(new ModelMetaSidecar
-            {
-                Title = "Realistic Vision v5.0",
-                Kind = ModelKind.Checkpoint,
-                Source = "civitai",
-                SourceId = "12345",
-                SourceVersionId = "87654321",
-                DownloadedAt = DateTime.UtcNow,
-            }));
+        var kindDir = Path.Combine(_tmp, "checkpoints");
+        Directory.CreateDirectory(kindDir);
+        File.WriteAllText(Path.Combine(kindDir, "model.safetensors"), "fake");
 
         var scanner = new ModelFilesystemScanner();
-        var result = scanner.Scan(_tmp);
+        var rows = scanner.Scan(_tmp);
 
-        Assert.Single(result);
-        Assert.Null(result[0].PreviewImagePath);
+        Assert.Single(rows);
+        Assert.Equal("Local", rows[0].Source);  // local 模型 Source = "Local"
     }
 
-    [Fact]
-    public void Scan_MetaJsonPath_Unaffected_ByDiffusersDetection()
+    private void CreateFlatFile(string kind, string fileName)
     {
-        // v1.0.0 T12:meta.json 路径 + diffusers 路径同 modelsDir 共存,互不影响
-        //   - meta.json: <root>/checkpoints/<model>/<version>/meta.json → 1 卡 (走 T7 路径)
-        //   - diffusers: <root>/diffusers/<model>/model_index.json → 1 卡 (走 T12 路径)
-        // 共存 = 2 records,各走各的分支
-        // Part 1: marketplace meta.json 三层
-        var versionDir = Path.Combine(_tmp, "checkpoints", "realistic-vision-12345678", "v50-fp16-87654321");
-        Directory.CreateDirectory(versionDir);
-        File.WriteAllText(Path.Combine(versionDir, "model.safetensors"), "fake");
-        File.WriteAllText(Path.Combine(versionDir, "meta.json"),
-            JsonSerializer.Serialize(new ModelMetaSidecar
-            {
-                Title = "Realistic Vision v5.0",
-                Kind = ModelKind.Checkpoint,
-                Source = "civitai",
-                SourceId = "12345",
-                SourceVersionId = "87654321",
-                DownloadedAt = DateTime.UtcNow,
-            }));
-        // Part 2: diffusers 文件夹 (在同一 modelsDir 下)
-        var diffusersDir = Path.Combine(_tmp, "diffusers", "sdxl-base");
-        Directory.CreateDirectory(Path.Combine(diffusersDir, "unet"));
-        File.WriteAllText(Path.Combine(diffusersDir, "model_index.json"), "{}");
-        File.WriteAllText(Path.Combine(diffusersDir, "unet", "diffusion_pytorch_model.safetensors"), "fake");
-
-        var scanner = new ModelFilesystemScanner();
-        var result = scanner.Scan(_tmp);
-
-        Assert.Equal(2, result.Count);
-        var metaEntry = result.Single(r => r.Source == "civitai");
-        var diffusersEntry = result.Single(r => r.Source == "Local");
-        Assert.Equal("v50-fp16-87654321", metaEntry.SubfolderName);
-        Assert.Equal(ModelKind.Checkpoint, metaEntry.Kind);
-        Assert.Null(metaEntry.PreviewImagePath);   // meta.json path 永远 null (T10)
-        Assert.Equal(ModelKind.Diffusers, diffusersEntry.Kind);
-        Assert.Equal("sdxl-base", diffusersEntry.Title);
-        Assert.Equal(diffusersDir, diffusersEntry.FullPath);
-        Assert.Equal("local:diffusers/sdxl-base", diffusersEntry.SourceId);
-    }
-
-    private void CreateVersion(string kind, string modelSlugId, string versionSlugId, string title)
-    {
-        var versionDir = Path.Combine(_tmp, kind, modelSlugId, versionSlugId);
-        Directory.CreateDirectory(versionDir);
-        File.WriteAllText(Path.Combine(versionDir, "model.safetensors"), "fake");
-        File.WriteAllText(Path.Combine(versionDir, "meta.json"),
-            JsonSerializer.Serialize(new ModelMetaSidecar
-            {
-                Title = title,
-                Kind = kind switch
-                {
-                    "checkpoints" => ModelKind.Checkpoint,
-                    "loras" => ModelKind.LORA,
-                    "vae" => ModelKind.VAE,
-                    _ => ModelKind.Other,
-                },
-                Source = "civitai",
-                SourceId = modelSlugId.Split('-').Last(),
-                SourceVersionId = versionSlugId.Split('-').Last(),
-                DownloadedAt = DateTime.UtcNow,
-            }));
+        var kindDir = Path.Combine(_tmp, kind);
+        Directory.CreateDirectory(kindDir);
+        File.WriteAllText(Path.Combine(kindDir, fileName), "fake");
     }
 }

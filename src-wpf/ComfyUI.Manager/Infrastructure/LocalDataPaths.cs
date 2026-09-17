@@ -25,7 +25,7 @@ namespace ComfyUI.Manager.Infrastructure;
 ///       ui-preferences.inf                       UI 偏好
 ///       base-env-profiles.inf                    base env profile 列表
 ///       sidebar.inf                              侧栏菜单 enable
-///       state.db                                 SQLite 数据存储(CivitaiHashCache 等)
+///       state.db                                 SQLite 数据存储(env / node / catalog cache 等)
 ///       catalog_metadata_cache.json              缓存
 ///       pytorch_catalog_cache.json               缓存
 ///       pytorch_versions_cache.json              缓存
@@ -48,8 +48,11 @@ public sealed class LocalDataPaths
     public string StateDbFile => Path.Combine(Directory, "state.db");
     /// <summary>
     /// v1.0.0.x T45:本地模型专用 db 文件路径(放 config/ 跟 state.db 同目录)。
-    /// 装 LocalModelFilesRepository / LocalModelOverridesRepository / CivitaiCardCacheRepository
-    /// 三张表(用户机器本地缓存,跟磁盘 1:1 绑死,不能作为 seed 跨用户分发)。
+    /// v1.0.0.x (2026-09-17) T48:model.db 仍保留作为 schema 容器(model_settings 表存 UI 状态:
+    /// ViewMode / SearchText / LocalModelsFilter 历史值),但 LocalModelFilesRepository /
+    /// LocalModelOverridesRepository / CivitaiCardCacheRepository / StarredModelsRepository
+    /// 这 4 张表已被 T48 整链删除,SqliteConnectionFactory.SchemaKind=Model factory 仍
+    /// 打开 model.db 文件,但 InitSchema 只剩 model_settings + SqliteConnectionFactory 自动迁移逻辑。
     /// </summary>
     public string ModelDbFile => Path.Combine(Directory, "model.db");
     public string PyTorchCatalogCacheFile => Path.Combine(Directory, "pytorch_catalog_cache.json");

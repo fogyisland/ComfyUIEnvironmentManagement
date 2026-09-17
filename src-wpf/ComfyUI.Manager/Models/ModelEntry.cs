@@ -175,9 +175,8 @@ public class ModelFile
 
 /// <summary>v0.6.20:filesystem 扫描出来的"已下载"状态(无 DB)。
 /// SubfolderName = "<version-slug>-<vid8>"(per-version subfolder,collision suffix -1/-2 已 strip)。
-/// v1.0.0 T13:扩展 3 字段供 hash-matching 链(MatcherOrchestrator 在 scan 时填充,
-/// UI card 通过 LocalModelCard.{Hash,MatchedDetail,MatchSource} 透传给 LocalModelCard;
-/// 原始 DownloadedModel 这 3 字段 = match 阶段 in-memory 状态,无需序列化)。</summary>
+/// v1.0.0.x T48:strip 到 file-list-only — 移除 Hash / MatchedDetail / MatchSource 3 字段
+/// (civitai hash matching chain 整链被 T48 task 1 删除,不再需要这些 metadata)。</summary>
 public class DownloadedModel
 {
     public string SubfolderName { get; init; } = "";
@@ -191,52 +190,15 @@ public class DownloadedModel
     /// <summary>v1.0.0 T10:absolute path to local preview image (sibling scan via BuildFlatModel).
     /// meta.json 路径(marketplace 下载)永远 null — 不扫本地 preview。</summary>
     public string? PreviewImagePath { get; init; }
-    /// <summary>v1.0.0 T13:SHA256 hash (hex)。Scanner 计算 → MatcherOrchestrator 调
-    /// IModelMatcher 时作为 input(hash matcher 第一关)。未计算或非 model 文件 = null。</summary>
-    public string? Hash { get; init; }
-    /// <summary>v1.0.0 T13:首个 non-null IModelMatcher.MatchAsync 结果(链上的 CivitAiDetailDto)。
-    /// Scanner 阶段填充,UI 通过 LocalModelCard.MatchedDetail 显示非空 badge + pre-fill dialog。
-    /// 永远非 null iff MatchSource 非 null。</summary>
-    public CivitAiDetailDto? MatchedDetail { get; init; }
-    /// <summary>v1.0.0 T13:首个命中 match 的 MatchSource enum 值(null = 还没 match 或 4 个 matcher 全 miss)。
-    /// 顺序在 spec §3.2:Hash → SafetensorsMetadata → CompanionJson → FilenameFuzzy。</summary>
-    public MatchSource? MatchSource { get; init; }
 }
-
-// v1.0.0 T13:Match-source enum + result record — 跟 DownloadedModel 同文件以便
-// 测试 / VM 只需 `using ComfyUI.Manager.Models;`。
-// 历史背景:spec `docs/superpowers/specs/2026-08-24-civitai-hash-matching-design.md` §6.1。
-public enum MatchSource
-{
-    /// <summary>SHA256 → /api/v1/model-versions/by-hash/{hash} exact hit — 最高 confidence。</summary>
-    Hash = 0,
-    /// <summary>.safetensors 内嵌 {"__metadata__": { "modelspec.title": "..." }} 等字段模糊搜。</summary>
-    SafetensorsMetadata = 1,
-    /// <summary>同目录 companion .json(meta.json 之外)title / baseModel 命中。</summary>
-    CompanionJson = 2,
-    /// <summary>文件名 → /api/v1/models?query= filename fuzzy — 最后 fallback。</summary>
-    FilenameFuzzy = 3,
-    /// <summary>v1.0.0.x:用户在 LocalModelsView toolbar「🔎 CivitAI 查询」手动 picker
-    /// 选中结果,UI 显式写入 SQLite <c>civitai_card_cache</c> 持久化。优先级最高 — 覆盖任何
-    /// hash-match chain 结果(scanner 自动匹配的是猜测,用户主动 pick 才是确认)。</summary>
-    UserQuery = 4,
-}
-
-/// <summary>v1.0.0 T13:MatcherOrchestrator.MatchAsync 返回 shape(IModelMatcher.MatchAsync)。
-/// CoverImageUrl 从 Detail.ImageUrls[0] 提取,UI 直接绑 Image.Source。</summary>
-public sealed record MatchResult(
-    MatchSource Source,
-    CivitAiDetailDto Detail,
-    string? CoverImageUrl);
 
 /// <summary>v1.0.0:本地模型 UI 卡片 record — ViewModel 用,View 直接绑。
 /// 跟 <see cref="DownloadedModel"/> 不同:<see cref="DownloadedModel"/> 是 scanner emit 的
 /// per-file 记录(per-version),本 record 是按 <see cref="SourceId"/> group 后的 per-model 卡片
 /// (per-model + version count + latest mtime)。
-/// v1.0.0 T13:扩展 3 字段给 hash-matching 链 — Scanner 在 ScanContext 启用时填充,
-/// View 通过 converter 显示 badge (MatchStatusToBrush) + tooltip (MatchSourceToTooltip)。
-/// 当 card.MatchedDetail 非 null → 用户点 [查询 CivitAI] 按钮时 dialog 直接开 Detail state,
-/// 跳过 searching 阶段(对本地卡用户体验大幅提升:首次扫描后单 click 看详情,不用再打字搜)。</summary>
+/// v1.0.0.x T48:strip 到 file-list-only — 移除 Hash / MatchedDetail / MatchSource /
+/// LocalPathOverride 4 字段(civitai hash matching chain + local path override 表
+/// 整链被 T48 task 1 删除,UI 不再需要这些 metadata)。</summary>
 public sealed record LocalModelCard(
     /// <summary>v1.0.0 T-D5:GroupToCards group key,从 DownloadedModel 透传。用来 streaming Phase 2
     /// 按 SourceId 就地找到对应 card 做 match status 更新(其他字段 Title / Kind / VersionCount
@@ -249,18 +211,6 @@ public sealed record LocalModelCard(
     DateTime? LatestDownloadedAt,
     string? SourceUrl,
     string? PreviewImagePath,
-    /// <summary>v1.0.0 T13:SHA256 hex hash(可能 null,例如 meta.json 模型无文件 hash)。</summary>
-    string? Hash,
-    /// <summary>v1.0.0 T13:hash-matching chain 首个非 null IModelMatcher.MatchAsync 结果。
-    /// 非 null 时 = card 是 pre-matched 状态,UI 显示绿 badge + tooltip + dialog 开 Detail state。</summary>
-    CivitAiDetailDto? MatchedDetail,
-    /// <summary>v1.0.0 T13:首个命中 match 的 MatchSource enum 值(跟 MatchedDetail 同步 — 同时 null 或同时非 null)。
-    /// 顺序 Hash → SafetensorsMetadata → CompanionJson → FilenameFuzzy。</summary>
-    MatchSource? MatchSource,
-    /// <summary>v1.0.0.x: 用户手动覆盖的本地绝对路径(从 <c>local_model_overrides</c> 表读)。
-    /// null = 用 scanner 推算的 FullPath(默认)。非空时 UI 在卡片显示这条 + [复制]
-    /// + [编辑/清除] 按钮;后续 env 启动(junction)用这条替代扫描路径。</summary>
-    string? LocalPathOverride = null,
     /// <summary>v1.0.0.x (2026-09-17) T47:模型文件的绝对路径(从 <see cref="DownloadedModel.FullPath"/>
     /// 透传到 card)。所有 ContextMenu 7 命令(Star 收藏 / Open Folder / Copy Hash /
     /// Reload Hash / Refresh Metadata / Copy FileName / Delete)都通过 <c>card.SourcePath</c>
@@ -279,27 +229,14 @@ public sealed record LocalModelCard(
     /// 旧 instance 走 FilteredModels IndexOf 定位替换。</summary>
     bool IsStarred = false)
 {
-    /// <summary>v1.0.0 T-D5:streaming scanner Phase 2 更新 match status — 返回新 record(positional record
-    /// 不可变,mutation 要重建)。调用方负责在 _allCards + FilteredModels 两处用旧实例找 index 替换成新实例。
-    /// 任一传入值非 null 时覆盖(允许只更新 Hash 不更新 Detail 这种部分填充 — scanner HashAndMatch
-    /// 不同阶段产出形状不同:hash match 阶段只填 Hash,safetensors 阶段填 Hash+MatchedDetail)。</summary>
-    public LocalModelCard WithMatchStatus(string? hash, CivitAiDetailDto? matchedDetail, MatchSource? matchSource)
-        => this with { Hash = hash, MatchedDetail = matchedDetail, MatchSource = matchSource };
-
-    /// <summary>v1.0.0.x: 用户改 override path 后 rebuild card — 用旧 card 找 index
-    /// 替换成新 card(保留其他字段不变)。Empty/null overridePath 视作「恢复默认」。</summary>
-    public LocalModelCard WithLocalPathOverride(string? overridePath)
-        => this with { LocalPathOverride = string.IsNullOrEmpty(overridePath) ? null : overridePath };
-
     /// <summary>v1.0.0.x (2026-09-17) T47:LocalModelsViewModel.GroupToCards 时填 SourcePath
-    /// 后用旧 card 找 index 替换(保留其他字段不变) — 跟 WithLocalPathOverride / WithMatchStatus
-    /// 同款 record factory pattern。</summary>
+    /// 后用旧 card 找 index 替换(保留其他字段不变) — 跟 WithIsStarred 同款 record factory pattern。</summary>
     public LocalModelCard WithSourcePath(string sourcePath)
         => this with { SourcePath = sourcePath ?? "" };
 
     /// <summary>v1.0.0.x (2026-09-17) T47:重新计算文件大小后用旧 card 找 index 替换。
-    /// 跟 <see cref="WithSourcePath"/> / <see cref="WithLocalPathOverride"/> 同款 record
-    /// factory pattern,record positional `with` 保证其他字段不变。</summary>
+    /// 跟 <see cref="WithSourcePath"/> 同款 record factory pattern,
+    /// record positional `with` 保证其他字段不变。</summary>
     public LocalModelCard WithFileSize(long fileSize)
         => this with { FileSize = fileSize };
 
@@ -314,56 +251,36 @@ public sealed record LocalModelCard(
     /// (参考 SwarmUI models.js:826 风格 — 不规范 Trim/标点,直接拼 + lowercase,
     /// OrdinalIgnoreCase 配合 String.Contains 命中)。
     ///
-    /// 拼接字段(按 spec §3.2):Name → SourceId(最近等价物)、Title、MatchedDetail 内的
-    /// Title/Username/Description/BaseModel/Tags、Source、Kind。
-    /// SubfolderName 在 LocalModelCard 不存在(是 DownloadedModel 字段),
-    /// Author 也不存在(走 MatchedDetail.Username 替代)。缺哪个跳哪个 — null/empty 自动忽略。
+    /// v1.0.0.x T48:strip 到 file-list-only — 移除 MatchedDetail.* 字段(T48 task 1
+    /// 删除了整个 civitai hash matching 链)。拼接字段(按 spec §3.2):Name → SourceId
+    /// (最近等价物)、Title、Source、Kind。
+    /// SubfolderName 在 LocalModelCard 不存在(是 DownloadedModel 字段)。
+    /// 缺哪个跳哪个 — null/empty 自动忽略。
     /// 派生属性:每次访问重算,单卡 < 1KB;1000 卡 < 1MB,WPF 字符串 interning 进一步降低。
     /// </summary>
     public string SearchableText
     {
         get
         {
-            var parts = new List<string?>(8)
+            var parts = new List<string?>(4)
             {
                 SourceId,
                 Title,
                 Source,
                 Kind.ToString(),
             };
-            if (MatchedDetail is not null)
-            {
-                parts.Add(MatchedDetail.Title);
-                parts.Add(MatchedDetail.Username);
-                parts.Add(MatchedDetail.Description);
-                parts.Add(MatchedDetail.BaseModel);
-                if (MatchedDetail.Tags is { } tags)
-                {
-                    foreach (var t in tags) parts.Add(t);
-                }
-            }
             return string.Join(" ", parts.Where(s => !string.IsNullOrEmpty(s)))
                 .ToLowerInvariant();
         }
     }
 
     /// <summary>
-    /// v1.0.0.x (2026-09-17) T46i.2:卡片显示用的 Title — 优先 CivitAI 查到的真实 title
+    /// v1.0.0.x T48:卡片显示用的 Title — 简化到直接走 scanner 写的本地 Title。
+    /// v1.0.0.x (2026-09-17) T46i.2 原版优先 CivitAI 查到的真实 title
     /// (MatchedDetail.Title 非空时),否则回退到 scanner 写的本地子目录名(Title)。
-    /// 用户决策(2026-09-17):「仅 Title 换成 Civitai Title,其它不动」,所以其它字段
-    /// (Kind / Source / VersionCount / LatestDownloadedAt)仍显示 scanner 原始值。
-    /// 跟 SearchableText 同款派生属性:每次访问重算;record 不可变,Set 必然新 record
-    /// 替换 instance → DisplayTitle 自然刷新。null/empty/whitespace 视作 miss 走 fallback。
+    /// T48 删除了 MatchedDetail,DisplayTitle 现在直接返回 Title ?? ""。
     /// </summary>
-    public string DisplayTitle
-    {
-        get
-        {
-            var civitai = MatchedDetail?.Title;
-            if (!string.IsNullOrWhiteSpace(civitai)) return civitai;
-            return Title ?? "";
-        }
-    }
+    public string DisplayTitle => Title ?? "";
 }
 
 /// <summary>v0.6.20:meta.json sidecar 反序列化形状。

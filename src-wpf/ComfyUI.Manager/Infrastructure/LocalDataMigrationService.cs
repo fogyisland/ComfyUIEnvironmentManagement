@@ -124,16 +124,22 @@ public class LocalDataMigrationService
     }
 
     /// <summary>
-    /// v1.0.0.x T45:一次性迁移 state.db → model.db(local_model_files /
-    /// local_model_overrides / civitai_card_cache 三表)。
+    /// v1.0.0.x T45:一次性迁移 state.db → model.db。T45 时迁移 3 张表
+    /// (local_model_files / local_model_overrides / civitai_card_cache)。
     ///
-    /// 触发场景:用户从 T45 之前的版本升级上来,state.db 已含这 3 张表。本方法把
-    /// 它们 ATTACH 到 model.db + INSERT INTO ... SELECT FROM 全量复制,然后 DROP
-    /// state.db 里这 3 张表。完成后 state.db 只剩 8 张 seed/env 表,model.db
-    /// 装 3 张本地模型表。
+    /// v1.0.0.x (2026-09-17) T48:local_model_overrides / civitai_card_cache 两个
+    /// repository 已删(无写入路径),但 T48 hard constraint 是「no DROP」(back-compat)。
+    /// 启动期一次性迁移只需关心还活着的 local_model_files —— 老 user 从 pre-T45
+    /// 升上来,state.db 里这三表只剩 local_model_files 还有写入路径。
+    ///
+    /// 触发场景:用户从 T45 之前的版本升级上来,state.db 已含 local_model_files。
+    /// 本方法把它 ATTACH 到 model.db + INSERT INTO ... SELECT FROM 全量复制,
+    /// 然后 DROP state.db 里这表。完成后 state.db 只剩 8 张 seed/env 表,model.db
+    /// 装 5 张表(local_model_files + 2 dead + model_stars + model_settings,
+    /// 后 4 张保 CREATE TABLE 段 back-compat)。
     ///
     /// 幂等性:
-    /// - state.db 没这 3 表 → skip(no-op)
+    /// - state.db 没 local_model_files → skip(no-op)
     /// - state.db 有 + model.db 已含(已完成)→ skip(no-op)
     /// - state.db 有 + model.db 无 → 全量迁移 + drop
     ///
@@ -159,7 +165,11 @@ public class LocalDataMigrationService
             return;
         }
 
-        var tablesToMigrate = new[] { "local_model_files", "local_model_overrides", "civitai_card_cache" };
+        // v1.0.0.x (2026-09-17) T48:local_model_overrides / civitai_card_cache 两个表
+        // 的 repository 都已删,T48 hard constraint 不 DROP 旧 DB 表(back-compat),
+        // 但启动期一次性迁移只需关心还活着的 local_model_files —— 老 user 从 pre-T45
+        // 升上来,state.db 里这三表只剩 local_model_files 还有写入路径。
+        var tablesToMigrate = new[] { "local_model_files" };
 
         // 2. 检测 state.db 是否还有任一 model 表 — 全没有 skip(已迁完)
         bool hasAnyTable;
@@ -268,7 +278,7 @@ public class LocalDataMigrationService
             }
 
             _logger?.Info("data-migration",
-                "T45 迁移完成:state.db 移除 3 model 表,model.db 接管本地模型缓存");
+                "T45 迁移完成:state.db 移除 local_model_files,model.db 接管本地模型缓存");
         }
         catch (Exception ex)
         {

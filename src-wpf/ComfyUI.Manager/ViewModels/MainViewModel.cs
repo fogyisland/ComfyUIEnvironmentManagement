@@ -13,7 +13,6 @@ using ComfyUI.Manager.Infrastructure;
 using ComfyUI.Manager.Models;
 using ComfyUI.Manager.Search;
 using ComfyUI.Manager.Services;
-using ComfyUI.Manager.Services.Civitai;
 using ComfyUI.Manager.Services.ModelSources;
 using ComfyUI.Manager.Views;
 using ComfyUI.Manager.Views.TemplateManagement;
@@ -198,20 +197,12 @@ public class MainViewModel : ViewModelBase
     // v1.0.0 T3: 本地模型页 VM/View 缓存(同 ShowTemplateManagement 懒构造模式)。
     // 首次进入 new VM(注入 Settings + scanner + logger),View 由 T3 factory 注入;
     // 切走再回来复用同一份 VM 保留 kind chip 选中 / sort / 滚动位置。
+    // v1.0.0.x (2026-09-17) T48:删 _civitaiHashCache / _civitaiMatcherOrchestrator
+    // 字段 + CivitaiMatcherOrchestrator property — 整个 CivitAI lookup chain
+    // (CivitAiLookupService + 4 matchers + orchestrator)已删除,VM 不再需要
+    // ScanContext hash 路径,直接走 _scanner.Scan(dir) 出结果。
     private LocalModelsViewModel? _localModelsViewModel;
     private object? _localModelsView;
-    // v1.0.0 T13-7:hash cache + matcher orchestrator — ShowLocalModels 时构造一次,透传给
-    // LocalModelsViewModel 的 ScanContext(走 hash + 4 策略 match + cover download 路径)。
-    // 不放字段 → 每次 ShowLocalModels 重新 new → SQLite 重新打开 + 4 matchers 重新构造 → 浪费。
-    // null 表示 CivitAI disabled 或 _httpBuilder 缺失 → 走 legacy 纯 enumeration 路径。
-    private CivitaiHashCache? _civitaiHashCache;
-    private CivitaiMatcherOrchestrator? _civitaiMatcherOrchestrator;
-
-    /// <summary>v1.0.0.x (2026-09-17) T47:App.xaml.cs 注入 LocalModelOperations 工厂时
-    /// 需要拿到 match orchestrator(method group 包装到 matchFunc)— 暴露 internal 让工厂
-    /// 闭包读字段。null = 未构造(CivitAI 在 Settings 中 disabled),RefreshMetadata 命令
-    /// 走 Func fallback 返回 null(等同 "未在 CivitAI 找到匹配")。</summary>
-    internal CivitaiMatcherOrchestrator? CivitaiMatcherOrchestrator => _civitaiMatcherOrchestrator;
 
     public ErrorBannerViewModel ErrorBanner { get; } = new();
     public StatusBarViewModel StatusBar { get; }
@@ -920,32 +911,11 @@ public class MainViewModel : ViewModelBase
     // 单例化无收益 — 每次扫都是一次性 IO。
     internal Func<ModelFilesystemScanner>? LocalModelsScannerFactoryOverride { get; set; }   // v1.0.0:ShowLocalModels 不再每次重 reload → 测试要用 counting scanner 验证"无自动 reload"
 
-    // v1.0.0.x: 用户覆盖本地路径 repo factory — App.xaml.cs 注入 SqliteConnectionFactory 包装的
-    // LocalModelOverridesRepository。nullable 兼容老测试 ctor 路径(直接传 null 不注入)。
-    internal Func<LocalModelOverridesRepository>? _localModelOverridesFactory;
-    internal void SetLocalModelOverridesFactory(Func<LocalModelOverridesRepository> factory)
-        => _localModelOverridesFactory = factory;
-
-    // v1.0.0.x: CivitAI 详情缓存 repo factory — 同样模式。
-    internal Func<CivitaiCardCacheRepository>? _civitaiCacheRepoFactory;
-    internal void SetCivitaiCacheRepoFactory(Func<CivitaiCardCacheRepository> factory)
-        => _civitaiCacheRepoFactory = factory;
-
-    // v1.0.0.x: 本地模型 scan 结果 per-file cache repo factory — LocalModelsViewModel 读 DB
-    // 出卡走这条线,不再每次 view 打开都 full scan。
-    internal Func<LocalModelFilesRepository>? _localModelFilesRepoFactory;
-    internal void SetLocalModelFilesRepoFactory(Func<LocalModelFilesRepository> factory)
-        => _localModelFilesRepoFactory = factory;
-
-    // v1.0.0.x (2026-09-17) T47:7 ContextMenu 命令 service 工厂 + Star 收藏 DAO 工厂。
-    // App.xaml.cs 在 OnStartup 注入(_opsFactory = () => new LocalModelOperations(...))。
-    // nullable 兼容老测试 ctor 路径(直接传 null) — 不注入时 VM 7 命令是 no-op。
-    internal Func<LocalModelOperations>? _localModelOperationsFactory;
-    internal void SetLocalModelOperationsFactory(Func<LocalModelOperations> factory)
-        => _localModelOperationsFactory = factory;
-    internal Func<StarredModelsRepository>? _starredModelsRepoFactory;
-    internal void SetStarredModelsRepoFactory(Func<StarredModelsRepository> factory)
-        => _starredModelsRepoFactory = factory;
+    // v1.0.0.x (2026-09-17) T48:删 5 个 LocalModels factory setter(LocalModelOverridesRepository /
+    // CivitaiCardCacheRepository / LocalModelFilesRepository / LocalModelOperations /
+    // StarredModelsRepository)— 整个 chain 已删除,ShowLocalModels 不再需要这些依赖。
+    // 只保留 _localModelSettingsRepoFactory — LocalModelSettingsRepository(model_settings
+    // K-V 表)仍存在,VM ctor 仍可选依赖它来还原 ViewMode + SearchText 持久化。
 
     // v1.0.0.x (2026-09-17) T47:T6 UI 状态 K-V 持久化 repo factory — model_settings 表。
     // App.xaml.cs OnStartup 注入 factory 创建 LocalModelSettingsRepository 实例。
@@ -956,26 +926,14 @@ public class MainViewModel : ViewModelBase
     private void ShowLocalModels()
     {
         CurrentSection = MainSection.LocalModels;
-        // v1.0.0.x:用户反馈 "本地模型默认情况刷新操作不自动启动,只有手动启动才去进行刷新操作。
-        // 刷新也是后台执行,不要让前台冻住"。
+        // v1.0.0.x (2026-09-17) T48:删 CivitAI lookup chain 注入 — 整个 chain 已删除,
+        // VM 现在只依赖 settings + scanner + logger + (可选) UI 状态 K-V repo。
+        // 用户反馈 "本地模型默认情况刷新操作不自动启动,只有手动启动才去进行刷新操作"。
         // 修复:VM ctor 设 EmptyMessage placeholder 提醒点「🔄 刷新」;ShowLocalModels **不**
         // fire-and-forget 触发 ReloadAsync。后续切回(VM 已 cache)也直接显示缓存数据,零 IO。
-        // 用户点 toolbar 「🔄 刷新」按钮 → _reloadCommand → ReloadAsync → Task.Run 后台 scanner,
-        // toolbar 显示 "刷新中…" 细指示,前台 Grid 仍可滚动/点击(loading overlay 只在
-        // IsBusy && 已有数据为空时才挡,本次首屏已有数据是空 → 不会有 loading 圈)。
-        bool isFirstVisit = _localModelsViewModel is null;
-        if (isFirstVisit)
+        // 用户点 toolbar 「🔄 刷新」按钮 → _reloadCommand → ReloadAsync → Task.Run 后台 scanner。
+        if (_localModelsViewModel is null)
         {
-            // v1.0.0 T11:构造 CivitAiLookupService 透传给 LocalModelsViewModel。
-            // 用 _httpBuilder (App.xaml.cs 注入) 复用 per-source proxy + ApiToken +
-            // model-source 决策 — 跟 ModelSourceFactory.CreateCivitAi 同模式构造 HttpClient,
-            // 但不 new CivitAiModelSource(那个是 marketplace aggregator 用的,本任务要的是
-            // 独立 lookup service)。Lookup service 注入失败(无 builder / CivitAI disabled
-            // 等)— 传 null,VM 端 _lookup is null → button 隐藏(canExecute false)。
-            // v1.0.0 T13-7:TryCreateCivitAiLookupService 同时构造 + cache hash cache + orchestrator
-            // 到 instance 字段(_civitaiHashCache / _civitaiMatcherOrchestrator),这里一起透传。
-            // 若 lookup service 注入失败(_httpBuilder is null),cache + orchestrator 也保持 null。
-            var lookupService = TryCreateCivitAiLookupService();
             var scanner = LocalModelsScannerFactoryOverride is not null
                 ? LocalModelsScannerFactoryOverride()
                 : new ModelFilesystemScanner(_logger);
@@ -983,99 +941,27 @@ public class MainViewModel : ViewModelBase
                 _settings,
                 scanner,
                 _logger,
-                lookupService,
-                _civitaiHashCache,
-                _civitaiMatcherOrchestrator,
-                // v1.0.0.x: 用户覆盖本地路径 repo — 持久化到 SQLite local_model_overrides。
-                // 测试 ctor 不传 factory → null → 「改路径」命令 graceful disable。
-                _localModelOverridesFactory?.Invoke(),
-                // v1.0.0.x: CivitAI 详情缓存 repo — 持久化到 SQLite civitai_card_cache。
-                // null → 「🔎 CivitAI 查询」走内存 only,关窗即丢(测试路径)。
-                _civitaiCacheRepoFactory?.Invoke(),
-                // v1.0.0.x: scan 结果 per-file cache repo — view 打开立即读 DB 出卡,
-                // 不再每次切 sidebar 都重跑 scanner。
-                _localModelFilesRepoFactory?.Invoke(),
-                // v1.0.0.x (2026-09-17) T47:7 ContextMenu 命令 service 层 + Star 收藏 DAO。
-                // 工厂未注入(测试 ctor 路径)→ null → 命令 execute 是 no-op,UI 弹 ContextMenu
-                // 仍能弹但点不响应。生产 wire 见 App.xaml.cs OnStartup。
-                _localModelOperationsFactory?.Invoke(),
-                _starredModelsRepoFactory?.Invoke(),
                 // v1.0.0.x (2026-09-17) T47:T6 UI 状态 K-V 持久化 repo(model_settings 表) —
-                // ViewMode + StarsOnlyFilter 启动还原 + setter 写回。
+                // ViewMode + SearchText 启动还原 + setter 写回。App.xaml.cs OnStartup
+                // 注入 factory;测试 ctor 不传 → null → VM 不还原不持久化。
                 _localModelSettingsRepoFactory?.Invoke());
             _localModelsView = LocalModelsViewFactory is null
                 ? new LocalModelsView { DataContext = _localModelsViewModel }
                 : LocalModelsViewFactory(_localModelsViewModel);
         }
-        // v1.0.0.x:删 fire-and-forget `_ = _localModelsViewModel.ReloadAsync()` — 默认不刷。
-        // 用户手动点 toolbar 「🔄 刷新」按钮 → _reloadCommand → ReloadAsync → 后台 Task.Run。
-        // v1.0.0.x: 首次构造 VM 后,顺手 LoadFromDb — DB 有数据 → 立即填充卡片(无 loading 圈);
-        // DB 空 → 维持 placeholder,等用户手动刷新。后续切回 sidebar(isFirstVisit=false)走
-        // 已 cache 的 _localModelsViewModel,数据仍在(不再触发任何 IO)。
-        _localModelsViewModel.LoadFromDb();
+        // v1.0.0.x (2026-09-17) T48:删 _localModelsViewModel.LoadFromDb() 调用 ——
+        // LoadFromDb 依赖 LocalModelFilesRepository(已删的 DB 缓存层),VM ctor 也已
+        // 不再暴露此方法(4-arg ctor 只接 settings + scanner + logger + UI 状态 repo)。
+        // 新行为:VM ctor 设 EmptyMessage placeholder,等用户手动点 toolbar 「🔄 刷新」
+        // 按钮 → _reloadCommand → ReloadAsync 扫磁盘 → RebuildCardsAndChips。
+        // 切回 sidebar 走已 cache 的 VM,数据仍在(无 IO)。
         CurrentView = _localModelsView;
     }
 
-    /// <summary>v1.0.0 T11:为本地模型 sidebar 构造 CivitAiLookupService。
-    /// 复用 _httpBuilder(per-source proxy 决策) + _settings.CivitAiApiToken,跟
-    /// ModelSourceFactory.CreateCivitAi 走同一 HttpProxy 决策路径。
-    /// 返回 null 当 CivitAI 在 Settings 中 disabled(用户主动关)或 _httpBuilder 未注入
-    /// (老测试 ctor 兼容路径)— 此时 VM 端 _lookup is null → button canExecute false。
-    /// 不缓存 service:每次 ShowLocalModels 都 new,跟 scanner 同款"一次性 IO"模式 ——
-    /// HttpClient 复用 _httpBuilder 内部的 HttpClientHandler 实例(per-source proxy 应用
-    /// 在 ctor 期一次性配置,运行期 token 改动需要重启,跟 model marketplace 行为一致)。
-    /// v1.0.0 T13-7:同时构造 + 缓存 hash cache + matcher orchestrator,透给 LocalModelsViewModel
-    /// 让 ReloadAsync 走 ScanContext(hash + match + cover download 路径)。两个字段懒初始化一次
-    /// (ShowLocalModels 单例缓存),后续 reuse 同一份 cache(避免每次重开 SQLite)。</summary>
-    private CivitAiLookupService? TryCreateCivitAiLookupService()
-    {
-        if (!_settings.ModelSourceCivitAiEnabled) return null;
-        if (_httpBuilder is null) return null;
-
-        var proxy = ModelSourceProxyDecision.Resolve(
-            _settings.HttpProxyMode,
-            _settings.ModelSourceCivitAiProxyMode,
-            _settings);
-        var http = _httpBuilder(proxy);
-
-        // v1.0.0 T13-5:Build base service first(matchers depend on it),then wire the
-        // 4 IModelMatcher strategies into a CivitaiMatcherOrchestrator via the 9-arg ctor.
-        // All 4 matchers share the same HttpClient (token/proxy already applied).
-        var baseService = new CivitAiLookupService(
-            http,
-            ModelSourceFactory.CivitAiOfficial,
-            _settings.CivitAiApiToken,
-            _logger,
-            proxy);
-
-        // v1.0.0 T13-7:Build hash cache at %APPDATA%/ComfyUI.Manager/civitai-hash-cache.sqlite。
-        // 跨启动复用 — 第二次启动时 scanner 直接 cache hit 跳过 SHA256 compute(5s/model → 0s)。
-        var hashCachePath = System.IO.Path.Combine(
-            System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData),
-            "ComfyUI.Manager", "civitai-hash-cache.sqlite");
-        var hashCache = new CivitaiHashCache(hashCachePath, _logger);
-
-        var hashMatcher = new CivitaiHashMatcher(baseService, _logger);
-        var metadataMatcher = new SafetensorsMetadataMatcher(baseService, _logger);
-        var companionMatcher = new CompanionJsonMatcher(baseService, _logger);
-        var filenameMatcher = new FilenameMatcher(baseService, _logger);
-
-        // Store in fields for reuse across ShowLocalModels calls(scanner 复用同一 cache)。
-        _civitaiHashCache = hashCache;
-        _civitaiMatcherOrchestrator = new CivitaiMatcherOrchestrator(
-            hashMatcher, metadataMatcher, companionMatcher, filenameMatcher, _logger);
-
-        return new CivitAiLookupService(
-            http,
-            ModelSourceFactory.CivitAiOfficial,
-            _settings.CivitAiApiToken,
-            _logger,
-            proxy,
-            hashMatcher,
-            metadataMatcher,
-            companionMatcher,
-            filenameMatcher);
-    }
+    // v1.0.0.x (2026-09-17) T48:删 TryCreateCivitAiLookupService — 整个 CivitAI lookup
+    // chain(CivitAiLookupService + CivitaiHashCache + 4 matchers + orchestrator)已删除,
+    // LocalModelsViewModel 不再需要 ScanContext hash 路径。ShowLocalModels 直接 new
+    // 4-arg VM 即可。
 
     /// <summary>
     /// v0.6.21 T4: 强制刷新模型市场 — 用户在 Settings 改完 source 启用 / 镜像 URL / token 后

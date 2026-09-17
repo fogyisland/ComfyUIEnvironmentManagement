@@ -239,15 +239,23 @@ public sealed class LocalDataMigrationServiceTests : IDisposable
     [Fact]
     public async Task MigrateModelTables_StateHasModelTables_RowsMovedAndStateTablesDropped()
     {
-        // 模拟老 user:state.db 已有 local_model_files / local_model_overrides / civitai_card_cache
-        // 各 1 行 → 迁移后 model.db 各有 1 行,state.db 这 3 表消失。
+        // v1.0.0.x (2026-09-17) T48:local_model_overrides / civitai_card_cache 两个表
+        // 的 repository 已删(无写入路径),但 T48 hard constraint 不 DROP 旧 DB 表
+        // (back-compat)。启动期一次性迁移只需关心还活着的 local_model_files。
+        // seed 3 张老 schema 表各 1 行 → 迁移后 model.db local_model_files 1 行,
+        // local_model_overrides / civitai_card_cache 不动(仍留在 state.db),state.db
+        // 这 1 表(local_model_files)消失。
         var projectRoot = NewProjectRoot(_scratchRoot);
         var (paths, _) = MakeService(projectRoot);
         var stateFactory = new SqliteConnectionFactory(paths.StateDbFile);
         using (var seed = stateFactory.Open())
         {
             // 手动建 3 张老 schema 表 + 各插 1 行(state factory 默认走 State schema,
-            // 不会自动建这 3 张 —— 模拟 T45 之前 user 老 state.db 的真实情况)
+            // 不会自动建这 3 张 —— 模拟 T45 之前 user 老 state.db 的真实情况)。
+            // 注意:local_model_files 的 schema 必须跟 production SqliteConnectionFactory
+            // 当前 11 列 CREATE TABLE 对齐(无 hash / match_source / matched_detail_json
+            // 这 3 个 T48 已删的 dead 列),否则 `INSERT INTO main.<tbl> SELECT * FROM
+            // sourceDb.<tbl>` 因列数不匹配失败。
             using (var c = seed.CreateCommand())
             {
                 c.CommandText = @"
@@ -255,14 +263,13 @@ public sealed class LocalDataMigrationServiceTests : IDisposable
                         file_path TEXT PRIMARY KEY, source_id TEXT NOT NULL,
                         source_version_id TEXT NOT NULL, subfolder_name TEXT NOT NULL,
                         file_name TEXT NOT NULL, title TEXT NOT NULL,
-                        kind TEXT NOT NULL, source TEXT NOT NULL, hash TEXT,
-                        match_source TEXT, matched_detail_json TEXT,
+                        kind TEXT NOT NULL, source TEXT NOT NULL,
                         preview_image_path TEXT, downloaded_at TEXT NOT NULL,
                         file_mtime TEXT NOT NULL, scanned_at TEXT NOT NULL
                     );
                     INSERT INTO local_model_files VALUES
                         ('/models/x.safetensors', 'civitai:42@v1', 'v1', 'loras', 'x.safetensors',
-                         'X', 'LORA', 'Local', NULL, NULL, NULL, NULL, '2025-01-01', '2025-01-01', '2025-01-01');
+                         'X', 'LORA', 'Local', NULL, '2025-01-01', '2025-01-01', '2025-01-01');
                     CREATE TABLE local_model_overrides (
                         source_id TEXT PRIMARY KEY, override_path TEXT NOT NULL, updated_at TEXT NOT NULL
                     );
@@ -283,29 +290,27 @@ public sealed class LocalDataMigrationServiceTests : IDisposable
 
         await migration.MigrateModelTablesToSeparateDbAsync(stateFactory, modelFactory, null);
 
-        // model.db 应有 1 行各表
+        // model.db 应有 1 行 local_model_files(其他 2 dead 表即使 CREATE 段保留,
+        // 也只是 schema 占位,不会写入因为没 repository 写它们)
         Assert.True(File.Exists(paths.ModelDbFile));
         using (var m = modelFactory.Open())
         using (var cmd = m.CreateCommand())
         {
             cmd.CommandText = "SELECT COUNT(*) FROM local_model_files";
             Assert.Equal(1L, Convert.ToInt64(cmd.ExecuteScalar()));
-            cmd.CommandText = "SELECT COUNT(*) FROM local_model_overrides";
-            Assert.Equal(1L, Convert.ToInt64(cmd.ExecuteScalar()));
-            cmd.CommandText = "SELECT COUNT(*) FROM civitai_card_cache";
-            Assert.Equal(1L, Convert.ToInt64(cmd.ExecuteScalar()));
         }
 
-        // state.db 这 3 表应消失(env 表还在)
+        // state.db:local_model_files 应消失;local_model_overrides / civitai_card_cache
+        // 保留(seed 进去后没人动它们 — T48 no-DROP back-compat)。
         using (var s = stateFactory.Open())
         using (var cmd = s.CreateCommand())
         {
             cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='local_model_files'";
             Assert.Equal(0L, Convert.ToInt64(cmd.ExecuteScalar()));
             cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='local_model_overrides'";
-            Assert.Equal(0L, Convert.ToInt64(cmd.ExecuteScalar()));
+            Assert.Equal(1L, Convert.ToInt64(cmd.ExecuteScalar()));
             cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='civitai_card_cache'";
-            Assert.Equal(0L, Convert.ToInt64(cmd.ExecuteScalar()));
+            Assert.Equal(1L, Convert.ToInt64(cmd.ExecuteScalar()));
             // env 表还在 —— InitStateSchema 的 sentinel INSERT 让其有 1 行(id='',
             // '(local download)'),所以这里查表存在用 sqlite_master 而非行数。
             cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='environments'";

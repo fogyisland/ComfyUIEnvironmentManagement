@@ -2,6 +2,9 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:conv="clr-namespace:ComfyUI.Manager.Converters">
+    <!-- v1.0.0.x (2026-09-17) T48:strip 到 file-list-only — 删 ⭐ Star 角标。ContextMenu
+         (Theme.xaml 全局) 保留 OpenFolder + CopyFullPath 2 命令。PreviewImagePath 走
+         LocalPathToBitmapConverter 把绝对路径转 BitmapSource 给 Image.Source。 -->
     <UserControl.Resources>
         <conv:LocalPathToBitmapConverter x:Key="LocalPathToBitmap" />
     </UserControl.Resources>
@@ -27,12 +30,6 @@
                                MaxHeight="32" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                                HorizontalAlignment="Center" VerticalAlignment="Bottom"
                                Foreground="White" Background="#80000000" Padding="4" />
-                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4"
-                            Background="#80000000" CornerRadius="8" Padding="4"
-                            IsHitTestVisible="False"
-                            Visibility="{Binding IsStarred, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="⭐" Foreground="Gold" FontSize="14" />
-                    </Border>
                 </Grid>
             </DataTemplate>
         </ListBox.ItemTemplate>

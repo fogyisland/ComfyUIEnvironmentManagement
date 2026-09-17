@@ -11,14 +11,17 @@
              Background="{DynamicResource BackgroundBrush}">
     <!--
       v1.0.0 T2:本地模型视图。
-      Layout: 顶部 toolbar (title + kind filter chip strip + 刷新) → loading/empty/card grid。
+      v1.0.0.x (2026-09-17) T48:瘦到 file-list-only — toolbar 只剩 🔄 刷新,删除:
+        - 🔎 CivitAI 查询 按钮 + SelectedCard + IsLookupEnabledForSelectedCard
+        - ⭐ StarsOnly checkbox + StarsOnlyFilter property
+      Layout: 顶部 toolbar (title + kind filter chip strip + 视图模式 + 刷新) → loading/empty/card grid。
       参考 WorkflowMarketplaceView 的 toolbar 风格 + ModelMarketplaceView 的 2-col card grid。
       RadioButton 用 OneWay IsChecked 经 MultiBinding + KindChipEquality converter 拿
       [VM.ActiveChip via RelativeSource, chip item itself] → Equals → bool(T2 fix r1:
       不能用 ConverterParameter={Binding} — WPF 在 DataTemplate 里把 Binding 实例赋给
       ConverterParameter 会抛 XamlParseException,跟 v0.6.14 PickerFilterEqualsConverter
       同样的 pattern)。
-      点击通过 code-behind Tag-based setter 改 VM.ActiveChip。
+      点击通过 code-behind Tag-based setter 改 VM.ActiveChip / VM.ActiveViewMode。
       EmptyMessage 不为空时:empty state Border (IsEmpty=True) 盖住 card grid;
       EmptyMessage 为 null 时:card grid ScrollViewer (IsEmpty=False) 显示。
     -->
@@ -72,10 +75,7 @@
         <Border Grid.Row="0" Padding="12" Margin="0,0,0,12"
                 Background="{DynamicResource SurfaceBrush}" CornerRadius="6">
             <DockPanel>
-                <!-- 右侧:🔎 CivitAI 查询 + 刷新中…指示 + 刷新按钮。
-                     v1.0.0.x:CivitAI 查询按钮 toolbar 形态(选中卡片生效)— 用户点 card 设
-                     SelectedCard,button IsEnabled 走 IsLookupEnabledForSelectedCard。
-                     取代之前 inline per-card「🔍 查询 CivitAI」(inline 按钮还留着但 redundant — 隐藏)。
+                <!-- 右侧:刷新中…指示 + 刷新按钮(T48 删 CivitAI 查询按钮 — chain 整链下线)。
                      IsRefreshingInBackground / 🔄 刷新 行为不变。 -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="刷新中…"
@@ -84,12 +84,7 @@
                                Visibility="{Binding IsRefreshingInBackground, Converter={StaticResource BoolToVisibility}}" />
                     <Button Content="🔄 刷新"
                             Command="{Binding ReloadCommand}"
-                            Style="{StaticResource MaterialButton}" MinWidth="80" Margin="0,0,8,0" />
-                    <Button Content="🔎 CivitAI 查询"
-                            Command="{Binding LookupCivitAiCommand}"
-                            Style="{StaticResource MaterialButton}" MinWidth="120"
-                            ToolTip="对当前选中的本地模型卡查询 CivitAI 详情(先点卡片选中)"
-                            IsEnabled="{Binding IsLookupEnabledForSelectedCard}" />
+                            Style="{StaticResource MaterialButton}" MinWidth="80" />
                 </StackPanel>
                 <!-- v1.0.0.x (2026-09-17) T46:顶部搜索框 — 借鉴 SwarmUI UX。
                      TextBox.Text 两-way binding 到 VM.SearchText (UpdateSourceTrigger=PropertyChanged:
@@ -141,11 +136,12 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <!-- v1.0.0.x (2026-09-17) T47:T6 ViewMode segmented button + ⭐ StarsOnly checkbox。
-                     位置:KindChips 后面,🔄/CivitAI 前面 — 跟现有 KindChipRadioStyle 对齐
+                <!-- v1.0.0.x (2026-09-17) T47:T6 ViewMode segmented button。
+                     位置:KindChips 后面,🔄 前面 — 跟现有 KindChipRadioStyle 对齐
                      (背景透明 + 鼠标悬停 SurfaceVariantBrush + 选中态同款描边)。
                      RadioButton 走 OneWay IsChecked + Checked event handler pattern(同 KindChip)。
-                     ConvertBack 走 EnumEqualsConverter 返 Binding.DoNothing(OneWay)。 -->
+                     ConvertBack 走 EnumEqualsConverter 返 Binding.DoNothing(OneWay)。
+                     T48:删 ⭐ StarsOnly checkbox + CivitAI 查询按钮 — Star 链整链下线。 -->
                 <StackPanel Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
                     <RadioButton GroupName="ViewMode"
                                  Content="▦ Cards" Margin="0,0,4,0"
@@ -180,11 +176,6 @@
                                      ConverterParameter="Thumbnails" />
                         </RadioButton.IsChecked>
                     </RadioButton>
-                    <!-- v1.0.0.x (2026-09-17) T47:T6 ⭐ checkbox — 只显示 IsStarred 卡。
-                         TwoWay 走 VM.StarsOnlyFilter 直接 setter(TwoWay binding 让 UI checkbox toggle
-                         反向触发 VM,不需要单独的 Click handler)。 -->
-                    <CheckBox Content="⭐ Star" Margin="8,0,0,0" VerticalAlignment="Center"
-                              IsChecked="{Binding StarsOnlyFilter, Mode=TwoWay}" />
                 </StackPanel>
             </DockPanel>
         </Border>

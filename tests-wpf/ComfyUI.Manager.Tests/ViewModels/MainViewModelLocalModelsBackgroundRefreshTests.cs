@@ -100,11 +100,13 @@ public sealed class MainViewModelLocalModelsBackgroundRefreshTests : IDisposable
     }
 
     /// <summary>非阻塞 counting scanner — 每次 Scan() 增加 count 后返空列表;
-    /// 测试本地模型 sidebar 首次/后续 click 触发 ReloadAsync 的次数差异。</summary>
+    /// 测试本地模型 sidebar 首次/后续 click 触发 ReloadAsync 的次数差异。
+    /// v1.0.0.x (2026-09-17) T48:ModelFilesystemScanner.Scan() 签名去掉 ScanContext 参数
+    /// (civitai hash chain 整链删除,scan 同步返 raw entries 不再有 streaming hash match context)。</summary>
     private sealed class CountingScanner : ModelFilesystemScanner
     {
         public int ScanCount;
-        public override IReadOnlyList<DownloadedModel> Scan(string modelsDir, ScanContext? ctx)
+        public override IReadOnlyList<DownloadedModel> Scan(string modelsDir)
         {
             ScanCount++;
             return Array.Empty<DownloadedModel>();
