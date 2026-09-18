@@ -404,6 +404,7 @@ public class MainViewModel : ViewModelBase
     public RelayCommand ShowLocalNodesCommand { get; }   // v0.6.15
     public RelayCommand ShowWorkflowsCommand { get; }    // v0.6.19 T10: 侧栏 8th "工作流市场"
     public RelayCommand ShowModelsCommand { get; }      // v0.6.20 T9: 侧栏 9th "模型市场"
+    public RelayCommand ShowDownloadsCommand { get; }     // v1.0.0 T52: 侧栏 📥 模型下载
     public RelayCommand ShowTemplateManagementCommand { get; }  // v1.0.0 T8: 模板管理
     public RelayCommand ShowSettingsCommand { get; }
     // v1.0.0.x (2026-09-05) feat/nodelist-redesign
@@ -600,6 +601,8 @@ public class MainViewModel : ViewModelBase
         ShowWorkflowsCommand = new RelayCommand(_ => ShowWorkflows());
         // v0.6.20 T9:模型市场命令。ShowModels 懒构造 ModelMarketplaceViewModel + 后台 LoadAsync。
         ShowModelsCommand = new RelayCommand(_ => ShowModels());
+        // v1.0.0.x (2026-09-18) T52:模型下载命令。ShowDownloads 懒构造 DownloadsViewModel。
+        ShowDownloadsCommand = new RelayCommand(_ => ShowDownloads());
         // v1.0.0 T8:模板管理命令。ShowTemplateManagement 懒构造 TemplateManagementViewModel。
         ShowTemplateManagementCommand = new RelayCommand(_ => ShowTemplateManagement());
         // v1.0.0.x feat/nodelist-redesign
@@ -811,6 +814,31 @@ public class MainViewModel : ViewModelBase
             _ = _modelMarketplaceViewModel.RefreshAsync();
         }
         CurrentView = _modelMarketplaceView;
+    }
+
+    // v1.0.0 T52: 模型下载菜单 — clipboard JSON import (复用 T51 ShowDownloadToModelsDialogAsync)
+    private DownloadsViewModel? _downloadsViewModel;
+    private DownloadsView? _downloadsView;
+
+    /// <summary>
+    /// v1.0.0 T52:构造 <see cref="DownloadsView"/> 的工厂 hook。
+    /// 默认 new 真实 View;测试可注入 stub 返回,绕开 WPF STA 初始化。
+    /// </summary>
+    internal Func<DownloadsViewModel, object?>? DownloadsViewFactory { get; set; }
+
+    private void ShowDownloads()
+    {
+        CurrentSection = MainSection.Downloads;
+        if (_downloadsViewModel is null)
+        {
+            // 复用 T51 ShowDownloadToModelsDialogAsync(已 public)
+            _downloadsViewModel = new DownloadsViewModel(
+                onDownloadVersion: ShowDownloadToModelsDialogAsync);
+            _downloadsView = DownloadsViewFactory is null
+                ? new DownloadsView { DataContext = _downloadsViewModel }
+                : DownloadsViewFactory(_downloadsViewModel) as DownloadsView;
+        }
+        CurrentView = _downloadsView;
     }
 
     /// <summary>
