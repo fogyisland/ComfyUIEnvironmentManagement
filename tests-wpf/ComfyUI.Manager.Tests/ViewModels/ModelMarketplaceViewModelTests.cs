@@ -704,4 +704,102 @@ public class ModelMarketplaceViewModelTests
             return (nextEntries, null);
         }
     }
+
+    // ============== v1.0.0.x (2026-09-18) T51:DownloadToModelsCommand ==============
+
+    /// <summary>
+    /// v1.0.0 T51:构造 1 个 ModelEntry + 1 个 ModelVersionEntry,版本 Parent 指向 ModelEntry。
+    /// ModelVersionEntry.Parent / ModelEntry.Versions 都是 <c>init</c>-only — 不能 init 后赋值,
+    /// 也不能反过来"先建 model 再 link version"(两边都需要对方的引用)。
+    /// <para>
+    /// 解法:init-only 形成"鸡生蛋"问题 ——
+    /// 1. 先建 model (Versions=[]) + version (Parent=null 占位)
+    /// 2. rebuild model 把 version 塞进 Versions
+    /// 3. 用反射绕过 <c>init</c>-only,把 version.Parent 重新指向最终 model。
+    ///    <c>init</c>-only 只在 C# 编译期限制赋值,IL 层面 setter 仍可调用 —
+    ///    这是 unit test 里常见的 mock/DTO 构造 hack(同 EF in-memory / JsonSerializer round-trip)。
+    /// </para>
+    /// </summary>
+    private static (ModelEntry model, ModelVersionEntry version) MakeLinkedModel()
+    {
+        var version = new ModelVersionEntry
+        {
+            SourceVersionId = "99999",
+            Name = "v1",
+            PrimaryDownloadUrl = "https://example.invalid/x.safetensors",
+            SizeBytes = 1024,
+            Files = new List<ModelFile>
+            {
+                new() { Name = "m.safetensors", SizeBytes = 1024, IsPrimary = true },
+            }.AsReadOnly(),
+        };
+        var model = new ModelEntry
+        {
+            Source = ModelSourceKind.CivitAi,
+            SourceId = "12345678",
+            Title = "Test Model",
+            Kind = ModelKind.Checkpoint,
+            NsfwKind = ModelNsfwKind.SFW,
+            Versions = new[] { version }.AsReadOnly(),
+        };
+        // 反射 patch:version.Parent 是 init-only 字段,IL setter 仍可访问。
+        // 单元测试常用手法(JsonSerializer round-trip / Direct setter)—
+        // 不修改生产代码,只在测试构造辅助函数里用。
+        var parentProp = typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.Parent))!;
+        parentProp.SetValue(version, model);
+        return (model, version);
+    }
+
+    [Fact]
+    public async Task DownloadToModelsCommand_ParamVersion_CallsMainCallback()
+    {
+        // Command 收到 ModelVersionEntry 参数 → 应调用 _onDownloadToModels(model, version)
+        var (model, version) = MakeLinkedModel();
+        var marketplace = new MockModelMarketplaceService(model);
+        ModelEntry? calledModel = null;
+        ModelVersionEntry? calledVersion = null;
+        var vm = new ModelMarketplaceViewModel(
+            marketplace, null!, null!, null, null,
+            onDownloadToModels: (m, v) => { calledModel = m; calledVersion = v; return Task.CompletedTask; });
+
+        // 触发 refresh 拿 model (确保 vm.Models 里是同一引用)
+        await vm.RefreshAsync();
+        Assert.NotEmpty(vm.Models);
+        var vmModel = vm.Models[0];
+        var vmVersion = vmModel.Versions[0];
+
+        vm.DownloadToModelsCommand.Execute(vmVersion);
+        await Task.Delay(50);  // 等 fire-and-forget 完成
+
+        Assert.Same(vmModel, calledModel);
+        Assert.Same(vmVersion, calledVersion);
+    }
+
+    [Fact]
+    public void DownloadToModelsCommand_NullParam_DoesNothing()
+    {
+        // null param → 不调 callback
+        var marketplace = new MockModelMarketplaceService();
+        var callbackCount = 0;
+        var vm = new ModelMarketplaceViewModel(
+            marketplace, null!, null!, null, null,
+            onDownloadToModels: (_, _) => { callbackCount++; return Task.CompletedTask; });
+
+        vm.DownloadToModelsCommand.Execute(null);
+        Assert.Equal(0, callbackCount);
+    }
+
+    [Fact]
+    public void DownloadToModelsCommand_NonVersionParam_DoesNothing()
+    {
+        // 非 ModelVersionEntry param → 不调 callback
+        var marketplace = new MockModelMarketplaceService();
+        var callbackCount = 0;
+        var vm = new ModelMarketplaceViewModel(
+            marketplace, null!, null!, null, null,
+            onDownloadToModels: (_, _) => { callbackCount++; return Task.CompletedTask; });
+
+        vm.DownloadToModelsCommand.Execute("not a version");
+        Assert.Equal(0, callbackCount);
+    }
 }

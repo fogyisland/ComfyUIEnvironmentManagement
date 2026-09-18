@@ -102,6 +102,11 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
     // 用户 2026-08-20 反馈"没有下载的地址"。
     public ICommand CopyDownloadUrlCommand { get; }
 
+    // v1.0.0.x (2026-09-18) T51:卡片版本行 📥 下载到 Models 按钮绑的命令。
+    // CommandParameter = ModelVersionEntry(从 ItemsControl ItemTemplate 透传)。
+    // 行为:弹 DownloadToModelsDialog,选 kind → 调 ModelDownloader.DownloadAsync。
+    public ICommand DownloadToModelsCommand { get; }
+
     public ModelMarketplaceViewModel(
         ModelMarketplaceService marketplace,
         ModelDownloader downloader,
@@ -109,7 +114,14 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
         AppLogger? logger,
         // v0.6.22+:可选 SettingsRepository — proxy toggle 写入后立即 Save 到 .manager/settings.json。
         // 留可空让既有 5 参测试 ctor 不破。可空 → 内存 mutation 但不落盘。
-        SettingsRepository? settingsRepo = null)
+        SettingsRepository? settingsRepo = null,
+        // v1.0.0.x (2026-09-18) T51:模型市场 → 下载到 Models dialog 触发回调 —
+        // 由 MainViewModel 注入(实际弹 dialog)。test 传 null + downloadToModelsOverride
+        // 验证 wiring。
+        Func<ModelEntry, ModelVersionEntry, Task>? onDownloadToModels = null,
+        // v1.0.0.x (2026-09-18) T51:test seam — 直接替代 dialog 调用,验证 command 行为
+        // 不依赖 UI(WPF ShowDialog 会阻塞 STA test thread)。
+        Action<ModelEntry, ModelVersionEntry>? downloadToModelsOverride = null)
     {
         _marketplace = marketplace;
         _downloader = downloader;
@@ -171,6 +183,21 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
                 {
                     _logger?.Warn("model-marketplace", $"clipboard 写入失败: {ex.Message}");
                 }
+            }
+        });
+
+        // v1.0.0.x (2026-09-18) T51:DownloadToModelsCommand — 命令参数 = ModelVersionEntry
+        // (从卡片版本行按钮 CommandParameter 透传)。DataContext.ModelEntry 隐式从
+        // v.Parent 拿。override 优先(MainViewModel 在 test 时直接验证);否则回调到
+        // MainViewModel.ShowDownloadToModelsDialogAsync(真弹 dialog)。
+        DownloadToModelsCommand = new RelayCommand(async p =>
+        {
+            if (p is ModelVersionEntry v && v.Parent is ModelEntry m)
+            {
+                if (downloadToModelsOverride is not null)
+                    downloadToModelsOverride(m, v);
+                else if (onDownloadToModels is not null)
+                    await onDownloadToModels(m, v);
             }
         });
 

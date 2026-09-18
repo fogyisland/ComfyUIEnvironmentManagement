@@ -252,6 +252,12 @@ public class MainViewModel : ViewModelBase
     internal Func<ModelMarketplaceViewModel, object?>? ModelMarketplaceViewFactory { get; set; }
 
     /// <summary>
+    /// v1.0.0 T51:构造 <see cref="DownloadToModelsDialog"/> 的工厂。
+    /// 默认 new 真实 Window;测试可注入 stub 返回,绕开 WPF STA 初始化。
+    /// </summary>
+    internal Func<DownloadToModelsDialogViewModel, DownloadToModelsDialog>? DownloadToModelsDialogFactory { get; set; }
+
+    /// <summary>
     /// v1.0.0 T8: 构造模板管理 View 的工厂 hook。
     /// 默认 new <see cref="TemplateManagementView"/>(T9 落地的 UserControl);
     /// 测试可注入 stub 返回,绕开 WPF STA 初始化。
@@ -790,7 +796,8 @@ public class MainViewModel : ViewModelBase
             // 共享 singleton (60s timeout + 共享 User-Agent header)。
             _modelMarketplaceViewModel = new ModelMarketplaceViewModel(
                 marketplace, downloader, _settings, logger: _logger,
-                settingsRepo: _settingsRepo);
+                settingsRepo: _settingsRepo,
+                onDownloadToModels: ShowDownloadToModelsDialogAsync);
             _modelMarketplaceView = ModelMarketplaceViewFactory is null
                 ? new ModelMarketplaceView { DataContext = _modelMarketplaceViewModel }
                 : ModelMarketplaceViewFactory(_modelMarketplaceViewModel) as ModelMarketplaceView;
@@ -800,6 +807,40 @@ public class MainViewModel : ViewModelBase
             _ = _modelMarketplaceViewModel.RefreshAsync();
         }
         CurrentView = _modelMarketplaceView;
+    }
+
+    /// <summary>
+    /// v1.0.0 T51:被 ModelMarketplaceViewModel.DownloadToModelsCommand 触发。
+    /// 构造 dialog + ShowDialog()(阻塞模态)。
+    /// DownloadToModelsDialogFactory 优先 — 测试注入 stub。
+    /// 失败走 dialog 内 ErrorMessage + 重试按钮(不进 toast)。
+    /// </summary>
+    public async Task ShowDownloadToModelsDialogAsync(ModelEntry model, ModelVersionEntry version)
+    {
+        var http = _httpBuilder?.Invoke(null) ?? new HttpClient();
+        try
+        {
+            // 局部 downloader factory — dialog 关了 HttpClient 释放
+            var downloaderFactory = () => new ModelDownloader(
+                http, logger: _logger, civitaiToken: _settings.CivitAiApiToken);
+
+            var vm = new DownloadToModelsDialogViewModel(
+                model, version, _settings.DefaultModelsDirectory,
+                downloaderFactory: downloaderFactory,
+                logger: _logger,
+                civitaiToken: _settings.CivitAiApiToken);
+
+            var dlg = DownloadToModelsDialogFactory is null
+                ? new DownloadToModelsDialog(vm) { Owner = Application.Current.MainWindow }
+                : DownloadToModelsDialogFactory(vm);
+            dlg.ShowDialog();  // 模态阻塞
+        }
+        finally
+        {
+            // 注:不能 dispose http — Dialog 关了后台 downloader 还在跑(http 已 fire-and-forget)。
+            // HttpClient lifetime 由 App.xaml.cs 持有的 _http singleton 管理,不在这里释放。
+            // (如未来要 dispose,需配合 _downloaderFactory 接受 Func<HttpClient> 而非闭包)
+        }
     }
 
     // v1.0.0 T8: 模板管理页 — 侧栏 9th entry "模板管理"。跟 ShowLocalNodes
