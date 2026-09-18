@@ -1,0 +1,146 @@
+<Window x:Class="ComfyUI.Manager.Views.DownloadToModelsDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
+        xmlns:models="clr-namespace:ComfyUI.Manager.Models"
+        Title="下载到 Models"
+        Height="Auto" Width="520"
+        Background="{StaticResource BackgroundBrush}"
+        WindowStartupLocation="CenterOwner"
+        SizeToContent="Height"
+        Icon="pack://siteoforigin:,,,/assets/comfyuiLogo.png">
+  <!--
+    v1.0.0 T51 task 4:模型市场 → 下载到 Models Dialog。状态机:
+    - Idle / Downloading / Completed / Failed / Cancelled
+    - 进度条:IsDownloading=true 时显示
+    - 完成 / 错误:对应 Border 显示
+    - 按钮栏:5 个按钮按状态切换 visibility
+
+    v1.0.0 T51 Ruling 8:Kind RadioButton 不走 EnumEqualsConverter.ConverterParameter
+    (那要求 literal string parameter,这里要绑 binding → 永远不匹配);改用 codebase
+    已建立的 pattern —— <Tag={Binding}> + Click handler 写 vm.SelectedKindOption,
+    视觉选中态用 MultiBinding + EnumEqualsMultiConverter 比较 item.Kind 跟
+    SelectedKindOption.Kind(等价 ModelMarketplaceView.xaml:31-66 MarketplaceKindChipStyle)。
+    这样 ConvertBack 不会回写,Click handler 才是 single source of truth。
+  -->
+  <Window.Resources>
+    <Style x:Key="KindOptionRadioStyle" TargetType="RadioButton"
+           BasedOn="{StaticResource {x:Type RadioButton}}">
+      <Style.Triggers>
+        <DataTrigger Value="True">
+          <DataTrigger.Binding>
+            <MultiBinding Converter="{StaticResource EnumEqualsMultiConverter}">
+              <Binding Path="Kind" />
+              <Binding Path="SelectedKindOption.Kind" />
+            </MultiBinding>
+          </DataTrigger.Binding>
+          <Setter Property="Background" Value="{DynamicResource SurfaceVariantBrush}" />
+          <Setter Property="BorderBrush" Value="{DynamicResource OutlineBrush}" />
+          <Setter Property="BorderThickness" Value="1" />
+          <Setter Property="Foreground" Value="{DynamicResource OnSurfaceBrush}" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+  </Window.Resources>
+  <StackPanel Margin="16">
+    <!-- 模型信息 -->
+    <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="6" Padding="12" Margin="0,0,0,12">
+      <StackPanel>
+        <TextBlock Text="{Binding ModelTitle}" FontWeight="Bold" FontSize="14" />
+        <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="{DynamicResource OutlineBrush}">
+          <Run Text="{Binding ModelKindDisplay}" />
+          <Run Text=" · 来源: " />
+          <Run Text="{Binding ModelSource}" />
+          <Run Text=" · ID: " />
+          <Run Text="{Binding ModelSourceId}" />
+        </TextBlock>
+      </StackPanel>
+    </Border>
+
+    <!-- 目标目录 -->
+    <TextBlock Text="目标目录" FontWeight="Bold" FontSize="11"
+               Foreground="{DynamicResource OutlineBrush}" />
+    <TextBlock Text="{Binding TargetDirectory}" FontFamily="Consolas" FontSize="11"
+               TextTrimming="CharacterEllipsis" ToolTip="{Binding TargetDirectory}"
+               Margin="0,2,0,12" />
+
+    <!-- Kind 选择 RadioButton 组(Ruling 8 fix) -->
+    <TextBlock Text="下载到子目录" FontWeight="Bold" FontSize="11"
+               Foreground="{DynamicResource OutlineBrush}" Margin="0,0,0,4" />
+    <ItemsControl ItemsSource="{Binding KindOptions}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate DataType="{x:Type models:ModelKindOption}">
+          <RadioButton Content="{Binding DisplayName}" GroupName="KindGroup"
+                       Tag="{Binding}"
+                       Click="OnKindRadioClicked"
+                       Style="{StaticResource KindOptionRadioStyle}"
+                       Margin="0,2" />
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+
+    <!-- 最终路径预览 -->
+    <TextBlock Text="将下载到" FontWeight="Bold" FontSize="11"
+               Foreground="{DynamicResource OutlineBrush}" Margin="0,12,0,4" />
+    <TextBlock Text="{Binding FinalPathPreview}" FontFamily="Consolas" FontSize="10"
+               TextTrimming="CharacterEllipsis" ToolTip="{Binding FinalPathPreview}"
+               Foreground="{DynamicResource PrimaryBrush}" />
+
+    <!-- 进度区 -->
+    <StackPanel Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVisibility}}"
+                Margin="0,12,0,0">
+      <ProgressBar Value="{Binding ProgressPercent}" Minimum="0" Maximum="100"
+                   Height="6" Margin="0,0,0,4" />
+      <TextBlock Text="{Binding ProgressText}" FontSize="11"
+                 Foreground="{DynamicResource OutlineBrush}" />
+    </StackPanel>
+
+    <!-- 完成区 -->
+    <Border Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVisibility}}"
+            Background="{DynamicResource PrimaryBrush}"
+            CornerRadius="4" Padding="12" Margin="0,12,0,0">
+      <StackPanel>
+        <TextBlock Text="✅ 下载完成" FontWeight="Bold" Foreground="White" />
+        <TextBlock Text="{Binding CompletedFilePath}" FontSize="11" Foreground="White"
+                   TextTrimming="CharacterEllipsis" ToolTip="{Binding CompletedFilePath}"
+                   Margin="0,4,0,0" />
+      </StackPanel>
+    </Border>
+
+    <!-- 错误区 -->
+    <Border Visibility="{Binding ErrorMessage, Converter={StaticResource NullToVisibility}}"
+            Background="#FF6B6B" CornerRadius="4" Padding="12" Margin="0,12,0,0">
+      <StackPanel>
+        <TextBlock Text="❌ 下载失败" FontWeight="Bold" Foreground="White" />
+        <TextBlock Text="{Binding ErrorMessage}" Foreground="White"
+                   TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0" />
+      </StackPanel>
+    </Border>
+
+    <!-- 按钮栏 -->
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+      <Button Content="📂 打开所在文件夹"
+              Command="{Binding OpenDownloadedFolderCommand}"
+              Style="{StaticResource MaterialButton}"
+              Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVisibility}}" />
+      <Button Content="🔁 重试"
+              Command="{Binding RetryDownloadCommand}"
+              Style="{StaticResource MaterialButton}"
+              Visibility="{Binding ErrorMessage, Converter={StaticResource NullToVisibility}}"
+              Margin="8,0,0,0" />
+      <Button Content="取消"
+              Command="{Binding CancelDownloadCommand}"
+              Style="{StaticResource MaterialButton}"
+              Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVisibility}}" />
+      <Button Content="关闭"
+              Command="{Binding CloseCommand}"
+              Style="{StaticResource MaterialButton}"
+              Margin="8,0,0,0" />
+      <Button Content="📥 下载"
+              Command="{Binding StartDownloadCommand}"
+              Style="{StaticResource MaterialButton}"
+              Visibility="{Binding IsDownloading, Converter={StaticResource InverseBoolToVisibility}}"
+              Margin="8,0,0,0" />
+    </StackPanel>
+  </StackPanel>
+</Window>
