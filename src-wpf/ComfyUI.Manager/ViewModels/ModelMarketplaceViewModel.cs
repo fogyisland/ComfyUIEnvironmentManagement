@@ -5,6 +5,8 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -98,9 +100,12 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
     // v0.6.22+:页码式分页 — 上一页走缓存(_filtered),下一页缓存不够时自动 LoadMoreAsync 补页。
     public ICommand PrevPageCommand { get; }
     public ICommand NextPageCommand { get; }
-    // v0.6.22+:卡片每行 📋 按钮 — 把 ModelVersionEntry.PrimaryDownloadUrl 复制到系统剪贴板。
-    // 用户 2026-08-20 反馈"没有下载的地址"。
-    public ICommand CopyDownloadUrlCommand { get; }
+    // v1.0.0 T52:卡片每行 📋 按钮 — 把整个 ModelEntry 序列化为 JSON 复制到剪贴板,
+    // 用于「📥 模型下载」菜单粘贴导入。CommandParameter = ModelEntry(整张卡片),
+    // 不是 ModelVersionEntry(行)— 由 MainWindow sidebar MenuItem + ModelMarketplaceView
+    // XAML 的 RelativeSource AncestorType=ItemsControl 决定 DataContext 来源。
+    // 失败(测试环境无 clipboard / STA 异常)catch 不抛 — UX 不强制成功。
+    public ICommand CopyModelJsonCommand { get; }
 
     // v1.0.0.x (2026-09-18) T51:卡片版本行 📥 下载到 Models 按钮绑的命令。
     // CommandParameter = ModelVersionEntry(从 ItemsControl ItemTemplate 透传)。
@@ -168,16 +173,25 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
             _ => !IsBusy && HasNextPage);
         PrevPageCommand = new RelayCommand(_ => PrevPage(), _ => !IsBusy && CanGoPrev);
         NextPageCommand = new RelayCommand(async _ => await NextPageAsync(), _ => !IsBusy && CanGoNext);
-        // v0.6.22+:CopyDownloadUrlCommand — 参数是 ModelVersionEntry,clipboard 写 PrimaryDownloadUrl。
-        // 失败(测试环境无 clipboard / STA 异常)catch 不抛 — UX 不强制成功。
-        CopyDownloadUrlCommand = new RelayCommand(p =>
+        // v1.0.0 T52:CopyModelJsonCommand — 参数是 ModelEntry(整张卡片,不是 row),
+        // 序列化为 JSON(outer snake_case per [JsonPropertyName] + nested PascalCase)
+        // 写到剪贴板。「📥 模型下载」菜单粘后用 PropertyNameCaseInsensitive 反序列化。
+        // UnsafeRelaxedJsonEscaping 让中文 title 不 escape。
+        CopyModelJsonCommand = new RelayCommand(p =>
         {
-            if (p is ModelVersionEntry v && !string.IsNullOrEmpty(v.PrimaryDownloadUrl))
+            if (p is ModelEntry m)
             {
                 try
                 {
-                    Clipboard.SetText(v.PrimaryDownloadUrl);
-                    AppendConsole($"[复制] {v.PrimaryDownloadUrl}");
+                    var options = new JsonSerializerOptions
+                    {
+                        PropertyNameCaseInsensitive = true,
+                        WriteIndented = true,
+                        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+                    };
+                    var json = JsonSerializer.Serialize(m, options);
+                    Clipboard.SetText(json);
+                    AppendConsole($"[复制] Model JSON ({m.Title}) 已复制到剪贴板");
                 }
                 catch (Exception ex)
                 {
