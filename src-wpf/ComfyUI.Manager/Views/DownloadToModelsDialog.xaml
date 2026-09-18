@@ -31,7 +31,8 @@
           <DataTrigger.Binding>
             <MultiBinding Converter="{StaticResource EnumEqualsMultiConverter}">
               <Binding Path="Kind" />
-              <Binding Path="SelectedKindOption.Kind" />
+              <Binding Path="DataContext.SelectedKindOption.Kind"
+                       RelativeSource="{RelativeSource AncestorType=Window}" />
             </MultiBinding>
           </DataTrigger.Binding>
           <Setter Property="Background" Value="{DynamicResource SurfaceVariantBrush}" />
