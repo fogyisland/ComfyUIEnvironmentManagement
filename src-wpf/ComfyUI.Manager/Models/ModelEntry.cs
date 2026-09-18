@@ -29,7 +29,7 @@ public class ModelEntry
     [JsonPropertyName("versions")] public IReadOnlyList<ModelVersionEntry> Versions { get; init; } = Array.Empty<ModelVersionEntry>();
 }
 
-public enum ModelSourceKind { CivitAi = 0, HuggingFace = 1, ModelScope = 2 }
+public enum ModelSourceKind { CivitAi = 0, HuggingFace = 1, ModelScope = 2, Unknown = 3 }
 
 public enum ModelKind
 {
@@ -48,7 +48,7 @@ public enum ModelKind
     Other,
 }
 
-public enum ModelNsfwKind { SFW = 0, Mature, NSFW }
+public enum ModelNsfwKind { SFW = 0, Mature, NSFW, None = 3 }
 
 /// <summary>v0.6.22+:CivitAI sort 参数 — 用户 2026-08-20 反馈"搜索似乎只传递关键词,
 /// 不传递其他参数"。CivitAI API 的 sort 值大小写敏感 — 直接用 enum 名当 API value。</summary>
