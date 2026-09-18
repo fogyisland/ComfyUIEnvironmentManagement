@@ -37,6 +37,10 @@ public enum MainSection
     Templates,
     // v0.6.20 T9: 模型市场 — 紧邻 Workflows(同类"市场"分区,UI 上连排便于切换)。
     Models,
+    // v1.0.0.x (2026-09-18) T52:模型下载 — clipboard JSON import。位置紧邻 Models
+    // (同类"下载/内容源"分区,UI 上连排便于切换)。对应 MainWindow.xaml 新增
+    // 📥 模型下载 RadioButton + ShowDownloadsCommand。
+    Downloads,
     Settings,
     BulkUpdate,
     SystemStatus
