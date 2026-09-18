@@ -64,6 +64,38 @@ public sealed class LocalModelsViewModel : INotifyPropertyChanged
     /// <summary>首次扫描时(scanner 还没产数据 + IsBusy=true)显示"加载中…"overlay。
     /// 已有卡片时不挡 card grid — 直接刷新现有数据,toolbar 显示细"刷新中…"指示。</summary>
     public bool ShowLoadingOverlay => IsBusy && _allCards.Count == 0;
+    /// <summary>v1.0.0.x (2026-09-18) T49 Tier 1 Bug A:扫描中但已有数据(切走切回 background refresh)
+    /// → toolbar 显示细"刷新中…"指示。首屏 _allCards=0 + IsBusy=true 不算(让 ShowLoadingOverlay 占满)。</summary>
+    public bool IsRefreshingInBackground => IsBusy && _allCards.Count > 0;
+    /// <summary>v1.0.0.x (2026-09-18) T49 Tier 1 Bug C:防御"啥也没有"真空状态 ——
+    /// _allCards > 0 但 FilteredModels.Count = 0(搜索全过滤 / kind chip 全过滤)→ 真无数据 → IsEmpty=false(空),用户看到啥也没有。
+    /// IsNoMatch = true → UI 显示"无匹配项"提示,引导用户清搜索/切 kind chip。</summary>
+    public bool IsNoMatch => _allCards.Count > 0 && FilteredModels.Count == 0 && !IsBusy;
+    /// <summary>v1.0.0.x (2026-09-18) T49:IsNoMatch UI 提示文案。配合 IsNoMatch=true 时显示。</summary>
+    public string NoMatchMessage => _allCards.Count == 0
+        ? string.Empty
+        : (string.IsNullOrEmpty(_searchText) && _activeChip?.Kind is null)
+            ? "暂无已下载模型"
+            : $"无匹配项(共 {_allCards.Count} 个模型被过滤掉)";
+
+    /// <summary>v1.0.0.x (2026-09-18) T49:ContentControl Visibility 派生 ——
+    /// 真数据展示(非空、非无匹配):!(IsEmpty || IsNoMatch) → Visible。
+    /// 把 IsEmpty / IsNoMatch 两个状态合并成一个 UI 判定,XAML 不需要 MultiBinding。</summary>
+    public bool IsShowingContent => !IsEmpty && !IsNoMatch;
+
+    /// <summary>v1.0.0.x (2026-09-18) T49:MainViewModel 在 new VM 后调一次 InitializeAsync。
+    /// VM 内部 _initialized 标记防重入 — 切走 sidebar 再切回不重扫。</summary>
+    private bool _initialized;
+
+    /// <summary>v1.0.0.x (2026-09-18) T49:首次进入 LocalModels view 的入口 ——
+    /// 防双触的 ReloadAsync 包装。第二次调用 no-op,VM 不重扫,用户切走切回 sidebar
+    /// 看到的是上一次数据(更新用 ReloadCommand 手动触发或后续后台轮询)。</summary>
+    public async Task InitializeAsync()
+    {
+        if (_initialized) return;
+        _initialized = true;
+        await ReloadAsync().ConfigureAwait(true);
+    }
 
     public ICommand ReloadCommand => _reloadCommand;
     /// <summary>v1.0.0.x T48:explorer.exe /select 打开 card.SourcePath 所在文件夹。文件不存在 → log warning。</summary>
@@ -197,11 +229,13 @@ public sealed class LocalModelsViewModel : INotifyPropertyChanged
         ConsoleLog.CollectionChanged += (_, _) =>
             PropertyChanged?.Invoke(this, new(nameof(IsConsoleVisible)));
 
-        // v1.0.0.x:用户反馈"本地模型默认情况刷新操作不自动启动,只有手动启动才去进行刷新操作"。
-        // VM ctor 设 EmptyMessage placeholder 提醒用户点「🔄 刷新」按钮。
-        EmptyMessage = "点击「🔄 刷新」加载本地模型";
+        // v1.0.0.x (2026-09-18) T49:vm ctor placeholder 占位 — ctor 不 fire ReloadAsync,
+        // MainViewModel.ShowLocalModels 调 InitializeAsync() fire-and-forget。
+        // 文案改"正在加载..."暗示"马上要扫",区别于 "暂无已下载模型" 真无数据态。
+        EmptyMessage = "正在加载本地模型...";
         PropertyChanged?.Invoke(this, new(nameof(EmptyMessage)));
         PropertyChanged?.Invoke(this, new(nameof(IsEmpty)));
+        PropertyChanged?.Invoke(this, new(nameof(IsRefreshingInBackground)));
 
         _reloadCommand = new RelayCommand(_ => _ = ReloadAsync(), _ => !IsBusy);
         _openFolderCommand = new RelayCommand(p => OpenFolder(p as LocalModelCard));
@@ -273,7 +307,11 @@ public sealed class LocalModelsViewModel : INotifyPropertyChanged
             }
             catch (Exception ex)
             {
-                _logger?.Warn("local-models", $"scan failed: {ex.Message}");
+                // v1.0.0.x (2026-09-18) T49:Release build stack 不可靠,Release inline +
+                // 重排,`:line N` 常指向 await 行而非 throw site;每个 await/字段读 try/catch
+                // pin + log full stack,跑一遍拿 MESSAGE + ToString 真实 site 比反复读 stack 快。
+                // (per memory feedback_wpf_release_stack_release_unreliable.md)
+                _logger?.Warn("local-models", $"scan failed: {ex}");
                 EmptyMessage = $"扫描失败:{ex.Message}";
             }
         }
@@ -336,6 +374,10 @@ public sealed class LocalModelsViewModel : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new(nameof(EmptyMessage)));
         PropertyChanged?.Invoke(this, new(nameof(IsEmpty)));
         PropertyChanged?.Invoke(this, new(nameof(ShowLoadingOverlay)));
+        PropertyChanged?.Invoke(this, new(nameof(IsRefreshingInBackground)));
+        PropertyChanged?.Invoke(this, new(nameof(IsNoMatch)));
+        PropertyChanged?.Invoke(this, new(nameof(NoMatchMessage)));
+        PropertyChanged?.Invoke(this, new(nameof(IsShowingContent)));
     }
 
     /// <summary>v1.0.0 T-D5:按 SourceId 分组生成 LocalModelCard。
@@ -394,6 +436,11 @@ public sealed class LocalModelsViewModel : INotifyPropertyChanged
         // 防抖路径触发时计 1 次(RebuildCardsAndChips / chip 切换路径不算)。
         Interlocked.Increment(ref _filterApplyCount);
         FilterAppliedCallback?.Invoke();
+        // v1.0.0.x (2026-09-18) T49:IsNoMatch 派生自 FilteredModels.Count,
+        // 搜索/kind chip 改动 ApplyFilter 后必须通知 UI 重算这两个 property。
+        PropertyChanged?.Invoke(this, new(nameof(IsNoMatch)));
+        PropertyChanged?.Invoke(this, new(nameof(NoMatchMessage)));
+        PropertyChanged?.Invoke(this, new(nameof(IsShowingContent)));
     }
 
     /// <summary>v1.0.0 Console panel:用户点 ✕ — 清空行 + 记录"用户主动隐藏"意图。</summary>

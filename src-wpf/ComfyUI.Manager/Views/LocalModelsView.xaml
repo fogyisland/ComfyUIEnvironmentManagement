@@ -203,15 +203,32 @@
                 </StackPanel>
             </Border>
 
+            <!-- v1.0.0.x (2026-09-18) T49 Tier 1 Bug C:无匹配提示 ——
+                 _allCards > 0 但 FilteredModels.Count=0(搜索/kind chip 全过滤掉)
+                 → 原来 IsEmpty=false → ContentControl 显示但无 card → "啥也没有"。
+                 IsNoMatch=true → 显示"无匹配项"提示,引导用户清搜索/切回「全部」chip。 -->
+            <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="6"
+                    Padding="20"
+                    Visibility="{Binding IsNoMatch, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <TextBlock Text="🔍" FontSize="48" HorizontalAlignment="Center" Foreground="Gray" />
+                    <TextBlock Text="{Binding NoMatchMessage, Mode=OneWay}"
+                               FontSize="14" Foreground="Gray"
+                               HorizontalAlignment="Center" Margin="0,12,0,0" />
+                </StackPanel>
+            </Border>
+
             <!-- v1.0.0.x (2026-09-17) T47:ContentControl + ViewModeTemplateSelector 路由 3 视图
                  (Cards / List / Thumbnails)。Cards 默认显示 — FallbackValue 给设计器 / 启动期 VM 未注入时用。
                  Content="{Binding ActiveViewMode}" — T6 才加 ActiveViewMode INPC property,
                  本 task 临时接受 binding 失败(显示默认),T6 会修。XAML 编译不报错(只是运行时 binding warning)。
                  3 个 UserControl + selector 的 DataTemplate 在 Theme.xaml 全局注册(CardsViewTemplate /
                  ListViewTemplate / ThumbnailsViewTemplate),DataType="{x:Type sys:Int32}" 让
-                 selector 拿 enum boxed Int32 路由。 -->
+                 selector 拿 enum boxed Int32 路由。
+                 v1.0.0.x (2026-09-18) T49:Visibility 改绑 IsShowingContent = !IsEmpty && !IsNoMatch,
+                 让 ContentControl 在"无匹配"时也隐藏(空 state / no-match 状态互斥)。 -->
             <ContentControl Content="{Binding ActiveViewMode, FallbackValue={x:Static views:ViewMode.Cards}}"
-                            Visibility="{Binding IsEmpty, Converter={StaticResource InverseBoolToVisibility}}">
+                            Visibility="{Binding IsShowingContent, Converter={StaticResource BoolToVisibility}}">
                 <ContentControl.ContentTemplateSelector>
                     <views:ViewModeTemplateSelector
                         CardsTemplate="{StaticResource CardsViewTemplate}"

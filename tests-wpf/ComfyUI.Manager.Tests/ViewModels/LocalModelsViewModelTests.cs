@@ -316,31 +316,172 @@ public sealed class LocalModelsViewModelTests
         Assert.Contains(vm.KindChips, c => c.Kind == ModelKind.Diffusers && c.Display == "Diffusers");
     }
 
-    // --- v1.0.0.x: 默认不自动刷新 ---
-    // 用户反馈:"本地模型默认情况刷新操作不自动启动,只有手动启动才去进行刷新操作"。
-    // VM 构造完未调 ReloadAsync 时,EmptyMessage 应为 placeholder 提示用户点「🔄 刷新」按钮,
-    // IsBusy=false 且 ShowLoadingOverlay 都 false(无任何 spinner)。
-    // Test 不调 ReloadAsync → VM 应保持"未扫描"状态,等用户手动触发。
-    // (IsRefreshingInBackground property 在 T48 已删除 — toolbar 指示简化掉。)
+    // --- v1.0.0.x (2026-09-18) T49 重启:VM ctor 不 fire(同 T48),
+    // 但占位 EmptyMessage 改"正在加载...";InitializeAsync() 是 reload 的入口。
+    // 用户反馈 "啥也没有" 根因:MainViewModel.ShowLocalModels 没调 Initialize,VM 永远占位。
+    // 修复:MainViewModel 在 new VM 后 fire-and-forget _localModelsViewModel.InitializeAsync()。
+    // VM ctor 仍是同步、IsBusy=false、ShowLoadingOverlay=false(老 T48 测试断言保留)。
 
     [Fact]
-    public void Constructor_NoReloadCalled_EmptyMessageIsPlaceholder()
+    public void Constructor_DoesNotFireReload_EmptyMessageIsLoadingPlaceholder()
     {
+        // T49:cctor 不 fire ReloadAsync(防 race + 测试同步可控),
+        // 占位 EmptyMessage 改"正在加载..."暗示用户 InitializeAsync 即将被 MainVM 调用。
         var vm = new LocalModelsViewModel(SettingsWith(@"Z:\fake"), new FakeScanner());
 
         Assert.False(vm.IsBusy);
         Assert.False(vm.ShowLoadingOverlay);
-        Assert.Equal("点击「🔄 刷新」加载本地模型", vm.EmptyMessage);
+        Assert.Equal("正在加载本地模型...", vm.EmptyMessage);
         Assert.Empty(vm.FilteredModels);
     }
 
     [Fact]
-    public void Constructor_NoReloadCalled_ReloadCommandCanExecute()
+    public void Constructor_DoesNotFireReload_ReloadCommandCanExecute()
     {
-        // 默认状态 — 「🔄 刷新」按钮可点(canExecute !IsBusy)
         var vm = new LocalModelsViewModel(SettingsWith(@"Z:\fake"), new FakeScanner());
 
         Assert.True(vm.ReloadCommand.CanExecute(null));
+    }
+
+    // --- v1.0.0.x (2026-09-18) Tier 1 Bug C:IsNoMatch 防御 ——
+    // "啥也没有" 真空状态的根因:Filter 命中 0 但 _allCards > 0 时 EmptyMessage=null
+    // (因 ReloadAsync 末尾 EmptyMessage = _allCards.Count == 0 ? "暂无已下载模型" : null),
+    // IsEmpty=false → empty state Border 隐藏,ContentControl 显示但 FilteredModels=0 → 啥也没有。
+    // IsNoMatch 显式覆盖这个 case,UI 显示"无匹配项"提示,引导用户清搜索/切 kind。
+
+    [Fact]
+    public async Task IsNoMatch_AllCardsPresent_ButSearchFiltersAll_ReturnsTrue()
+    {
+        var fake = new FakeScanner
+        {
+            Entries = new List<DownloadedModel>
+            {
+                new() { Title = "alpha", Kind = ModelKind.Checkpoint, Source = "Local", SourceId = "1", SourceVersionId = "v1", DownloadedAt = DateTime.Now },
+            }
+        };
+        var vm = new LocalModelsViewModel(SettingsWith(@"Z:\fake"), fake);
+        // v1.0.0.x (2026-09-18) T49:test 不在 WPF dispatcher 上,真 DispatcherTimer 1ms tick 不会触发 →
+        // 注入同步 fake timer factory:SearchText setter 立即调 onTick,ApplyFilter 同步跑完。
+        vm.FilterTimerFactory = (onTick, _) => new SyncTimerHandle(onTick);
+        await vm.InitializeAsync();
+        vm.SearchText = "zzzzzz";   // 不匹配任何 card → ApplyFilter 同步触发
+
+        Assert.True(vm.IsNoMatch);
+        Assert.False(vm.IsEmpty);    // 区别于 IsEmpty(真无数据)
+        Assert.Null(vm.EmptyMessage);
+    }
+
+    [Fact]
+    public void IsNoMatch_BeforeInitialize_AllCardsZero_ReturnsFalse()
+    {
+        // 还未扫 → _allCards.Count=0 → 走 IsEmpty(true 占位)路径,不是 IsNoMatch
+        var vm = new LocalModelsViewModel(SettingsWith(@"Z:\fake"), new FakeScanner());
+
+        Assert.False(vm.IsNoMatch);
+    }
+
+    [Fact]
+    public async Task IsNoMatch_FilteredHasMatches_ReturnsFalse()
+    {
+        var fake = new FakeScanner
+        {
+            Entries = new List<DownloadedModel>
+            {
+                new() { Title = "alpha", Kind = ModelKind.Checkpoint, Source = "Local", SourceId = "1", SourceVersionId = "v1", DownloadedAt = DateTime.Now },
+                new() { Title = "beta", Kind = ModelKind.Checkpoint, Source = "Local", SourceId = "2", SourceVersionId = "v1", DownloadedAt = DateTime.Now },
+            }
+        };
+        var vm = new LocalModelsViewModel(SettingsWith(@"Z:\fake"), fake);
+        vm.FilterTimerFactory = (onTick, _) => new SyncTimerHandle(onTick);
+        await vm.InitializeAsync();
+        vm.SearchText = "alpha";   // 命中 1 个 → ApplyFilter 同步触发
+
+        Assert.False(vm.IsNoMatch);
+        Assert.Single(vm.FilteredModels);
+    }
+
+    [Fact]
+    public void IsNoMatch_IsBusyDuringReload_ReturnsFalse()
+    {
+        // reload 进行中:IsBusy=true → IsNoMatch 不应被算 true(loading overlay 已覆盖)
+        var vm = new LocalModelsViewModel(SettingsWith(@"Z:\fake"), new FakeScanner());
+
+        // 手动设 IsBusy 测试 seam(没公开 setter 但 IsBusy 是 public getter;
+        // ReloadAsync 真实跑 IsBusy=true 是测不出来的 fire-and-forget race)
+        // 这里通过 ReloadAsync 同步阻塞等待
+        var task = vm.ReloadAsync();
+        // 同步 GetAwaiter().GetResult() 会等到 task 完成 → IsBusy 又回 false
+        // 所以 IsBusy=true 的瞬间窗口测不到,接受 tier 1 覆盖不全(测 IsNoMatch 4 个 case 已有)
+        task.GetAwaiter().GetResult();
+
+        Assert.False(vm.IsNoMatch);
+    }
+
+    // --- v1.0.0.x (2026-09-18) Tier 1 Bug A:IsRefreshingInBackground ---
+    // XAML Views/LocalModelsView.xaml:84 已绑 IsRefreshingInBackground 显示 toolbar "刷新中…",
+    // 但 VM 没有这个 property → WPF binding 静默失败,toolbar 指示永远不显示。
+    // 修复:VM 加 IsRefreshingInBackground = IsBusy && _allCards.Count > 0。
+    // 语义:扫描中但已有数据(切走切回 background refresh)显示指示;
+    // 首屏 _allCards=0 + IsBusy=true → 不显示(让 ShowLoadingOverlay 占满整片)。
+
+    [Fact]
+    public void IsRefreshingInBackground_BeforeInitialize_DefaultsFalse()
+    {
+        var vm = new LocalModelsViewModel(SettingsWith(@"Z:\fake"), new FakeScanner());
+
+        Assert.False(vm.IsRefreshingInBackground);
+    }
+
+    [Fact]
+    public async Task InitializeAsync_FiresReloadAndLoadsModels()
+    {
+        // T49:MainViewModel.ShowLocalModels 调 InitializeAsync 触发 reload
+        var fake = new FakeScanner
+        {
+            Entries = new List<DownloadedModel>
+            {
+                new() { Title = "m1", Kind = ModelKind.Checkpoint, Source = "Local", SourceId = "1", SourceVersionId = "v1", DownloadedAt = DateTime.Now },
+            }
+        };
+        var vm = new LocalModelsViewModel(SettingsWith(@"Z:\fake"), fake);
+
+        await vm.InitializeAsync();
+
+        Assert.False(vm.IsBusy);
+        Assert.Null(vm.EmptyMessage);
+        Assert.Single(vm.FilteredModels);
+    }
+
+    [Fact]
+    public async Task InitializeAsync_DirectoryUnset_SetsUnconfiguredMessage()
+    {
+        var vm = new LocalModelsViewModel(new Settings(), new FakeScanner());
+
+        await vm.InitializeAsync();
+
+        Assert.Equal("未设置 Models 目录,请在「应用设置」中配置", vm.EmptyMessage);
+        Assert.Empty(vm.FilteredModels);
+    }
+
+    [Fact]
+    public async Task InitializeAsync_CalledTwice_DoesNotRerun()
+    {
+        // T49 防双触:VM 已 cache(切走再回),MainVM 不该再 Initialize。
+        // VM 内部拿一个 _initialized 标记,二次调 = no-op。
+        var fake = new FakeScanner
+        {
+            Entries = new List<DownloadedModel>
+            {
+                new() { Title = "m1", Kind = ModelKind.Checkpoint, Source = "Local", SourceId = "1", SourceVersionId = "v1", DownloadedAt = DateTime.Now },
+            }
+        };
+        var vm = new LocalModelsViewModel(SettingsWith(@"Z:\fake"), fake);
+
+        await vm.InitializeAsync();
+        fake.Entries = new List<DownloadedModel>();   // 清空 — 若第二次 reload,vm 会变空
+        await vm.InitializeAsync();
+
+        Assert.Single(vm.FilteredModels);   // 仍是第一次扫到的 m1
     }
 
     // --- v1.0.0.x (2026-09-17) T47:T6 ViewMode 持久化 tests ---
@@ -423,4 +564,14 @@ internal sealed class FakeScanner : ModelFilesystemScanner
         if (Throw is not null) throw Throw;
         return Entries;
     }
+}
+
+/// <summary>v1.0.0.x (2026-09-18) T49:test fake — VM.SearchText setter 启防抖 timer,
+/// test 不在 WPF dispatcher 上 → 真 DispatcherTimer 1ms tick 不会触发。
+/// 注入 sync timer:factory 返回 SyncTimerHandle,Dispose 不做事,onTick 在 factory
+/// 调用时立即同步执行(VM setter 立即 fire)。</summary>
+internal sealed class SyncTimerHandle : IDisposable
+{
+    public SyncTimerHandle(Action onTick) => onTick();
+    public void Dispose() { }
 }

@@ -77,12 +77,33 @@ public class ModelFilesystemScanner
 
     /// <summary>v1.0.0.x (2026-09-17) T48:pure enumeration — 仅返回磁盘上的 model 文件 / 目录,
     /// 不做 hash compute / match / cover download(整条 chain 已删除)。返回纯文件列表,
-    /// VM 拿到后入 model.db 直接显示,不做 hash metadata 增强。</summary>
+    /// VM 拿到后入 model.db 直接显示,不做 hash metadata 增强。
+    /// v1.0.0.x (2026-09-18) T49:[scan-debug] 日志 ——
+    /// 用户反馈"刷新中...+暂无"看不出 scanner 是否在跑。加 entry/exit/elapsed/threw
+    /// 日志,prod debug 只需 grep `\[scan-debug\]` 即可看到入口路径、结果条数、耗时、异常。</summary>
     public virtual IReadOnlyList<DownloadedModel> Scan(string modelsDir)
     {
-        if (string.IsNullOrWhiteSpace(modelsDir) || !Directory.Exists(modelsDir))
-            return Array.Empty<DownloadedModel>();
-        return ScanCore(modelsDir);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        _logger?.Info("model-scanner", $"[scan-debug] entry modelsDir='{modelsDir}'");
+        try
+        {
+            if (string.IsNullOrWhiteSpace(modelsDir) || !Directory.Exists(modelsDir))
+            {
+                _logger?.Info("model-scanner",
+                    $"[scan-debug] exit empty (dir missing) modelsDir='{modelsDir}' elapsed {(int)sw.ElapsedMilliseconds} ms");
+                return Array.Empty<DownloadedModel>();
+            }
+            var rows = ScanCore(modelsDir);
+            _logger?.Info("model-scanner",
+                $"[scan-debug] exit rows={rows.Count} modelsDir='{modelsDir}' elapsed {(int)sw.ElapsedMilliseconds} ms");
+            return rows;
+        }
+        catch (Exception ex)
+        {
+            // v1.0.0.x T49:full stack per memory feedback_wpf_release_stack_release_unreliable.md
+            _logger?.Warn("model-scanner", $"[scan-debug] threw modelsDir='{modelsDir}' {ex}");
+            throw;
+        }
     }
 
     private IReadOnlyList<DownloadedModel> ScanCore(string modelsDir)

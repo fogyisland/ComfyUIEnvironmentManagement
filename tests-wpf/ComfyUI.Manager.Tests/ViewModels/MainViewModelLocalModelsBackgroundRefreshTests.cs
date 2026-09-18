@@ -11,11 +11,13 @@ using Xunit;
 namespace ComfyUI.Manager.Tests.ViewModels;
 
 /// <summary>
-/// v1.0.0.x:用户反馈修复 — "每次点到本地模型都会刷新,这其实不对; 刷新应该是后台刷新。
-/// 而且刷新也是后台执行,不要让前台冻住"。
-/// ShowLocalModels 完全不 fire ReloadAsync — VM ctor 已经设 EmptyMessage placeholder
-/// 提醒用户点「🔄 刷新」按钮。后续 click 走纯 cache 显示(VM 缓存,无 IO)。
-/// 新数据(用户下载新模型)需显式点 toolbar「🔄 刷新」按钮触发后台 Task.Run scanner。
+/// v1.0.0.x (2026-09-18) T49:用户反馈 "啥也没有" 根因 ——
+/// 旧设计:ShowLocalModels 不 fire ReloadAsync,VM ctor 设 placeholder,等用户点「🔄 刷新」。
+/// 用户不点 → 永远占位 → "啥也没有"。
+/// T49 修复:ShowLocalModels 在 new VM 后 fire-and-forget _localModelsViewModel.InitializeAsync()
+/// 触发**首次**后台扫描;VM 内部 _initialized 防重入,后续切走切回 sidebar **不重扫**
+/// (纯 cache 显示)。用户点 toolbar「🔄 刷新」按钮 → ReloadCommand 强制重扫。
+/// 测试反映新行为:首访 1 次扫描,后续 0 次。
 /// </summary>
 public sealed class MainViewModelLocalModelsBackgroundRefreshTests : IDisposable
 {
@@ -47,44 +49,44 @@ public sealed class MainViewModelLocalModelsBackgroundRefreshTests : IDisposable
     }
 
     [Fact]
-    public async Task ShowLocalModels_FirstVisit_DoesNotTriggerReload()
+    public async Task ShowLocalModels_FirstVisit_TriggersOneReload()
     {
-        // v1.0.0.x:用户反馈 "默认情况刷新操作不自动启动" — VM ctor 已设 EmptyMessage
-        // placeholder 提示用户手动点「🔄 刷新」按钮。ShowLocalModels 第一次进 VM 构造
-        // 路径(lazy),但 **不** fire ReloadAsync。scanner.ScanCount = 0。
+        // v1.0.0.x T49:首访 fire-and-forget InitializeAsync → ScanCount=1(后台 task 有时序,
+        // 50ms 内完成 — FakeScanner/Scan() 是同步,只等 InitializeAsync 路径调一次)。
         var vm = NewVm();
         var scanner = new CountingScanner();
         vm.LocalModelsScannerFactoryOverride = () => scanner;
         vm.LocalModelsViewFactory = _ => new StubLocalModelsView();
 
         vm.ShowLocalModelsCommand.Execute(null);
-        await Task.Delay(50);
-        Assert.Equal(0, scanner.ScanCount);
+        await Task.Delay(100);
+        Assert.Equal(1, scanner.ScanCount);
     }
 
     [Fact]
-    public async Task ShowLocalModels_SubsequentVisits_DoNotTriggerReload()
+    public async Task ShowLocalModels_SubsequentVisits_DoNotTriggerAdditionalReload()
     {
-        // v1.0.0.x:后续 click 走纯 cache 显示(VM 已 cache),无 IO → scanner.ScanCount 始终 0。
+        // v1.0.0.x T49:VM 已 cache,_initialized=true 防重入 → 后续 ShowLocalModels no-op,
+        // 扫描总数仍是 1(首访那 1 次)。
         var vm = NewVm();
         var scanner = new CountingScanner();
         vm.LocalModelsScannerFactoryOverride = () => scanner;
         vm.LocalModelsViewFactory = _ => new StubLocalModelsView();
 
         vm.ShowLocalModelsCommand.Execute(null);
-        await Task.Delay(50);
-        Assert.Equal(0, scanner.ScanCount);
+        await Task.Delay(100);
+        Assert.Equal(1, scanner.ScanCount);
 
         vm.ShowLocalModelsCommand.Execute(null);   // 再次
         await Task.Delay(50);
-        Assert.Equal(0, scanner.ScanCount);       // 验证:扫描次数仍为 0
+        Assert.Equal(1, scanner.ScanCount);        // 仍 1 — VM 已 cache,InitializeAsync 防重入
     }
 
     [Fact]
-    public async Task ShowLocalModels_ManyVisits_ZeroReloadsTotal()
+    public async Task ShowLocalModels_ManyVisits_OnlyOneReloadTotal()
     {
-        // v1.0.0.x:极端测试 — 连点 5 次本地模型 tab,scanner 一次都不跑。
-        // 防回归:有开发者手抖把自动 reload 加回去,这里立刻 fail。
+        // v1.0.0.x T49:连点 5 次本地模型 tab,scanner 只跑 1 次。防回归:有开发者
+        // 把 InitializeAsync 防重入去掉,这里立刻 fail。
         var vm = NewVm();
         var scanner = new CountingScanner();
         vm.LocalModelsScannerFactoryOverride = () => scanner;
@@ -95,8 +97,9 @@ public sealed class MainViewModelLocalModelsBackgroundRefreshTests : IDisposable
             vm.ShowLocalModelsCommand.Execute(null);
             await Task.Delay(30);
         }
+        await Task.Delay(100);   // 等最后那次 fire-and-forget 跑完
 
-        Assert.Equal(0, scanner.ScanCount);
+        Assert.Equal(1, scanner.ScanCount);
     }
 
     /// <summary>非阻塞 counting scanner — 每次 Scan() 增加 count 后返空列表;

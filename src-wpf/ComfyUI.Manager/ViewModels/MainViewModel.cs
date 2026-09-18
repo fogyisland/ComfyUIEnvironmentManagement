@@ -936,9 +936,9 @@ public class MainViewModel : ViewModelBase
         CurrentSection = MainSection.LocalModels;
         // v1.0.0.x (2026-09-17) T48:删 CivitAI lookup chain 注入 — 整个 chain 已删除,
         // VM 现在只依赖 settings + scanner + logger + (可选) UI 状态 K-V repo。
-        // 用户反馈 "本地模型默认情况刷新操作不自动启动,只有手动启动才去进行刷新操作"。
-        // 修复:VM ctor 设 EmptyMessage placeholder 提醒点「🔄 刷新」;ShowLocalModels **不**
-        // fire-and-forget 触发 ReloadAsync。后续切回(VM 已 cache)也直接显示缓存数据,零 IO。
+        // v1.0.0.x (2026-09-18) T49:用户反馈 "啥也没有" 根因 = VM ctor 不自动 fire reload,
+        // 用户不点「🔄 刷新」就永远占位。修复:ShowLocalModels 在 new VM 后 fire-and-forget
+        // _localModelsViewModel.InitializeAsync() — VM 内部 _initialized 防重入,二次切回 no-op。
         // 用户点 toolbar 「🔄 刷新」按钮 → _reloadCommand → ReloadAsync → Task.Run 后台 scanner。
         if (_localModelsViewModel is null)
         {
@@ -956,6 +956,9 @@ public class MainViewModel : ViewModelBase
             _localModelsView = LocalModelsViewFactory is null
                 ? new LocalModelsView { DataContext = _localModelsViewModel }
                 : LocalModelsViewFactory(_localModelsViewModel);
+            // v1.0.0.x (2026-09-18) T49:fire-and-forget 触发首次扫描。
+            // 捕异常防止 unobserved Task exception — VM 内部 catch 已 log,这里再加一层兜底。
+            _ = SafeInitializeAsync(_localModelsViewModel);
         }
         // v1.0.0.x (2026-09-17) T48:删 _localModelsViewModel.LoadFromDb() 调用 ——
         // LoadFromDb 依赖 LocalModelFilesRepository(已删的 DB 缓存层),VM ctor 也已
@@ -970,6 +973,21 @@ public class MainViewModel : ViewModelBase
     // chain(CivitAiLookupService + CivitaiHashCache + 4 matchers + orchestrator)已删除,
     // LocalModelsViewModel 不再需要 ScanContext hash 路径。ShowLocalModels 直接 new
     // 4-arg VM 即可。
+
+    /// <summary>v1.0.0.x (2026-09-18) T49:ShowLocalModels fire-and-forget 触发首次扫描 ——
+    /// 兜底捕 VM 未观察的异常(VM 内部 catch 已 log + EmptyMessage,这里只防 TaskScheduler
+    /// unobserved exception 升级到 process crash)。</summary>
+    private async Task SafeInitializeAsync(LocalModelsViewModel vm)
+    {
+        try
+        {
+            await vm.InitializeAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            _logger?.Warn("local-models", $"SafeInitializeAsync swallowed: {ex}");
+        }
+    }
 
     /// <summary>
     /// v0.6.21 T4: 强制刷新模型市场 — 用户在 Settings 改完 source 启用 / 镜像 URL / token 后
