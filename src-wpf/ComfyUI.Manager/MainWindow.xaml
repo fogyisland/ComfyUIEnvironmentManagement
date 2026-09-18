@@ -142,6 +142,14 @@
                              Command="{Binding ShowModelsCommand}"
                              IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Models, Mode=OneWay}"
                              Style="{StaticResource SidebarRadioButtonStyle}" />
+                <!-- v1.0.0 T52:模型下载 — clipboard JSON import。位置紧邻 ModelsButton
+                     (同类"下载/市场"分区,UI 上连排便于切换)。复用 T51
+                     MainViewModel.ShowDownloadToModelsDialogAsync 弹 dialog。
+                     v1.0.0:IsEnabled 由 sidebar.inf 控制(Downloads=0 灰显);命令实现已存在。 -->
+                <RadioButton x:Name="DownloadsButton" Content="📥 模型下载" GroupName="SidebarNav"
+                             Command="{Binding ShowDownloadsCommand}"
+                             IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Downloads, Mode=OneWay}"
+                             Style="{StaticResource SidebarRadioButtonStyle}" />
                 <RadioButton x:Name="LocalNodesButton" Content="本地节点" GroupName="SidebarNav"
                              Command="{Binding ShowLocalNodesCommand}"
                              IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=LocalNodes, Mode=OneWay}"
