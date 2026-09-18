@@ -52,7 +52,7 @@ public class ModelDownloader
             try
             {
                 log?.Report($"[开始] {v.Parent.Title} / {v.Name}");
-                var result = await DownloadAsync(v, modelsDir, log, null, ct);
+                var result = await DownloadAsync(v, modelsDir, log, null, kindOverride: null, ct: ct);
                 if (result.Success)
                 {
                     Interlocked.Increment(ref succeeded);
@@ -88,9 +88,13 @@ public class ModelDownloader
         string modelsDir,
         IProgress<string>? log = null,
         IProgress<ModelDownloadProgress>? progress = null,
+        // v1.0.0 T51:Dialog 允许用户覆盖 kind — null = 走 version.Parent.Kind(原行为)。
+        // Dialog 拿 SelectedKindOption.Kind 喂进来; marketplace 用 null(走 entry.Kind)。
+        ModelKind? kindOverride = null,
         CancellationToken ct = default)
     {
-        var kind = version.Parent.Kind;
+        // v1.0.0 T51:override 优先,fallback 到 version.Parent.Kind(向后兼容)
+        var kind = kindOverride ?? version.Parent.Kind;
         var kindSubfolder = kind.ToComfyUiSubfolder();
         var modelSlugId = ModelKindExtensions.ToSlugId(version.Parent.Title, version.Parent.SourceId);
         var versionSlugId = ModelKindExtensions.ToSlugId(version.Name, version.SourceVersionId);
