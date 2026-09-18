@@ -215,4 +215,45 @@ public class ModelSourceModelScopeTests
             + "}}"
             + "}";
     }
+
+    // T52 v2 task 5: GetByIdAsync — single model detail lookup
+    [Fact]
+    public async Task GetByIdAsync_ValidId_ReturnsEntry()
+    {
+        var json = """
+            {"Code":200,"Data":{"Id":12345,"Name":"SDXL Test","Revision":[{"RevisionId":"master","Files":[{"Name":"x.safetensors","DownloadUrl":"https://cdn/a","Size":204800}]}]}}
+            """;
+        var handler = new DelegatingHandlerStub(json);
+        var http = new HttpClient(handler);
+        var src = new ModelScopeModelSource(http, "https://www.modelscope.cn", "");
+
+        var entry = await src.GetByIdAsync("12345", CancellationToken.None);
+
+        Assert.NotNull(entry);
+        Assert.Equal("12345", entry!.SourceId);
+        Assert.Equal("SDXL Test", entry.Title);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_NotFound_ReturnsNull()
+    {
+        var handler = new DelegatingHandlerStub(HttpStatusCode.NotFound, "");
+        var http = new HttpClient(handler);
+        var src = new ModelScopeModelSource(http, "https://www.modelscope.cn", "");
+
+        var entry = await src.GetByIdAsync("99999", CancellationToken.None);
+
+        Assert.Null(entry);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_NetworkError_Throws()
+    {
+        var handler = new DelegatingHandlerStub();
+        handler.QueueException(new HttpRequestException("network down"));
+        var http = new HttpClient(handler);
+        var src = new ModelScopeModelSource(http, "https://www.modelscope.cn", "");
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => src.GetByIdAsync("12345", CancellationToken.None));
+    }
 }

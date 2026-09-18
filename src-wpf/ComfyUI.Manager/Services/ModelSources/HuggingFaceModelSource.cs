@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -230,6 +233,51 @@ public class HuggingFaceModelSource : IModelSource
             _logger?.Warn("model-huggingface", $"failed to map {summary.Id}: {ex.Message}");
             return null;
         }
+    }
+
+    /// <summary>v1.0.0.x (2026-09-18) T52 v2 task 5:通过 repo_id 拉取单个 HuggingFace ModelEntry。
+    /// ModelUrlParser 解析 "https://huggingface.co/owner/repo" → identifier "owner/repo" →
+    /// GET /api/models/{repo_id} 单条 endpoint,200 → inline map HfModelDetail,404 → null,
+    /// 其他错误 → throw HttpRequestException(由 caller 隔离)。</summary>
+    public async Task<ModelEntry?> GetByIdAsync(string identifier, CancellationToken ct)
+    {
+        var url = $"{_baseUrl}/api/models/{Uri.EscapeDataString(identifier)}";
+        using var resp = await _http.GetAsync(url, ct).ConfigureAwait(false);
+        if (resp.StatusCode == HttpStatusCode.NotFound) return null;
+        resp.EnsureSuccessStatusCode();
+        var detail = await resp.Content.ReadFromJsonAsync<HfModelDetail>(cancellationToken: ct).ConfigureAwait(false);
+        if (detail is null) return null;
+
+        var versions = new List<ModelVersionEntry>
+        {
+            new()
+            {
+                Id = $"{detail.Id}-main",
+                SourceVersionId = detail.Id,
+                Name = "latest",
+                BaseModel = string.Join(", ", detail.Tags?.Take(3) ?? Array.Empty<string>()),
+                SizeBytes = 0L,
+                PrimaryDownloadUrl = $"https://huggingface.co/{detail.Id}/resolve/main/{{sibling.rfilename}}",
+                Files = (detail.Siblings ?? new List<HfSibling>()).Select(s => new ModelFile
+                {
+                    Name = s.Rfilename,
+                    Format = Path.GetExtension(s.Rfilename).TrimStart('.'),
+                    SizeBytes = 0L,
+                    DownloadUrl = $"https://huggingface.co/{detail.Id}/resolve/main/{s.Rfilename}",
+                    IsPrimary = s == (detail.Siblings?.FirstOrDefault() ?? s),
+                }).ToList(),
+                PublishedAt = DateTime.UtcNow,
+            }
+        };
+
+        return new ModelEntry
+        {
+            Source = ModelSourceKind.HuggingFace,
+            SourceId = detail.Id,
+            Title = detail.Id,
+            Tags = detail.Tags ?? new List<string>(),
+            Versions = versions,
+        };
     }
 
     /// <summary>Priority-order tag → ModelKind mapping. Unknown → Other.</summary>

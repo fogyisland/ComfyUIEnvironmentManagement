@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
@@ -104,17 +105,68 @@ public class ModelSourceHuggingFaceTests
         Assert.NotEmpty(results);
     }
 
+    // T52 v2 task 5: GetByIdAsync — single repo lookup
+    [Fact]
+    public async Task GetByIdAsync_ValidRepoId_ReturnsEntry()
+    {
+        var json = """
+            {"id":"owner/repo","modelId":"owner/repo","private":false,"tags":["stable-diffusion"],"siblings":[{"rfilename":"x.safetensors"}],"cardData":{},"downloads":100,"likes":10}
+            """;
+        var handler = new RecordingHandler();
+        handler.QueueResponse(json);
+        var http = new HttpClient(handler);
+        var src = new HuggingFaceModelSource(http, "https://huggingface.co", "");
+
+        var entry = await src.GetByIdAsync("owner/repo", CancellationToken.None);
+
+        Assert.NotNull(entry);
+        Assert.Equal("owner/repo", entry!.SourceId);
+        Assert.Equal("owner/repo", entry.Title);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_NotFound_ReturnsNull()
+    {
+        var handler = new RecordingHandler();
+        handler.QueueResponse("", System.Net.HttpStatusCode.NotFound);
+        var http = new HttpClient(handler);
+        var src = new HuggingFaceModelSource(http, "https://huggingface.co", "");
+
+        var entry = await src.GetByIdAsync("nonexistent/repo", CancellationToken.None);
+
+        Assert.Null(entry);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_NetworkError_Throws()
+    {
+        // RecordingHandler does not have QueueException; create a handler that throws directly.
+        var handler = new ThrowingHandler(new HttpRequestException("network down"));
+        var http = new HttpClient(handler);
+        var src = new HuggingFaceModelSource(http, "https://huggingface.co", "");
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => src.GetByIdAsync("owner/repo", CancellationToken.None));
+    }
+
+    private class ThrowingHandler : HttpMessageHandler
+    {
+        private readonly Exception _ex;
+        public ThrowingHandler(Exception ex) { _ex = ex; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => throw _ex;
+    }
+
     private class RecordingHandler : HttpMessageHandler
     {
         public List<HttpRequestMessage> Requests { get; } = new();
-        private readonly Queue<string> _responseBodies = new();
-        public void QueueResponse(string body) => _responseBodies.Enqueue(body);
+        private readonly Queue<(string body, HttpStatusCode status)> _responseBodies = new();
+        public void QueueResponse(string body) => _responseBodies.Enqueue((body, HttpStatusCode.OK));
+        public void QueueResponse(string body, HttpStatusCode status) => _responseBodies.Enqueue((body, status));
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Requests.Add(request);
-            var body = _responseBodies.Count > 0 ? _responseBodies.Dequeue() : "{}";
-            return new HttpResponseMessage(HttpStatusCode.OK)
+            var (body, status) = _responseBodies.Count > 0 ? _responseBodies.Dequeue() : ("{}", HttpStatusCode.OK);
+            return new HttpResponseMessage(status)
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json"),
             };
