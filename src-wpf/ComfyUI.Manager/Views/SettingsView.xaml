@@ -183,6 +183,25 @@
                            Visibility="{Binding Dirty[FetchCatalogMetadata], Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
 
+            <!-- ============ v1.0.0.x (2026-09-18) T52 v2:下载 section ============ -->
+            <TextBlock Text="下载" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
+            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <TextBlock Text="模型下载并发上限:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ComboBox x:Name="MaxConcurrentDownloadsCombo"
+                          SelectedValuePath="Content"
+                          SelectedValue="{Binding MaxConcurrentDownloads, Mode=TwoWay, ValidatesOnExceptions=True, TargetNullValue=2}"
+                          Width="80" VerticalAlignment="Center">
+                    <ComboBoxItem Content="1" />
+                    <ComboBoxItem Content="2" />
+                    <ComboBoxItem Content="3" />
+                    <ComboBoxItem Content="4" />
+                </ComboBox>
+                <TextBlock Text=" ⚠" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center"
+                           Foreground="{DynamicResource WarningBrush}"
+                           ToolTip="尚未保存"
+                           Visibility="{Binding Dirty[MaxConcurrentDownloads], Converter={StaticResource BoolToVisibility}}" />
+            </StackPanel>
+
             <!-- ============ v1.0.0.x (2026-09-17):模型市场 section ============
                  默认关(避免尴尬),用户需在 marketplace 之外主动勾选才能看 NSFW 内容。
                  ModelMarketplaceVM ctor 读这个字段初始化 _includeNsfw;关闭时强制
