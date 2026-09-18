@@ -577,11 +577,56 @@ public class ModelSourceCivitAiTests
         var urlLines = lines.Where(l => l.StartsWith("[URL] ")).ToList();
         Assert.Single(urlLines);
     }
+
+    // —— T52 v2 task 4:IModelSource.GetByIdAsync + CivitAi impl ——
+    // ModelUrlParser 解析 URL "https://civitai.com/models/12345" → identifier "12345",
+    // 然后 GetByIdAsync 走 /api/v1/models/{id} 单条 endpoint 返回完整 ModelEntry。
+
+    [Fact]
+    public async Task GetByIdAsync_ValidId_ReturnsEntry()
+    {
+        // Plan verbatim gap fix:ModelEntry.SourceId 是 string(不是 int)— 所以断言 "12345" 而非 12345。
+        var json = """
+            {"id":12345,"name":"SDXL Test","description":"desc","tags":[],"creator":{"username":"alice"},"stats":{"downloadCount":100},"modelVersions":[{"id":1,"name":"v1","baseModel":"SDXL 1.0","files":[{"id":1,"name":"x.safetensors","sizeKB":1024,"downloadUrl":"https://x","primary":true}],"images":[]}]}
+            """;
+        var handler = new DelegatingHandlerStub(json);
+        var src = new CivitAiModelSource(CreateClient(handler), "https://civitai.com", "");
+
+        var entry = await src.GetByIdAsync("12345", CancellationToken.None);
+
+        Assert.NotNull(entry);
+        Assert.Equal("12345", entry!.SourceId);
+        Assert.Equal("SDXL Test", entry.Title);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_NotFound_ReturnsNull()
+    {
+        var handler = new DelegatingHandlerStub(HttpStatusCode.NotFound, "");
+        var src = new CivitAiModelSource(CreateClient(handler), "https://civitai.com", "");
+
+        var entry = await src.GetByIdAsync("99999", CancellationToken.None);
+
+        Assert.Null(entry);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_NetworkError_Throws()
+    {
+        var handler = new DelegatingHandlerStub();
+        handler.QueueException(new HttpRequestException("network down"));
+        var src = new CivitAiModelSource(CreateClient(handler), "https://civitai.com", "");
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => src.GetByIdAsync("12345", CancellationToken.None));
+    }
 }
 
 internal class DelegatingHandlerStub : HttpMessageHandler
 {
     private readonly Queue<(HttpStatusCode, string)> _responses = new();
+    // T52 v2 task 4: optional exception to throw on next SendAsync call
+    // (用于测试 network-error 路径)。
+    private Exception? _nextException;
     // v0.6.22+:记录每个发出的 request — 让测试能验证 Authorization: Bearer header。
     public List<HttpRequestMessage> Requests { get; } = new();
 
@@ -600,9 +645,18 @@ internal class DelegatingHandlerStub : HttpMessageHandler
         _responses.Enqueue((code, body));
     }
 
+    // T52 v2 task 4: 让下一次 SendAsync 抛指定 exception。
+    public void QueueException(Exception ex) => _nextException = ex;
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         Requests.Add(request);
+        if (_nextException is not null)
+        {
+            var ex = _nextException;
+            _nextException = null;
+            throw ex;
+        }
         var (code, body) = _responses.Count > 0 ? _responses.Dequeue() : (HttpStatusCode.OK, "{}");
         return Task.FromResult(new HttpResponseMessage(code)
         {

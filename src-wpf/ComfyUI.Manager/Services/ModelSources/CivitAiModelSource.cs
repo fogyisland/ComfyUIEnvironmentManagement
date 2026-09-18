@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -382,6 +384,26 @@ public class CivitAiModelSource : IModelSource
         }
 
         return entry;
+    }
+
+    /// <summary>v1.0.0.x (2026-09-18) T52 v2 task 4:通过 numeric id 拉取单个 CivitAI ModelEntry。
+    /// ModelUrlParser 解析 "https://civitai.com/models/12345" → identifier "12345" →
+    /// GET /api/v1/models/{id} 单条 endpoint,200 → MapItemToEntry,404 → null,
+    /// 其他错误 → throw HttpRequestException(由 caller 隔离)。</summary>
+    public async Task<ModelEntry?> GetByIdAsync(string identifier, CancellationToken ct)
+    {
+        var url = $"{_baseUrl.TrimEnd('/')}/api/v1/models/{Uri.EscapeDataString(identifier)}";
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!string.IsNullOrEmpty(_apiToken) && _baseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiToken);
+        }
+        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        if (resp.StatusCode == HttpStatusCode.NotFound) return null;
+        resp.EnsureSuccessStatusCode();
+        var item = await resp.Content.ReadFromJsonAsync<CivitAiItem>(JsonOpts, ct).ConfigureAwait(false);
+        if (item is null) return null;
+        return MapItemToEntry(item);
     }
 
     private static readonly JsonSerializerOptions JsonOpts = new()
