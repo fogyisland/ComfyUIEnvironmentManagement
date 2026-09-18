@@ -1,0 +1,17 @@
+<UserControl x:Class="ComfyUI.Manager.Views.DownloadsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             d:DataContext="{d:DesignInstance Type=vm:DownloadsViewModel, IsDesignTimeCreatable=False}">
+    <!--
+      T52 模型下载独立入口 — Task 4 占位 (空 Grid);
+      Task 5 加 3 状态 StackPanel (空/主/错误)。
+    -->
+    <Grid>
+        <TextBlock Text="📥 模型下载 — Task 5 即将填充" VerticalAlignment="Center" HorizontalAlignment="Center"
+                   Foreground="{DynamicResource OutlineBrush}" />
+    </Grid>
+</UserControl>

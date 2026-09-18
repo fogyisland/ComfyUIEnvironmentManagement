@@ -831,9 +831,10 @@ public class MainViewModel : ViewModelBase
         CurrentSection = MainSection.Downloads;
         if (_downloadsViewModel is null)
         {
-            // 复用 T51 ShowDownloadToModelsDialogAsync(已 public)
+            // 复用 T51 ShowDownloadToModelsDialogAsync(已 public);DownloadsViewModel 期望 sync Action,
+            // 用 fire-and-forget lambda 适配,丢弃返回的 Task(dialog 内部自己 ShowDialog 阻塞,失败走 dialog 内部 banner)。
             _downloadsViewModel = new DownloadsViewModel(
-                onDownloadVersion: ShowDownloadToModelsDialogAsync);
+                onDownloadVersion: (m, v) => _ = ShowDownloadToModelsDialogAsync(m, v));
             _downloadsView = DownloadsViewFactory is null
                 ? new DownloadsView { DataContext = _downloadsViewModel }
                 : DownloadsViewFactory(_downloadsViewModel) as DownloadsView;
