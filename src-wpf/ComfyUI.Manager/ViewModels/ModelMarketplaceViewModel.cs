@@ -25,7 +25,6 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
 {
     private readonly ModelMarketplaceService _marketplace;
     private readonly ModelDownloader _downloader;
-    private readonly ModelFilesystemScanner _scanner;
     private readonly Settings _settings;
     private readonly AppLogger? _logger;
     // v0.6.22+:可选 settings 持久化钩子 — proxy toggle 写完设置后立即 Save(用户勾选
@@ -106,7 +105,6 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
     public ModelMarketplaceViewModel(
         ModelMarketplaceService marketplace,
         ModelDownloader downloader,
-        ModelFilesystemScanner scanner,
         Settings settings,
         AppLogger? logger,
         // v0.6.22+:可选 SettingsRepository — proxy toggle 写入后立即 Save 到 .manager/settings.json。
@@ -115,7 +113,6 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
     {
         _marketplace = marketplace;
         _downloader = downloader;
-        _scanner = scanner;
         _settings = settings;
         _logger = logger;
         _settingsRepo = settingsRepo;

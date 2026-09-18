@@ -59,7 +59,6 @@ public class ModelMarketplaceViewModelTests
         var vm = new ModelMarketplaceViewModel(
             marketplace: null!,
             downloader: null!,
-            scanner: null!,
             settings: null!,
             logger: null);
         Assert.Empty(vm.Models);
@@ -183,7 +182,7 @@ public class ModelMarketplaceViewModelTests
     public void IncludeNsfw_SettingsDisabled_DefaultsFalseAndCheckboxDisabled()
     {
         var settings = new Settings();  // v1.0.0.x 默认 EnableNsfwInMarketplace = false
-        var vm = new ModelMarketplaceViewModel(null!, null!, null!, settings, null);
+        var vm = new ModelMarketplaceViewModel(null!, null!, settings, null, null);
 
         Assert.False(vm.IncludeNsfw, "settings 关 → VM.IncludeNsfw 应 false");
         Assert.False(vm.EnableNsfwInMarketplace, "settings 关 → EnableNsfwInMarketplace 应 false");
@@ -195,7 +194,7 @@ public class ModelMarketplaceViewModelTests
     {
         // settings 关 → setter 写 true 被 guard 拒绝,值仍 false,不触发 RefreshAsync
         var settings = new Settings();
-        var vm = new ModelMarketplaceViewModel(null!, null!, null!, settings, null);
+        var vm = new ModelMarketplaceViewModel(null!, null!, settings, null, null);
         Assert.False(vm.IncludeNsfw);
 
         var beforeChanged = 0;
@@ -211,7 +210,7 @@ public class ModelMarketplaceViewModelTests
     {
         // settings 开 → 走原 v0.6.22 逻辑:setter 接受并触发 RefreshAsync
         var settings = new Settings { EnableNsfwInMarketplace = true };
-        var vm = new ModelMarketplaceViewModel(null!, null!, null!, settings, null);
+        var vm = new ModelMarketplaceViewModel(null!, null!, settings, null, null);
 
         Assert.True(vm.EnableNsfwInMarketplace);
         Assert.True(vm.IsNsfwCheckboxEnabled);
@@ -344,7 +343,7 @@ public class ModelMarketplaceViewModelTests
             MakeNsfwModel(2, ModelNsfwKind.Mature),
             MakeNsfwModel(3, ModelNsfwKind.NSFW));
         var settings = new Settings { EnableNsfwInMarketplace = true };
-        var vm = new ModelMarketplaceViewModel(marketplace, null!, null!, settings, null);
+        var vm = new ModelMarketplaceViewModel(marketplace, null!, settings, null, null);
         vm.RefreshAsync().GetAwaiter().GetResult();
         Assert.True(vm.IncludeNsfw);
         Assert.Equal(3, vm.Models.Count);
@@ -360,7 +359,7 @@ public class ModelMarketplaceViewModelTests
             MakeNsfwModel(2, ModelNsfwKind.Mature),
             MakeNsfwModel(3, ModelNsfwKind.NSFW));
         var settings = new Settings { EnableNsfwInMarketplace = true };
-        var vm = new ModelMarketplaceViewModel(marketplace, null!, null!, settings, null);
+        var vm = new ModelMarketplaceViewModel(marketplace, null!, settings, null, null);
         await vm.RefreshAsync();
         await marketplacetempToggle(vm, marketplace);
         Assert.Single(vm.Models);
@@ -374,7 +373,7 @@ public class ModelMarketplaceViewModelTests
             MakeNsfwModel(1, ModelNsfwKind.SFW),
             MakeNsfwModel(2, ModelNsfwKind.NSFW));
         var settings = new Settings { EnableNsfwInMarketplace = true };
-        var vm = new ModelMarketplaceViewModel(marketplace, null!, null!, settings, null);
+        var vm = new ModelMarketplaceViewModel(marketplace, null!, settings, null, null);
         await vm.RefreshAsync();
         await marketplacetempToggle(vm, marketplace);
         Assert.Single(vm.Models);
@@ -389,7 +388,7 @@ public class ModelMarketplaceViewModelTests
         // 旧行为只调 ApplyFilter 不重 fetch,source 没机会返回正确的全量 SFW。
         var marketplace = new MockModelMarketplaceService { DelayMs = 20 };
         var settings = new Settings { EnableNsfwInMarketplace = true };
-        var vm = new ModelMarketplaceViewModel(marketplace, null!, null!, settings, null);
+        var vm = new ModelMarketplaceViewModel(marketplace, null!, settings, null, null);
         await vm.RefreshAsync();
         Assert.True(marketplace.LastIncludeNsfw);  // 默认 true
         vm.IncludeNsfw = false;

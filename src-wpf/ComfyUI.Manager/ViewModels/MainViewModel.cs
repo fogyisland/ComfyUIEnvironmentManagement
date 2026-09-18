@@ -32,9 +32,6 @@ public enum MainSection
     LocalNodes,  // v0.6.15
     // v0.6.19: 工作流市场 — between LocalNodes and Settings
     Workflows,
-    // v1.0.0 本地模型: 已下载模型纯查看页 — Kind 分类 + 切走再回来保留 sort/filter。
-    // 紧邻 Workflows(同类"内容源"分区,UI 连排便于切换)。
-    LocalModels,
     // v1.0.0 multi-template T8: 模板管理 — 紧邻 Workflows(同类"内容源"分区,
     // UI 上连排便于切换)。
     Templates,
@@ -152,9 +149,6 @@ public class MainViewModel : ViewModelBase
     // 让 env-start 成功后 fire-and-forget 把已下载 workflow subfolder symlink 到
     // <env.ComfyuiSource>/user/default/workflows/。可空保留旧测试 ctor 兼容。
     private readonly WorkflowSymlinker? _workflowSymlinker;
-    // v0.6.20 T9: ModelSymlinker — 透传给 EnvironmentListViewModel 让 env-start 成功后
-    // fire-and-forget sync 已下载 models 到 env。可空保留旧测试 ctor 兼容。
-    private readonly ModelSymlinker? _modelSymlinker;
     // v1.0.0 T11: 通用 template source updater —— 由 App.xaml.cs 注入, 透传给
     // TemplateManagementViewModel(ShowTemplateManagement), 让每张模板卡
     // "更新源码" 按钮调用 TemplateSourceUpdater.UpdateAsync(targetDir, repoUrl)。
@@ -194,15 +188,6 @@ public class MainViewModel : ViewModelBase
     // 切走再回来复用同一份 VM,保留编辑状态(选中/滚动位置)。
     private TemplateManagementViewModel? _templateManagementViewModel;
     private object? _templateManagementView;
-    // v1.0.0 T3: 本地模型页 VM/View 缓存(同 ShowTemplateManagement 懒构造模式)。
-    // 首次进入 new VM(注入 Settings + scanner + logger),View 由 T3 factory 注入;
-    // 切走再回来复用同一份 VM 保留 kind chip 选中 / sort / 滚动位置。
-    // v1.0.0.x (2026-09-17) T48:删 _civitaiHashCache / _civitaiMatcherOrchestrator
-    // 字段 + CivitaiMatcherOrchestrator property — 整个 CivitAI lookup chain
-    // (CivitAiLookupService + 4 matchers + orchestrator)已删除,VM 不再需要
-    // ScanContext hash 路径,直接走 _scanner.Scan(dir) 出结果。
-    private LocalModelsViewModel? _localModelsViewModel;
-    private object? _localModelsView;
 
     public ErrorBannerViewModel ErrorBanner { get; } = new();
     public StatusBarViewModel StatusBar { get; }
@@ -275,10 +260,6 @@ public class MainViewModel : ViewModelBase
 
     /// <summary>
     /// v1.0.0 T3: 构造本地模型 View 的工厂 hook。
-    /// 默认 new <see cref="LocalModelsView"/>;测试可注入 stub 返回,绕开 WPF STA 初始化。
-    /// </summary>
-    internal Func<LocalModelsViewModel, object?>? LocalModelsViewFactory { get; set; }
-
     /// <summary>
     /// 测试用:获取当前缓存的"环境"页 VM(若有)。用于断言 ShowEnvironments
     /// 复用同一实例。
@@ -414,7 +395,6 @@ public class MainViewModel : ViewModelBase
     public RelayCommand ShowWorkflowsCommand { get; }    // v0.6.19 T10: 侧栏 8th "工作流市场"
     public RelayCommand ShowModelsCommand { get; }      // v0.6.20 T9: 侧栏 9th "模型市场"
     public RelayCommand ShowTemplateManagementCommand { get; }  // v1.0.0 T8: 模板管理
-    public RelayCommand ShowLocalModelsCommand { get; }       // v1.0.0 T3: 本地模型
     public RelayCommand ShowSettingsCommand { get; }
     // v1.0.0.x (2026-09-05) feat/nodelist-redesign
     public RelayCommand ShowNodelistViewCommand { get; }
@@ -499,9 +479,6 @@ public class MainViewModel : ViewModelBase
         // env-start 成功后 fire-and-forget sync workflows 到 env 的 user/default/workflows/。
         // 可空保留旧测试 ctor 兼容。
         WorkflowSymlinker? workflowSymlinker = null,
-        // v0.6.20 T9: ModelSymlinker — 传给 EnvironmentListViewModel 让 env-start 成功后
-        // fire-and-forget sync 已下载 models 到 env 的 models/<kind>/。可空保留旧测试 ctor 兼容。
-        ModelSymlinker? modelSymlinker = null,
         // v1.0.0 T11: 通用 template source updater —— 由 ShowTemplateManagement
         // 透传给 TemplateManagementViewModel 让 "更新源码" 按钮触发 wipe + git clone。
         // 可空保留测试 ctor 兼容(null 时 UpdateSourceCommand 走 no-op)。
@@ -600,8 +577,6 @@ public class MainViewModel : ViewModelBase
         _http = http;
         _httpBuilder = httpBuilder;
         _workflowSymlinker = workflowSymlinker;
-        // v0.6.20 T9: ModelSymlinker — 透传给 EnvironmentListViewModel env-start 同步 model junction。
-        _modelSymlinker = modelSymlinker;
         // v1.0.0 T11: 通用 template source updater — 由 ShowTemplateManagement 透传给
         // TemplateManagementViewModel(每张模板卡 "更新源码" 按钮)。
         _templateSourceUpdater = templateSourceUpdater;
@@ -619,8 +594,6 @@ public class MainViewModel : ViewModelBase
         ShowTemplateManagementCommand = new RelayCommand(_ => ShowTemplateManagement());
         // v1.0.0.x feat/nodelist-redesign
         ShowNodelistViewCommand = new RelayCommand(_ => ShowNodelistView());
-        // v1.0.0 T3:本地模型命令。ShowLocalModels 懒构造 LocalModelsViewModel + 触发 Initialize。
-        ShowLocalModelsCommand = new RelayCommand(_ => ShowLocalModels());
         ShowSettingsCommand = new RelayCommand(_ => ShowSettings());
         OpenBulkUpdateCommand = new RelayCommand(_ => OpenBulkUpdate());
         ShowSystemStatusCommand = new RelayCommand(_ => ShowSystemStatus());
@@ -700,7 +673,6 @@ public class MainViewModel : ViewModelBase
                 nodeRepo: nodeRepo,                       // v0.6.14 picker
                 versionRepo: versionRepo,                 // v0.6.14 T4 per-row version dropdown
                 workflowSymlinker: _workflowSymlinker,   // v0.6.19 T10: env-start 后异步 sync workflows
-                modelSymlinker: _modelSymlinker,     // v0.6.20 T9: env-start 后异步 sync models
                 localNodeBulkInstaller: _localNodeBulkInstaller,  // v1.0.0.x #577
                 forgeBaseEnvInstaller: _forgeBaseEnvInstaller);    // v1.0.0.x:Forge BED 跳过 PickerDialog
             // v0.6.22.x:removed templateUpdater arg — 模板更新改到 MainViewModel 上
@@ -813,12 +785,11 @@ public class MainViewModel : ViewModelBase
                 ModelSourceFactory.CreateAll(_settings, builder, logger: _logger),
                 logger: _logger);
             var downloader = new ModelDownloader(http, logger: _logger, civitaiToken: _settings.CivitAiApiToken);
-            var scanner = new ModelFilesystemScanner(logger: _logger);
             // v0.6.22+:注入 SettingsRepository 让 model marketplace view 中的 proxy toggle
             // 勾选时立即 Save 到 .manager/settings.json(用户期待持久化)。HttpClient 仍用
             // 共享 singleton (60s timeout + 共享 User-Agent header)。
             _modelMarketplaceViewModel = new ModelMarketplaceViewModel(
-                marketplace, downloader, scanner, _settings, logger: _logger,
+                marketplace, downloader, _settings, logger: _logger,
                 settingsRepo: _settingsRepo);
             _modelMarketplaceView = ModelMarketplaceViewFactory is null
                 ? new ModelMarketplaceView { DataContext = _modelMarketplaceViewModel }
@@ -907,86 +878,6 @@ public class MainViewModel : ViewModelBase
         // 自动从网络下载默认 custom-node-list.json 并入库(fire-and-forget,不等完成
         // 也能看 UI;StatusText 实时更新)。VM 内部用 IsBusy 防重复触发。
         _ = _nodelistViewModel.EnsureSeededAsync();
-    }
-
-    // v1.0.0 T3: 本地模型页 — 侧栏新 entry "本地模型"。跟 ShowTemplateManagement
-    // 同款懒构造模式。首次进入 new VM(注入 Settings + scanner + logger),
-    // View 由 T3 factory 注入(默认 new LocalModelsView);
-    // 切走再回来复用同一份 VM 保留 kind chip 选中 / sort / 滚动位置。
-    // Initialize() 触发后台 ReloadAsync(scanner 扫 DefaultModelsDirectory),
-    // 失败由 VM 内部 try/catch cover 并设 EmptyMessage。MainViewModel 没持
-    // _modelScanner 字段(跟 ShowModels 在方法内 new ModelFilesystemScanner 一致),
-    // 单例化无收益 — 每次扫都是一次性 IO。
-    internal Func<ModelFilesystemScanner>? LocalModelsScannerFactoryOverride { get; set; }   // v1.0.0:ShowLocalModels 不再每次重 reload → 测试要用 counting scanner 验证"无自动 reload"
-
-    // v1.0.0.x (2026-09-17) T48:删 5 个 LocalModels factory setter(LocalModelOverridesRepository /
-    // CivitaiCardCacheRepository / LocalModelFilesRepository / LocalModelOperations /
-    // StarredModelsRepository)— 整个 chain 已删除,ShowLocalModels 不再需要这些依赖。
-    // 只保留 _localModelSettingsRepoFactory — LocalModelSettingsRepository(model_settings
-    // K-V 表)仍存在,VM ctor 仍可选依赖它来还原 ViewMode + SearchText 持久化。
-
-    // v1.0.0.x (2026-09-17) T47:T6 UI 状态 K-V 持久化 repo factory — model_settings 表。
-    // App.xaml.cs OnStartup 注入 factory 创建 LocalModelSettingsRepository 实例。
-    internal Func<LocalModelSettingsRepository>? _localModelSettingsRepoFactory;
-    internal void SetLocalModelSettingsRepoFactory(Func<LocalModelSettingsRepository> factory)
-        => _localModelSettingsRepoFactory = factory;
-
-    private void ShowLocalModels()
-    {
-        CurrentSection = MainSection.LocalModels;
-        // v1.0.0.x (2026-09-17) T48:删 CivitAI lookup chain 注入 — 整个 chain 已删除,
-        // VM 现在只依赖 settings + scanner + logger + (可选) UI 状态 K-V repo。
-        // v1.0.0.x (2026-09-18) T49:用户反馈 "啥也没有" 根因 = VM ctor 不自动 fire reload,
-        // 用户不点「🔄 刷新」就永远占位。修复:ShowLocalModels 在 new VM 后 fire-and-forget
-        // _localModelsViewModel.InitializeAsync() — VM 内部 _initialized 防重入,二次切回 no-op。
-        // 用户点 toolbar 「🔄 刷新」按钮 → _reloadCommand → ReloadAsync → Task.Run 后台 scanner。
-        if (_localModelsViewModel is null)
-        {
-            var scanner = LocalModelsScannerFactoryOverride is not null
-                ? LocalModelsScannerFactoryOverride()
-                : new ModelFilesystemScanner(_logger);
-            _localModelsViewModel = new LocalModelsViewModel(
-                _settings,
-                scanner,
-                _logger,
-                // v1.0.0.x (2026-09-17) T47:T6 UI 状态 K-V 持久化 repo(model_settings 表) —
-                // ViewMode + SearchText 启动还原 + setter 写回。App.xaml.cs OnStartup
-                // 注入 factory;测试 ctor 不传 → null → VM 不还原不持久化。
-                _localModelSettingsRepoFactory?.Invoke());
-            _localModelsView = LocalModelsViewFactory is null
-                ? new LocalModelsView { DataContext = _localModelsViewModel }
-                : LocalModelsViewFactory(_localModelsViewModel);
-            // v1.0.0.x (2026-09-18) T49:fire-and-forget 触发首次扫描。
-            // 捕异常防止 unobserved Task exception — VM 内部 catch 已 log,这里再加一层兜底。
-            _ = SafeInitializeAsync(_localModelsViewModel);
-        }
-        // v1.0.0.x (2026-09-17) T48:删 _localModelsViewModel.LoadFromDb() 调用 ——
-        // LoadFromDb 依赖 LocalModelFilesRepository(已删的 DB 缓存层),VM ctor 也已
-        // 不再暴露此方法(4-arg ctor 只接 settings + scanner + logger + UI 状态 repo)。
-        // 新行为:VM ctor 设 EmptyMessage placeholder,等用户手动点 toolbar 「🔄 刷新」
-        // 按钮 → _reloadCommand → ReloadAsync 扫磁盘 → RebuildCardsAndChips。
-        // 切回 sidebar 走已 cache 的 VM,数据仍在(无 IO)。
-        CurrentView = _localModelsView;
-    }
-
-    // v1.0.0.x (2026-09-17) T48:删 TryCreateCivitAiLookupService — 整个 CivitAI lookup
-    // chain(CivitAiLookupService + CivitaiHashCache + 4 matchers + orchestrator)已删除,
-    // LocalModelsViewModel 不再需要 ScanContext hash 路径。ShowLocalModels 直接 new
-    // 4-arg VM 即可。
-
-    /// <summary>v1.0.0.x (2026-09-18) T49:ShowLocalModels fire-and-forget 触发首次扫描 ——
-    /// 兜底捕 VM 未观察的异常(VM 内部 catch 已 log + EmptyMessage,这里只防 TaskScheduler
-    /// unobserved exception 升级到 process crash)。</summary>
-    private async Task SafeInitializeAsync(LocalModelsViewModel vm)
-    {
-        try
-        {
-            await vm.InitializeAsync().ConfigureAwait(true);
-        }
-        catch (Exception ex)
-        {
-            _logger?.Warn("local-models", $"SafeInitializeAsync swallowed: {ex}");
-        }
     }
 
     /// <summary>
@@ -1370,10 +1261,6 @@ public class MainViewModel : ViewModelBase
 
     /// <summary>测试用:获取当前缓存的 Spotlight VM(若有)。</summary>
     internal SpotlightSearchViewModel? CurrentSpotlightViewModel => _spotlightVm;
-
-    /// <summary>测试用:获取当前缓存的 LocalModels VM(若有)— ShowLocalModels 懒构造后赋值;
-    /// 验证只有首次构造时 fire ReloadAsync,后续 click 不重 reload。</summary>
-    internal LocalModelsViewModel? CurrentLocalModelsViewModel => _localModelsViewModel;
 
     // v1.0.0.x (2026-09-15) feat/nodelist-market-redesign (T43):删 CurrentCatalogViewModel
     // test seam(CatalogViewModel 已删)。
