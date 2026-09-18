@@ -435,13 +435,18 @@
                                   <Run Text="{Binding SizeDisplay, Mode=OneWay}" />
                                 </TextBlock>
                               </StackPanel>
+                              <!-- v1.0.0 T52:复制整张卡片 ModelEntry JSON 到剪贴板 — CommandParameter
+                                   必须绑 ModelEntry(整张卡片),不是 ModelVersionEntry(行)。
+                                   RelativeSource AncestorType=ItemsControl 拿外层 ItemsControl 的
+                                   DataContext(= 当前 ModelEntry),避 T51 R8 同款 DataContext inheritance 陷阱。 -->
                               <Button Grid.Column="1" Content="📋"
                                       Padding="4,0" Margin="2,0,0,0"
                                       VerticalAlignment="Center"
-                                      ToolTip="复制下载链接到剪贴板"
-                                      Command="{Binding DataContext.CopyDownloadUrlCommand,
+                                      ToolTip="复制 Model JSON 到剪贴板(用于「模型下载」菜单粘贴)"
+                                      Command="{Binding DataContext.CopyModelJsonCommand,
                                                 RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                      CommandParameter="{Binding}" />
+                                      CommandParameter="{Binding DataContext,
+                                                        RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
                             </Grid>
                           </DataTemplate>
                         </ItemsControl.ItemTemplate>
