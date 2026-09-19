@@ -1,3 +1,4 @@
+using System;
 using System.Windows;
 using ComfyUI.Manager.Models;
 using ComfyUI.Manager.ViewModels;
@@ -41,6 +42,23 @@ public partial class DownloadToModelsDialog : Window
             && fe.Tag is ModelKindOption opt)
         {
             vm.SelectedKindOption = opt;
+        }
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-09-19) T52 v2:Mode RadioButton Click 入口。从 <c>Tag</c> 拿字符串
+    /// ("Enqueue"/"Download")转 enum 写 vm.SelectedMode(跟 Ruling 10 同样道理 —
+    /// <c>EnumEqualsConverter.ConvertBack</c> 返 <c>Binding.DoNothing</c>,所以必须
+    /// Click handler 写 vm,而不能靠 IsChecked binding)。
+    /// </summary>
+    private void OnModeRadioClicked(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is DownloadToModelsDialogViewModel vm
+            && sender is FrameworkElement fe
+            && fe.Tag is string modeStr
+            && Enum.TryParse<DownloadToModelsDialogViewModel.DownloadMode>(modeStr, out var mode))
+        {
+            vm.SelectedMode = mode;
         }
     }
 }

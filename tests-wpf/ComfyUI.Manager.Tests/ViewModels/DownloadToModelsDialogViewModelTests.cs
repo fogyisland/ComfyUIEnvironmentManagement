@@ -117,4 +117,25 @@ public class DownloadToModelsDialogViewModelTests : IDisposable
         Assert.NotNull(vm.ErrorMessage);
         Assert.False(vm.IsDownloading);
     }
+
+    // v1.0.0.x (2026-09-19) T52 v2 task 8:SelectedMode 默认 Enqueue(T52 v2 UX 决策)。
+    [Fact]
+    public void SelectedMode_DefaultsToEnqueue()
+    {
+        var (entry, version) = MakeModel();
+        var vm = BuildVm(entry, version, () => throw new InvalidOperationException("no download"));
+        Assert.Equal(DownloadToModelsDialogViewModel.DownloadMode.Enqueue, vm.SelectedMode);
+    }
+
+    // v1.0.0.x (2026-09-19) T52 v2 task 8:Enqueue 模式 ConfirmCommand 不启动下载。
+    [Fact]
+    public void ConfirmCommand_WithEnqueueMode_DoesNotStartDownload()
+    {
+        var (entry, version) = MakeModel();
+        var vm = BuildVm(entry, version, () => throw new InvalidOperationException("no download"));
+        vm.SelectedMode = DownloadToModelsDialogViewModel.DownloadMode.Enqueue;
+        vm.ConfirmCommand.Execute(null);
+        Assert.False(vm.IsDownloading);
+        Assert.Null(vm.ErrorMessage);
+    }
 }

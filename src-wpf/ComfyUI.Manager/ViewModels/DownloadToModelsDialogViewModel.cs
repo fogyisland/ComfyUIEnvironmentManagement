@@ -110,11 +110,43 @@ public class DownloadToModelsDialogViewModel : INotifyPropertyChanged
     public string ModelSource => _model.Source.ToString();
     public string ModelSourceId => _model.SourceId;
 
+    /// <summary>v1.0.0.x (2026-09-19) T52 v2:T51 Dialog 显式 UX 决策 — 用户选 kind 后,
+    /// 决定是「下载」(T51 task 5 旧 path)还是「加入队列」(T52 v2 新 path)。
+    /// 默认 Enqueue(T52 v2 UX 决策)。Marketplace 旧 path 走 StartDownloadCommand,无视 SelectedMode。</summary>
+    public enum DownloadMode
+    {
+        Download,  // T51 既有 — 立即同步下载
+        Enqueue,   // T52 v2 — 加入 DownloadsQueueService 队列
+        Cancel,    // 用户取消(由 Dialog 关闭触发)
+    }
+
+    private DownloadMode _selectedMode = DownloadMode.Enqueue;
+    /// <summary>v1.0.0.x (2026-09-19) T52 v2:用户选的下载模式。默认 Enqueue。ConfirmCommand 返回此值。</summary>
+    public DownloadMode SelectedMode
+    {
+        get => _selectedMode;
+        set
+        {
+            if (_selectedMode == value) return;
+            _selectedMode = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CanConfirm));
+            RaiseCanExecuteChanged();
+        }
+    }
+
+    /// <summary>v1.0.0.x (2026-09-19) T52 v2:Confirm 按钮可用 — 下载中不能确认。</summary>
+    public bool CanConfirm => !IsDownloading;
+
     public ICommand StartDownloadCommand { get; }
     public ICommand CancelDownloadCommand { get; }
     public ICommand OpenDownloadedFolderCommand { get; }
     public ICommand RetryDownloadCommand { get; }
     public ICommand CloseCommand { get; }
+    /// <summary>v1.0.0.x (2026-09-19) T52 v2:Dialog 「确定」按钮 — 拿 SelectedMode 返回。
+    /// 调用方(ShowDownloadToModelsDialogAndEnqueueAsync)读 vm.SelectedMode 决定下一步。
+    /// 实际 Enqueue/Download 由调用方触发(Dialog 自己不调 QueueService)。</summary>
+    public ICommand ConfirmCommand { get; }
 
     public DownloadToModelsDialogViewModel(
         ModelEntry model,
@@ -150,6 +182,11 @@ public class DownloadToModelsDialogViewModel : INotifyPropertyChanged
             async _ => await RetryAsync(),
             _ => ErrorMessage != null && !IsDownloading);
         CloseCommand = new RelayCommand(_ => Closed?.Invoke());
+
+        // v1.0.0.x (2026-09-19) T52 v2:Confirm 按钮 — 触发 Closed 信号(SelectedMode 由调用方读 vm)。
+        ConfirmCommand = new RelayCommand(
+            _ => Closed?.Invoke(),
+            _ => CanConfirm);
     }
 
     /// <summary>Dialog 关窗信号 — code-behind 订阅,触发 DialogResult + Close。</summary>

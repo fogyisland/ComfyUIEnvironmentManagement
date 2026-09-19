@@ -137,11 +137,20 @@
               Command="{Binding CloseCommand}"
               Style="{StaticResource MaterialButton}"
               Margin="8,0,0,0" />
-      <Button Content="📥 下载"
-              Command="{Binding StartDownloadCommand}"
-              Style="{StaticResource MaterialButton}"
-              Visibility="{Binding IsDownloading, Converter={StaticResource InverseBoolToVisibility}}"
-              Margin="8,0,0,0" />
+      <!-- v1.0.0.x (2026-09-19) T52 v2:kind 选好后,用户选「下载」或「加入队列」
+           默认「加入队列」(T52 v2 UX 决策 — queue-first 体验)。 -->
+      <RadioButton x:Name="EnqueueRadio" GroupName="DownloadModeGroup"
+                   Content="加入队列" IsChecked="{Binding SelectedMode, Converter={StaticResource EnumEqualsConverter}, ConverterParameter=Enqueue}"
+                   Click="OnModeRadioClicked" Tag="Enqueue"
+                   VerticalAlignment="Center" Margin="8,0,8,0" />
+      <RadioButton x:Name="DownloadRadio" GroupName="DownloadModeGroup"
+                   Content="立即下载" IsChecked="{Binding SelectedMode, Converter={StaticResource EnumEqualsConverter}, ConverterParameter=Download}"
+                   Click="OnModeRadioClicked" Tag="Download"
+                   VerticalAlignment="Center" Margin="0,0,8,0" />
+      <Button Content="确定"
+              Command="{Binding ConfirmCommand}"
+              IsEnabled="{Binding CanConfirm}"
+              Style="{StaticResource MaterialButton}" />
     </StackPanel>
   </StackPanel>
 </Window>
