@@ -591,6 +591,26 @@ public class MainViewModel : ViewModelBase
         // v1.0.0 T11: 通用 template source updater — 由 ShowTemplateManagement 透传给
         // TemplateManagementViewModel(每张模板卡 "更新源码" 按钮)。
         _templateSourceUpdater = templateSourceUpdater;
+        // v1.0.0.x (2026-09-19) T52 v2 task 9:DownloadsRepository + DownloadsQueueService
+        // 懒构造 — app lifetime 单例。downloadAsync delegate 每次 new 一个短命 HttpClient
+        // (30min timeout,大模型下载必需),不复用 _httpBuilder 共享 singleton(per-source
+        // proxy toggle 在 T52 v2 不必要,反而会让 download HttpClient 受主程序关闭影响)。
+        // ShowDownloadToModelsDialogAndEnqueueAsync overload 拿用户选的 kind + mode 后
+        // 返 (kind, mode);EnqueueVersionCommand (T10) 走本 _downloadsQueueService.Enqueue。
+        _downloadsRepository = new DownloadsRepository(_projectRoot, _logger);
+        _downloadsQueueService = new DownloadsQueueService(
+            downloadAsync: async (version, modelsDir, log, progress, kindOverride, ct) =>
+            {
+                var dl = new ModelDownloader(
+                    new HttpClient { Timeout = TimeSpan.FromMinutes(30) },
+                    logger: _logger,
+                    civitaiToken: _settings.CivitAiApiToken);
+                return await dl.DownloadAsync(version, modelsDir, log, progress, kindOverride, ct).ConfigureAwait(false);
+            },
+            repo: _downloadsRepository,
+            modelsDir: _settings.DefaultModelsDirectory ?? "",
+            maxConcurrent: _settings.MaxConcurrentDownloads,
+            logger: _logger);
 
         ShowDashboardCommand = new RelayCommand(_ => ShowDashboard());
         ShowEnvironmentsCommand = new RelayCommand(_ => ShowEnvironments());
@@ -819,6 +839,11 @@ public class MainViewModel : ViewModelBase
     // v1.0.0 T52: 模型下载菜单 — clipboard JSON import (复用 T51 ShowDownloadToModelsDialogAsync)
     private DownloadsViewModel? _downloadsViewModel;
     private DownloadsView? _downloadsView;
+    // v1.0.0.x (2026-09-19) T52 v2 task 9:DownloadsQueueService + Repository 在 ctor 末尾懒构造;
+    // ShowDownloadToModelsDialogAndEnqueueAsync overload 不调,留给 T10 EnqueueVersionCommand
+    // 决定 wire。本 task 仅构造 + 暴露,不动 DownloadsViewModel ctor(Ruling 9 解耦)。
+    private DownloadsRepository? _downloadsRepository;
+    private DownloadsQueueService? _downloadsQueueService;
 
     /// <summary>
     /// v1.0.0 T52:构造 <see cref="DownloadsView"/> 的工厂 hook。
@@ -874,6 +899,43 @@ public class MainViewModel : ViewModelBase
             // HttpClient lifetime 由 App.xaml.cs 持有的 _http singleton 管理,不在这里释放。
             // (如未来要 dispose,需配合 _downloaderFactory 接受 Func<HttpClient> 而非闭包)
         }
+    }
+
+    /// <summary>v1.0.0.x (2026-09-19) T52 v2 task 9:弹 T51 Dialog 拿用户选的 kind + mode。
+    /// mode = Enqueue → 调用方(EnqueueVersionCommand, T10 wire)走 _downloadsQueueService.Enqueue
+    /// mode = Download → 调用方走 ShowDownloadToModelsDialogAsync 旧 path
+    /// mode = Cancel → 调用方无操作
+    /// Dialog 默认 SelectedMode = Enqueue(T52 v2 UX 决策,见 T51 task 8)。
+    /// 单一职责:本 overload 只弹 dialog + 返 tuple,**不**做 Enqueue/StartDownload —
+    /// 留给 T10 EnqueueVersionCommand 决定 wire。
+    /// HTTP client:每次 new 短命 HttpClient(30min timeout),不复用 _httpBuilder 共享
+    /// singleton — 见 ctor 末尾 lazy init 注释,跟 ctor 内 downloadAsync delegate 同款模式。</summary>
+    public async Task<(ModelKind kind, DownloadToModelsDialogViewModel.DownloadMode mode)> ShowDownloadToModelsDialogAndEnqueueAsync(
+        ModelEntry model, ModelVersionEntry version)
+    {
+        var dialogVm = new DownloadToModelsDialogViewModel(
+            model, version, _settings.DefaultModelsDirectory ?? "",
+            downloaderFactory: () => new ModelDownloader(
+                new HttpClient { Timeout = TimeSpan.FromMinutes(30) },
+                logger: _logger,
+                civitaiToken: _settings.CivitAiApiToken),
+            logger: _logger,
+            civitaiToken: _settings.CivitAiApiToken);
+        // 镜像现有 ShowDownloadToModelsDialogAsync 模式 — DownloadToModelsDialog ctor 内部
+        // 已设 DataContext = vm + 订阅 vm.Closed,这里不显式指定 DataContext。
+        var dialog = new DownloadToModelsDialog(dialogVm)
+        {
+            Owner = Application.Current?.MainWindow,
+        };
+
+        var ok = dialog.ShowDialog() == true;
+        if (!ok)
+        {
+            return (ModelKind.Unknown, DownloadToModelsDialogViewModel.DownloadMode.Cancel);
+        }
+
+        var kind = dialogVm.SelectedKindOption?.Kind ?? ModelKind.Checkpoint;
+        return (kind, dialogVm.SelectedMode);
     }
 
     // v1.0.0 T8: 模板管理页 — 侧栏 9th entry "模板管理"。跟 ShowLocalNodes
