@@ -856,10 +856,14 @@ public class MainViewModel : ViewModelBase
         CurrentSection = MainSection.Downloads;
         if (_downloadsViewModel is null)
         {
-            // 复用 T51 ShowDownloadToModelsDialogAsync(已 public);DownloadsViewModel 期望 sync Action,
-            // 用 fire-and-forget lambda 适配,丢弃返回的 Task(dialog 内部自己 ShowDialog 阻塞,失败走 dialog 内部 banner)。
+            // v1.0.0.x (2026-09-19) T52 v2:ShowDownloads wiring — resolveImport helper 暂返 null
+            // (URL → resolve → GetByIdAsync 完整链路在 Task 12 由 MainViewModel 提供,实现包装 IModelSource.TryResolveAsync)。
+            // showDialog 走 T9 ShowDownloadToModelsDialogAndEnqueueAsync(返 (kind, mode))。
             _downloadsViewModel = new DownloadsViewModel(
-                onDownloadVersion: (m, v) => _ = ShowDownloadToModelsDialogAsync(m, v));
+                queue: _downloadsQueueService!,
+                resolveImport: _ => Task.FromResult<ModelEntry?>(null),
+                showDialog: (m, v) => ShowDownloadToModelsDialogAndEnqueueAsync(m, v),
+                settings: _settings);
             _downloadsView = DownloadsViewFactory is null
                 ? new DownloadsView { DataContext = _downloadsViewModel }
                 : DownloadsViewFactory(_downloadsViewModel) as DownloadsView;
