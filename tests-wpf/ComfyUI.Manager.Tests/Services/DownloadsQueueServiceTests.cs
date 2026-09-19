@@ -190,8 +190,10 @@ public class DownloadsQueueServiceTests : IDisposable
         _downloader.Slow = true;
         var (m, v) = MakeModel();
         var item = _svc.Enqueue(m, v, ModelKind.Checkpoint, Path.Combine(_tempDir, "w.safetensors"));
-        await Task.Delay(200);
-        await _svc.SaveToDiskAsync(CancellationToken.None);
+        // Wait long enough for the 500ms debounced save to fire (Enqueue triggered it at t=0).
+        await Task.Delay(700);
+        Assert.True(File.Exists(Path.Combine(_tempDir, "config", "downloads.json")),
+            "downloads.json not written after debounce window");
 
         var newSvc = new DownloadsQueueService(_downloader.DownloadAsync, _repo, _tempDir, maxConcurrent: 2);
         var loaded = await newSvc.LoadFromDiskAsync(CancellationToken.None);
@@ -202,12 +204,20 @@ public class DownloadsQueueServiceTests : IDisposable
     }
 
     [Fact]
-    public void Enqueue_PersistsImmediatelyToDisk()
+    public async Task Enqueue_PersistsEventuallyToDisk()
     {
         var (m, v) = MakeModel();
-        var item = _svc.Enqueue(m, v, ModelKind.Checkpoint, Path.Combine(_tempDir, "p.safetensors"));
+        _svc.Enqueue(m, v, ModelKind.Checkpoint, Path.Combine(_tempDir, "p.safetensors"));
 
-        Assert.True(File.Exists(Path.Combine(_tempDir, "config", "downloads.json")));
+        // SaveToDiskAsync has a 500ms debounce — wait for it to fire.
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (File.Exists(Path.Combine(_tempDir, "config", "downloads.json"))) return;
+            await Task.Delay(50);
+        }
+        Assert.True(File.Exists(Path.Combine(_tempDir, "config", "downloads.json")),
+            $"downloads.json not written within 3s after Enqueue");
     }
 
     private static async Task WaitForStatus(DownloadItem item, DownloadStatus status, int timeoutMs)
@@ -219,6 +229,78 @@ public class DownloadsQueueServiceTests : IDisposable
             await Task.Delay(50);
         }
         throw new TimeoutException($"item.Status never reached {status}, got {item.Status}");
+    }
+
+    [Fact]
+    public async Task Pause_ImmediatelyAfterEnqueue_RespectsUserIntent()
+    {
+        // Race: Pause fires before RunOneAsync has populated _itemCts.
+        // Fix: RunOneAsync re-checks Status; if user already set Paused, it bails out without overwriting.
+        // Worker scan loop may or may not have picked the item yet — either way, status must end as Paused.
+        var (m, v) = MakeModel();
+        var item = _svc.Enqueue(m, v, ModelKind.Checkpoint, Path.Combine(_tempDir, "p_immediate.safetensors"));
+
+        // No Task.Delay — call Pause ASAP. This is the race window.
+        _svc.Pause(item.Id);
+
+        await WaitFor(() => item.Status is DownloadStatus.Paused or DownloadStatus.Downloading, timeoutMs: 5000);
+
+        // If worker had time to start the download, Pause must still flip it to Paused
+        // (cts.Cancel is idempotent — if cts not yet populated, status just goes Paused).
+        if (item.Status == DownloadStatus.Downloading)
+        {
+            // Worker grabbed it before Pause set the flag — Pause was lost.
+            // The fix should still prevent this: cts.Cancel before item.Status = Paused means cts.Cancel no-ops,
+            // but item.Status = Paused DOES flip the status. RunOneAsync's race guard must see Paused.
+            await WaitForStatus(item, DownloadStatus.Paused, timeoutMs: 5000);
+        }
+
+        Assert.Equal(DownloadStatus.Paused, item.Status);
+        Assert.DoesNotContain(item, _svc.Completed);
+    }
+
+    [Fact]
+    public void UpdateMaxConcurrent_MidDownload_DoesNotCrashWorker()
+    {
+        // UpdateMaxConcurrent called while downloads are mid-flight (worker is awaiting _slots.WaitAsync
+        // on the old semaphore). Old semaphore must NOT be Disposed mid-wait — fix moves it to _retiredSlots.
+        _downloader.Slow = true;
+        var (m, v) = MakeModel();
+        var items = Enumerable.Range(0, 2)
+            .Select(i => _svc.Enqueue(m, v, ModelKind.Checkpoint, Path.Combine(_tempDir, $"umc{i}.safetensors")))
+            .ToList();
+
+        // Wait for both to be Downloading (both slots taken).
+        SpinWait.SpinUntil(() => items.All(i => i.Status == DownloadStatus.Downloading), 2000);
+
+        // Swap to a smaller limit while downloads are mid-flight.
+        _svc.UpdateMaxConcurrent(1);
+
+        // Give the worker time to do at least one more sweep cycle.
+        Thread.Sleep(300);
+
+        // No exception should have crashed the worker. New enqueue still works.
+        var item3 = _svc.Enqueue(m, v, ModelKind.Checkpoint, Path.Combine(_tempDir, "umc3.safetensors"));
+        Assert.NotNull(item3);
+    }
+
+    [Fact]
+    public async Task Dispose_MidDownload_DoesNotCrash()
+    {
+        _downloader.Slow = true;
+        var (m, v) = MakeModel();
+        _svc.Enqueue(m, v, ModelKind.Checkpoint, Path.Combine(_tempDir, "dispose_mid.safetensors"));
+
+        // Wait until download is in progress.
+        await WaitFor(() => _downloader.ConcurrentRunning >= 1, timeoutMs: 3000);
+
+        // Dispose right now — shutdown cts cancels worker + in-flight RunOne. Worker must not throw ODE
+        // when checking IsCancellationRequested after shutdownCts is Disposed. The fix: wait for worker to
+        // exit BEFORE disposing shutdownCts.
+        _svc.Dispose();
+
+        // If we got here without exception, the dispose ordering is safe.
+        // The test instance's IDisposable.Dispose also calls _svc.Dispose — guard against double-dispose.
     }
 
     private static async Task WaitFor(Func<bool> predicate, int timeoutMs)

@@ -31,7 +31,10 @@ public sealed class DownloadsQueueService : IDisposable
     private readonly string _modelsDir;
     private readonly AppLogger? _logger;
 
+    private readonly object _slotsLock = new();
     private SemaphoreSlim _slots;
+    private readonly List<SemaphoreSlim> _retiredSlots = new();
+    private int _currentLimit;
     private readonly ConcurrentDictionary<Guid, DownloadItem> _lookup = new();
     private readonly ConcurrentDictionary<Guid, DownloadItem> _inFlight = new();
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _itemCts = new();
@@ -57,8 +60,17 @@ public sealed class DownloadsQueueService : IDisposable
     public void UpdateMaxConcurrent(int n)
     {
         var clamped = Math.Clamp(n, 1, 4);
-        var old = Interlocked.Exchange(ref _slots, new SemaphoreSlim(clamped));
-        old.Dispose();
+        lock (_slotsLock)
+        {
+            if (clamped == _currentLimit) return;
+            // Do NOT dispose the old semaphore: a worker thread may still be awaiting WaitAsync on it.
+            // Move it to _retiredSlots so Dispose() can clean up all of them after the worker has exited.
+            // The replacement semaphore starts at `clamped` slots; in-flight items continue on the old
+            // semaphore and release into it, but no NEW acquires happen on it (WorkerLoop reads _slots under lock).
+            _retiredSlots.Add(_slots);
+            _slots = new SemaphoreSlim(clamped);
+            _currentLimit = clamped;
+        }
     }
 
     public async Task<IReadOnlyList<DownloadItem>> LoadFromDiskAsync(CancellationToken ct)
@@ -70,12 +82,30 @@ public sealed class DownloadsQueueService : IDisposable
                 item.Status = DownloadStatus.Queued;
             _lookup[item.Id] = item;
             WireCommands(item);
-            switch (item.Status)
+            // ObservableCollection mutations on UI thread (WPF) — dispatcher mirror, like MoveTo.
+            // Test paths have no Application.Current → falls through to direct Add (safe in tests).
+            if (System.Windows.Application.Current?.Dispatcher is { } d && !d.CheckAccess())
             {
-                case DownloadStatus.Completed: Completed.Add(item); break;
-                case DownloadStatus.Failed: Failed.Add(item); break;
-                case DownloadStatus.Cancelled: Cancelled.Add(item); break;
-                default: Active.Add(item); break;
+                d.Invoke(() =>
+                {
+                    switch (item.Status)
+                    {
+                        case DownloadStatus.Completed: Completed.Add(item); break;
+                        case DownloadStatus.Failed: Failed.Add(item); break;
+                        case DownloadStatus.Cancelled: Cancelled.Add(item); break;
+                        default: Active.Add(item); break;
+                    }
+                });
+            }
+            else
+            {
+                switch (item.Status)
+                {
+                    case DownloadStatus.Completed: Completed.Add(item); break;
+                    case DownloadStatus.Failed: Failed.Add(item); break;
+                    case DownloadStatus.Cancelled: Cancelled.Add(item); break;
+                    default: Active.Add(item); break;
+                }
             }
         }
         return items;
@@ -107,17 +137,24 @@ public sealed class DownloadsQueueService : IDisposable
         };
         _lookup[item.Id] = item;
         WireCommands(item);
-        Active.Add(item);
-        // Persist immediately (synchronous) — new items must survive crash
-        var all = Active.Concat(Completed).Concat(Failed).Concat(Cancelled).ToList();
-        _repo.SaveAsync(all, CancellationToken.None).GetAwaiter().GetResult();
+        // ObservableCollection mutations must occur on the UI thread (WPF). Mirror MoveTo's dispatcher check.
+        if (System.Windows.Application.Current?.Dispatcher is { } d && !d.CheckAccess())
+            d.Invoke(() => Active.Add(item));
+        else
+            Active.Add(item);
+        // Fire-and-forget debounced save (SaveToDiskAsync 500ms debounce coalesces rapid Enqueues).
+        // UI thread is NOT blocked. Tests that need "file exists immediately" should call SaveToDiskAsync directly.
+        _ = SaveToDiskAsync(CancellationToken.None);
         return item;
     }
 
     public void Pause(Guid id)
     {
         if (!_lookup.TryGetValue(id, out var item)) return;
-        if (item.Status != DownloadStatus.Downloading) return;
+        // Accept both Downloading (mid-flight) and Queued (race window between WorkerLoop pick and RunOneAsync startup).
+        // For Queued items: status flips to Paused; RunOneAsync's race-guard (line ~213) sees != Queued and bails out
+        // without overwriting Status. The item stays in Active (Paused state) until user calls Resume.
+        if (item.Status is not (DownloadStatus.Downloading or DownloadStatus.Queued)) return;
         if (_itemCts.TryGetValue(id, out var cts)) cts.Cancel();
         item.Status = DownloadStatus.Paused;
         _ = SaveToDiskAsync(CancellationToken.None);
@@ -211,6 +248,17 @@ public sealed class DownloadsQueueService : IDisposable
 
         try
         {
+            // Race guard: Pause/Cancel can fire between WorkerLoop pick (line 188-203) and this method
+            // actually starting on the threadpool. Without this check, we would silently overwrite
+            // Status=Paused/Cancelled back to Downloading and ignore the user's intent.
+            // Only start if item is still Queued (the state WorkerLoop saw when it picked us).
+            if (item.Status != DownloadStatus.Queued)
+            {
+                // User changed status (Pause sets Paused; Cancel sets Cancelled + moves out of Active).
+                // Don't touch Status — leave it in whatever the user set. Just exit.
+                return;
+            }
+
             item.Status = DownloadStatus.Downloading;
             item.StartedAtUtc = DateTime.UtcNow;
 
@@ -278,10 +326,30 @@ public sealed class DownloadsQueueService : IDisposable
 
     public void Dispose()
     {
+        // 1. Signal shutdown to worker + all in-flight RunOneAsync (their itemCts is linked to _shutdownCts).
+        // 2. Wait for worker to exit. WorkerLoop checks ct.IsCancellationRequested on every iteration.
+        // 3. Worker only exits after all in-flight RunOne have reached their finally blocks (which release slots).
+        //    We bound the wait at 10s — if a download is genuinely taking longer, we proceed anyway.
+        // 4. AFTER worker exits, it is safe to Dispose everything (semaphores, cts dictionaries, shutdownCts).
+        if (_shutdownCts.IsCancellationRequested) return; // idempotent
         _shutdownCts.Cancel();
-        try { _workerTask.Wait(TimeSpan.FromSeconds(2)); } catch { }
-        foreach (var cts in _itemCts.Values) cts.Dispose();
-        _slots.Dispose();
-        _shutdownCts.Dispose();
+        try { _workerTask.Wait(TimeSpan.FromSeconds(10)); }
+        catch (AggregateException) { /* worker surfaced ODE / OCE — already logged if AppLogger wired */ }
+        catch { /* OperationCanceledException or thread abort — best-effort */ }
+
+        foreach (var cts in _itemCts.Values)
+        {
+            try { cts.Dispose(); } catch { /* late add race */ }
+        }
+        lock (_slotsLock)
+        {
+            try { _slots.Dispose(); } catch { }
+            foreach (var old in _retiredSlots)
+            {
+                try { old.Dispose(); } catch { }
+            }
+            _retiredSlots.Clear();
+        }
+        try { _shutdownCts.Dispose(); } catch { }
     }
 }
