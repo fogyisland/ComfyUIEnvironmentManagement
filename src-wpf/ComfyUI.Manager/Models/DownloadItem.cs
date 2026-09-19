@@ -12,7 +12,7 @@ namespace ComfyUI.Manager.Models;
 /// 由 DownloadsQueueService.Enqueue() 创建,由 progress callback 更新进度字段。
 /// UI 绑 derived properties (ProgressPercent / SpeedDisplay / CanPause 等)。
 /// TargetPath 在 Enqueue 时确定,Completed 后可点击 OpenFolderCommand 打开所在文件夹。</summary>
-public sealed class DownloadItem : INotifyPropertyChanged
+public partial class DownloadItem : INotifyPropertyChanged
 {
     public Guid Id { get; init; } = Guid.NewGuid();
 
@@ -92,10 +92,15 @@ public sealed class DownloadItem : INotifyPropertyChanged
     public bool CanOpenFolder => Status == DownloadStatus.Completed && !string.IsNullOrEmpty(TargetPath) && File.Exists(TargetPath);
 
     // Commands — wired by QueueService after construction
+    [System.Text.Json.Serialization.JsonIgnore]
     public ICommand? PauseCommand { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public ICommand? ResumeCommand { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public ICommand? CancelCommand { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public ICommand? RetryCommand { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
     public ICommand? OpenFolderCommand { get; set; }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -117,4 +122,12 @@ public sealed class DownloadItem : INotifyPropertyChanged
         if (eta.TotalMinutes >= 1) return $"{eta.Minutes}m {eta.Seconds}s";
         return $"{eta.Seconds}s";
     }
+}
+
+// T52 v2:RunOneAsync needs ModelVersionEntry reference at run time.
+// Not part of JSON persistence ([JsonIgnore]).
+public partial class DownloadItem
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ModelVersionEntry? Version { get; init; }
 }
