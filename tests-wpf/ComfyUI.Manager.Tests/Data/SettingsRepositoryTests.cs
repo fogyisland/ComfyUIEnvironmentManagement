@@ -44,7 +44,7 @@ public sealed class SettingsRepositoryTests : IDisposable
         var s = repo.Load();
         Assert.NotNull(s);
         Assert.Equal("material_purple", s.Theme);
-        Assert.Equal("dark", s.ThemeMode);
+        Assert.Equal("light", s.ThemeMode);
         Assert.Equal(HttpProxyMode.InheritSystem, s.HttpProxyMode);
     }
 
@@ -226,14 +226,16 @@ public sealed class SettingsRepositoryTests : IDisposable
     }
 
     [Fact]
-    public void Load_InvalidThemeMode_NormalizesToDark()
+    public void Load_InvalidThemeMode_NormalizesToLight()
     {
+        // v1.0.0.x (2026-09-20):Settings.ThemeMode 默认值改为 "light",
+        // normalize 目标对齐 — 非法值落回 "light" 而非 "dark"。
         var repo = NewRepoNoLegacy();
         var s = new Settings { ThemeMode = "invalid_value" };
         repo.Save(s);
 
         var loaded = repo.Load();
-        Assert.Equal("dark", loaded.ThemeMode);
+        Assert.Equal("light", loaded.ThemeMode);
     }
 
     [Fact]

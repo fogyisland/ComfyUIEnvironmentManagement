@@ -81,7 +81,7 @@
                      Style="{StaticResource MaterialTextBox}" Width="240"
                      HorizontalAlignment="Left" />
             <TextBlock Text="默认 600 秒(10 分钟)。ComfyUI 首次启动编译 kernel / 加载大模型可能需要几分钟。"
-                       FontSize="11" Foreground="Gray" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
                        HorizontalAlignment="Left" />
 
             <!-- v0.6.7.2: ComfyUI UI locale —— 启动前写到 <comfyui>/user/default/comfy.settings.json -->
@@ -97,7 +97,7 @@
                       SelectedItem="{Binding ComfyUiLocale}"
                       Width="240" HorizontalAlignment="Left" />
             <TextBlock Text="留空 = 不修改 ComfyUI 配置;其他值(zh/en/ja/ko/ru/fr/es)启动 env 时写入 ComfyUI 的 user/default/comfy.settings.json 的 Comfy.Locale 字段。"
-                       FontSize="11" Foreground="Gray" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
                        HorizontalAlignment="Left" />
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
                 <TextBlock Text="外部冲突 API URL" VerticalAlignment="Center"/>
@@ -128,7 +128,7 @@
                          Style="{StaticResource MaterialTextBox}" />
             </DockPanel>
             <TextBlock Text="新建 env 时 junction &lt;env&gt;/ComfyUI/models 到此路径;留空则 env 自己保留本地 models。"
-                       Foreground="Gray" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
                        HorizontalAlignment="Left" />
 
             <!-- v0.6.12: 日志根目录(Logs/ 子目录的父目录)。空 = 默认 <安装目录>。
@@ -149,7 +149,7 @@
                          Style="{StaticResource MaterialTextBox}" />
             </DockPanel>
             <TextBlock Text="日志文件夹位置(Logs/ 子目录会创建在此目录下);默认 seed 当前项目根下的 logs/ 绝对路径。"
-                       Foreground="Gray" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
                        HorizontalAlignment="Left" />
 
 <!-- v0.6.11 T3: 开关 gate — 关闭 = 不拉节点版本号(默认,向后兼容);
@@ -277,8 +277,7 @@
                                ToolTip="尚未保存"
                                Visibility="{Binding Dirty[NodelistApiToken], Converter={StaticResource BoolToVisibility}}"/>
                 </StackPanel>
-                <TextBox Text="{Binding NodelistApiToken, UpdateSourceTrigger=PropertyChanged}"
-                         Style="{StaticResource MaterialTextBox}"/>
+                <controls:BindablePasswordBox Password="{Binding NodelistApiToken, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
                     <CheckBox Content="刷新时拉取节点版本" Margin="0,0,16,0" VerticalAlignment="Center"
                               IsChecked="{Binding RefreshFetchVersions, Mode=TwoWay}"/>
@@ -289,7 +288,7 @@
 
             <TextBlock x:Name="SectionForgePaths" Text="Forge 模型目录" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
             <TextBlock Text="Forge env 启动时通过 6 个 CLI 参数(--ckpt-dir / --vae-dir / --lora-dir / --embeddings-dir / --hypernetwork-dir / --controlnet-dir)指定的 per-type 路径。"
-                       Foreground="Gray" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="600"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="600"
                        HorizontalAlignment="Left" />
             <GroupBox x:Name="ForgePathsGroupBox" Header="Forge 模型目录" Margin="0,0,0,0" Padding="8">
                 <!-- v1.0.0.x (2026-09-05) followup:6 个 per-type 字段改 1 列 6 横条 ——
@@ -408,124 +407,8 @@
                 </UniformGrid>
             </GroupBox>
             <TextBlock Text="留空 = 派生自全局默认 Models 目录 / &lt;子目录名&gt;(checkpoints/loras/vae/embeddings/hypernetworks/controlnet)。设置后下次 Forge env 启动时 ProcessLauncher.BuildStartCommand 自动拼对应 --*dir CLI arg。"
-                       Foreground="Gray" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="600"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="600"
                        HorizontalAlignment="Left" />
-
-            <!-- ============ 查询节点的源 ============ -->
-            <TextBlock x:Name="SectionQuerySources" Text="查询节点的源" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                <TextBlock Text="当前使用" VerticalAlignment="Center"/>
-                <TextBlock Text="⚠" FontSize="11" Margin="6,0,0,0"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource WarningBrush}"
-                           ToolTip="尚未保存"
-                           Visibility="{Binding Dirty[ActiveQuerySource], Converter={StaticResource BoolToVisibility}}"/>
-            </StackPanel>
-            <ComboBox ItemsSource="{Binding QuerySources}"
-                      DisplayMemberPath="Name"
-                      SelectedItem="{Binding ActiveQuerySource, Mode=TwoWay}"
-                      Width="320" HorizontalAlignment="Left" />
-            <ItemsControl ItemsSource="{Binding QuerySources}" Margin="0,8,0,0">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Grid Margin="0,4,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="160" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="{Binding Name}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="{Binding Url}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="8,0,0,0" />
-                            <Button Grid.Column="2" Content="删除" Margin="8,0,0,0"
-                                    Command="{Binding DataContext.RemoveQuerySourceCommand,
-                                              RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                    CommandParameter="{Binding}"
-                                    Style="{StaticResource MaterialButton}" />
-                        </Grid>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <Button Content="+ 添加查询源" Margin="0,8,0,0" HorizontalAlignment="Left"
-                    Command="{Binding AddQuerySourceCommand}"
-                    Style="{StaticResource MaterialButton}" />
-            <Grid Margin="0,8,0,0"
-                  Visibility="{Binding IsAddQuerySourceOpen,
-                                Converter={StaticResource BoolToVisibility}}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="160" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBox Grid.Column="0" Style="{StaticResource MaterialTextBox}"
-                         Text="{Binding NewQuerySourceName, UpdateSourceTrigger=PropertyChanged}" />
-                <TextBox Grid.Column="1" Style="{StaticResource MaterialTextBox}" Margin="8,0,0,0"
-                         Text="{Binding NewQuerySourceUrl, UpdateSourceTrigger=PropertyChanged}" />
-                <Button Grid.Column="2" Content="确定" Margin="8,0,0,0"
-                        Command="{Binding ConfirmAddQuerySourceCommand}"
-                        Style="{StaticResource MaterialButton}" />
-                <Button Grid.Column="3" Content="取消" Margin="4,0,0,0"
-                        Command="{Binding CancelAddQuerySourceCommand}"
-                        Style="{StaticResource MaterialButton}" />
-            </Grid>
-
-            <!-- ============ 下载节点的源 ============ -->
-            <TextBlock x:Name="SectionDownloadSources" Text="下载节点的源" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                <TextBlock Text="当前使用(URL 中可用 {node} 占位)" VerticalAlignment="Center"/>
-                <TextBlock Text="⚠" FontSize="11" Margin="6,0,0,0"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource WarningBrush}"
-                           ToolTip="尚未保存"
-                           Visibility="{Binding Dirty[ActiveDownloadSource], Converter={StaticResource BoolToVisibility}}"/>
-            </StackPanel>
-            <ComboBox ItemsSource="{Binding DownloadSources}"
-                      DisplayMemberPath="Name"
-                      SelectedItem="{Binding ActiveDownloadSource, Mode=TwoWay}"
-                      Width="320" HorizontalAlignment="Left" />
-            <ItemsControl ItemsSource="{Binding DownloadSources}" Margin="0,8,0,0">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Grid Margin="0,4,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="160" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="{Binding Name}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="{Binding Url}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="8,0,0,0" />
-                            <Button Grid.Column="2" Content="删除" Margin="8,0,0,0"
-                                    Command="{Binding DataContext.RemoveDownloadSourceCommand,
-                                              RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                    CommandParameter="{Binding}"
-                                    Style="{StaticResource MaterialButton}" />
-                        </Grid>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <Button Content="+ 添加下载源" Margin="0,8,0,0" HorizontalAlignment="Left"
-                    Command="{Binding AddDownloadSourceCommand}"
-                    Style="{StaticResource MaterialButton}" />
-            <Grid Margin="0,8,0,0"
-                  Visibility="{Binding IsAddDownloadSourceOpen,
-                                Converter={StaticResource BoolToVisibility}}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="160" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBox Grid.Column="0" Style="{StaticResource MaterialTextBox}"
-                         Text="{Binding NewDownloadSourceName, UpdateSourceTrigger=PropertyChanged}" />
-                <TextBox Grid.Column="1" Style="{StaticResource MaterialTextBox}" Margin="8,0,0,0"
-                         Text="{Binding NewDownloadSourceUrl, UpdateSourceTrigger=PropertyChanged}" />
-                <Button Grid.Column="2" Content="确定" Margin="8,0,0,0"
-                        Command="{Binding ConfirmAddDownloadSourceCommand}"
-                        Style="{StaticResource MaterialButton}" />
-                <Button Grid.Column="3" Content="取消" Margin="4,0,0,0"
-                        Command="{Binding CancelAddDownloadSourceCommand}"
-                        Style="{StaticResource MaterialButton}" />
-            </Grid>
 
             <!-- ============ 路径 ============ -->
             <TextBlock x:Name="SectionPaths" Text="路径" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
@@ -552,13 +435,13 @@
                          Style="{StaticResource MaterialTextBox}" />
             </DockPanel>
             <TextBlock Text="默认 seed 当前项目根下的 ENVTemplate/ 绝对路径;留空会退化到 bin/ 目录(dbg dev build)不建议。"
-                       Foreground="Gray" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
                        HorizontalAlignment="Left" />
 
             <!-- ============ v0.6.11++ Pip 镜像 ============ -->
             <TextBlock x:Name="SectionPipMirror" Text="Pip 镜像" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
             <TextBlock Text="选择 pip 镜像源(影响 ComfyUI / ComfyUI Manager 依赖安装,BED 仍走 pytorch.org)"
-                       FontSize="11" Foreground="Gray" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="480"
+                       FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="480"
                        HorizontalAlignment="Left" />
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
                 <TextBlock Text="镜像源" VerticalAlignment="Center"/>
@@ -589,13 +472,13 @@
                 <TextBox Grid.Column="1" Style="{StaticResource MaterialTextBox}" Margin="8,0,0,0"
                          Text="{Binding PipMirrorCustomUrl, UpdateSourceTrigger=PropertyChanged}" />
             </Grid>
-            <TextBlock Text="官方(不传 --index-url)|清华 TUNA|阿里云|USTC|自定义。" Foreground="Gray" FontSize="11"
+            <TextBlock Text="官方(不传 --index-url)|清华 TUNA|阿里云|USTC|自定义。" Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11"
                        Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="480" HorizontalAlignment="Left" />
 
             <!-- ============ v0.6.11++ 常规节点 ============ -->
             <TextBlock x:Name="SectionCommonNodes" Text="常规节点" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
             <TextBlock Text="env-create 或装依赖末尾自动克隆以下节点(已装自动跳过)。Built-in 不可删,可取消勾选;User-added 可删可改 Id。"
-                       Foreground="Gray" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="480"
                        HorizontalAlignment="Left" />
             <ItemsControl ItemsSource="{Binding CommonNodes}" Margin="0,8,0,0">
                 <ItemsControl.ItemTemplate>
@@ -614,7 +497,7 @@
                                       VerticalAlignment="Center" Margin="0,0,8,0" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding DisplayName}" />
-                                <TextBlock Text="{Binding Id}" Foreground="Gray" FontSize="11" />
+                                <TextBlock Text="{Binding Id}" Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" />
                             </StackPanel>
                             <Button Grid.Column="2" Content="删除" Margin="8,0,0,0"
                                     Command="{Binding DataContext.RemoveCommonNodeCommand,
@@ -659,7 +542,7 @@
                         Style="{StaticResource MaterialButton}" />
             </Grid>
             <TextBlock Text="{Binding AddCommonNodeError}"
-                       Foreground="OrangeRed" FontSize="11" TextWrapping="Wrap"
+                       Foreground="{DynamicResource ErrorBrush}" FontSize="11" TextWrapping="Wrap"
                        Margin="0,4,0,0"
                        Visibility="{Binding HasAddCommonNodeError,
                                      Converter={StaticResource BoolToVisibility}}" />
@@ -673,8 +556,8 @@
                   仍保留供 ConsolePanel 内部 ✕ handler 调用 — 调用是 no-op 因为 IsVisible
                   已为 false,但保留以防用户在其他路径下手动触发。) -->
             <Border Margin="0,8,0,0" Padding="8" CornerRadius="4"
-                    Background="{DynamicResource Brush.Surface.Variant}"
-                    BorderBrush="{DynamicResource Brush.Border.Subtle}"
+                    Background="{DynamicResource SurfaceVariantBrush}"
+                    BorderBrush="{DynamicResource OutlineBrush}"
                     BorderThickness="1"
                     Visibility="{Binding CommonNodeDownloadStatus.IsVisible,
                                  Converter={StaticResource BoolToVisibility},
@@ -686,7 +569,7 @@
                                    Margin="8,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
                     <TextBlock Text="{Binding CommonNodeDownloadStatus.Error}"
-                               Foreground="OrangeRed" FontSize="11" TextWrapping="Wrap"
+                               Foreground="{DynamicResource ErrorBrush}" FontSize="11" TextWrapping="Wrap"
                                Margin="0,4,0,0"
                                Visibility="{Binding CommonNodeDownloadStatus.HasError,
                                          Converter={StaticResource BoolToVisibility}}" />
@@ -773,7 +656,7 @@
                            Visibility="{Binding Dirty[LocalNodesDirectory], Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
             <TextBlock Text="该目录下每个子目录 = 一个节点包(env 行按钮会把所有子包 copy 到 env/custom_nodes/ 并装 requirements.txt)。"
-                       Foreground="Gray" FontSize="11" Margin="0,0,0,4" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,4" TextWrapping="Wrap" MaxWidth="480"
                        HorizontalAlignment="Left" />
             <DockPanel Margin="0,2,0,0">
                 <Button DockPanel.Dock="Right" Content="浏览..."
@@ -802,7 +685,7 @@
             <!-- ============ v0.6.19:工作流市场 ============ -->
             <TextBlock x:Name="SectionWorkflows" Text="工作流市场" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
             <TextBlock Text="共享 workflows 目录(留空 = 默认 workflows/),以及 3 个工作流来源的开关。"
-                       Foreground="Gray" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="480"
                        HorizontalAlignment="Left" />
 
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
@@ -830,7 +713,7 @@
                            Visibility="{Binding Dirty[WorkflowsDirectory], Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
             <TextBlock Text="工作流市场页面使用的共享 workflows 目录;默认 seed 当前项目根下的 Workflow/ 绝对路径。"
-                       Foreground="Gray" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
                        HorizontalAlignment="Left" />
 
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
@@ -869,7 +752,7 @@
             <!-- ============ v0.6.21 + v0.6.22+:模型市场(扩展) ============ -->
             <TextBlock x:Name="SectionModels" Text="模型市场" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
             <TextBlock Text="下载到「全局默认 Models 目录」(见「环境/工具」段,可改路径)。下载完成后通过 env-start junction 链接到 env 的对应子目录(checkpoint/lora/vae/...)。"
-                       Foreground="Gray" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="480"
                        HorizontalAlignment="Left" />
 
             <!-- CivitAI enabled + mirror sub-block -->
@@ -961,7 +844,7 @@
                            Visibility="{Binding Dirty[ModelSourceHuggingFaceEnabled], Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
             <TextBlock Text="未配置 token 也能浏览公开模型,但部分 gated 模型将 403。hf-mirror.com 已设为默认镜像。"
-                       Foreground="Gray" FontSize="11" Margin="20,2,0,0" TextWrapping="Wrap" MaxWidth="500"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="20,2,0,0" TextWrapping="Wrap" MaxWidth="500"
                        HorizontalAlignment="Left" />
 
             <!-- HF sub-block (only visible when HF enabled) -->
@@ -1049,7 +932,7 @@
                            Visibility="{Binding Dirty[ModelSourceModelScopeEnabled], Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
             <TextBlock Text="未配置 token 也能浏览公开模型。官方 https://www.modelscope.cn 在国内可直连,通常无需镜像或代理。"
-                       Foreground="Gray" FontSize="11" Margin="20,2,0,0" TextWrapping="Wrap" MaxWidth="500"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="20,2,0,0" TextWrapping="Wrap" MaxWidth="500"
                        HorizontalAlignment="Left" />
 
             <!-- ModelScope sub-block (only visible when ModelScope enabled) -->
@@ -1124,7 +1007,7 @@
 
             <!-- Helper text + refresh button -->
             <TextBlock Text="勾选镜像后访问国内镜像地址,速度更快不需代理。CivitAI 无流行国内镜像,留空即可。"
-                       Foreground="Gray" FontSize="11" Margin="0,12,0,0" TextWrapping="Wrap" MaxWidth="500"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,12,0,0" TextWrapping="Wrap" MaxWidth="500"
                        HorizontalAlignment="Left" />
             <Button Content="立即刷新模型市场" Click="RefreshModelMarketplace" Margin="0,8,0,0"
                     HorizontalAlignment="Left" Style="{StaticResource MaterialButton}" />
@@ -1132,7 +1015,7 @@
             <!-- ============ Python 解释器(v0.6.5.6) ============ -->
             <TextBlock x:Name="SectionPythonInterpreters" Text="Python 解释器" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
             <TextBlock Text="可定义多个,选一个作为新建环境 auto-fill 的默认解释器"
-                       Foreground="Gray" FontSize="11" Margin="0,0,0,8" />
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8" />
             <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                 <TextBlock Text="当前使用" VerticalAlignment="Center"/>
                 <TextBlock Text="⚠" FontSize="11" Margin="6,0,0,0"
@@ -1194,7 +1077,7 @@
                         Style="{StaticResource MaterialButton}" />
             </Grid>
             <TextBlock Text="{Binding AddPythonInterpreterError}"
-                       Foreground="OrangeRed" FontSize="11" TextWrapping="Wrap"
+                       Foreground="{DynamicResource ErrorBrush}" FontSize="11" TextWrapping="Wrap"
                        Margin="0,4,0,0"
                        Visibility="{Binding HasAddPythonInterpreterError,
                                      Converter={StaticResource BoolToVisibility}}" />
@@ -1203,25 +1086,9 @@
             <TextBlock x:Name="SectionEnvTools" Text="环境 / 工具" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
 
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
-                <TextBlock Text="venv baseline Python(virtualenv 创建时使用)" VerticalAlignment="Center"/>
-                <TextBlock Text="⚠" FontSize="11" Margin="6,0,0,0"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource WarningBrush}"
-                           ToolTip="尚未保存"
-                           Visibility="{Binding Dirty[PythonVenvBaseline], Converter={StaticResource BoolToVisibility}}"/>
-            </StackPanel>
-            <DockPanel Margin="0,2,0,0">
-                <Button DockPanel.Dock="Right" Content="浏览..."
-                        Click="BrowsePythonVenvBaseline"
-                        Style="{StaticResource MaterialButton}" Margin="4,0,0,0" />
-                <TextBox Text="{Binding PythonVenvBaseline, UpdateSourceTrigger=PropertyChanged}"
-                         Style="{StaticResource MaterialTextBox}" />
-            </DockPanel>
-
-            <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
                 <TextBlock Text="git.exe 路径" VerticalAlignment="Center"/>
                 <TextBlock Text="(默认 seed shipped portable 绝对路径,留空自动探测)" Margin="6,0,0,0"
-                           VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedText}"/>
+                           VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"/>
                 <TextBlock Text="⚠" FontSize="11" Margin="6,0,0,0"
                            VerticalAlignment="Center"
                            Foreground="{DynamicResource WarningBrush}"
@@ -1239,7 +1106,7 @@
             <StackPanel Orientation="Horizontal" Margin="0,16,0,4">
                 <TextBlock Text="访问代理" FontSize="14" FontWeight="Bold" VerticalAlignment="Center"/>
                 <TextBlock Text="驱动 Git 拉取 + HTTP catalog 拉取。重启后生效(handler 在 OnStartup 一次性构造)。" Margin="8,0,0,0"
-                           VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedText}"/>
+                           VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"/>
             </StackPanel>
             <!-- v1.0.0.x:代理简化为 2 选 — 继承系统 / 自定义(URL/Port)。
                  Off 已移除:用户希望默认走代理(系统或自定)。HttpProxyMode.Off 枚举保留

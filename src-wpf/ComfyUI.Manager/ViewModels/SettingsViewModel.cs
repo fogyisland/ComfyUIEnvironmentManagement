@@ -633,7 +633,14 @@ public class SettingsViewModel : ViewModelBase, IDisposable
     public string NodelistApiToken
     {
         get => _settings.NodelistApiToken;
-        set { _settings.NodelistApiToken = value ?? ""; MarkDirty(nameof(NodelistApiToken)); }
+        set
+        {
+            var v = value ?? "";
+            if (_settings.NodelistApiToken == v) return;
+            _settings.NodelistApiToken = v;
+            MarkDirty(nameof(NodelistApiToken));
+            RaisePropertyChanged();
+        }
     }
 
     /// <summary>
@@ -1192,11 +1199,6 @@ public class SettingsViewModel : ViewModelBase, IDisposable
     }
 
     // —— 环境 / 工具 ——
-    public string PythonVenvBaseline
-    {
-        get => _settings.PythonVenvBaseline;
-        set { _settings.PythonVenvBaseline = value; MarkDirty(nameof(PythonVenvBaseline)); RaisePropertyChanged(); }
-    }
     public string GitExe
     {
         get => _settings.GitExe;
@@ -1596,7 +1598,6 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         RaisePropertyChanged(nameof(ModelSourceModelScopeMirrorUrl));
         RaisePropertyChanged(nameof(IsModelScopeMirrorInsecure));
         RaisePropertyChanged(nameof(LogDirectory));
-        RaisePropertyChanged(nameof(PythonVenvBaseline));
         RaisePropertyChanged(nameof(GitExe));
         RaisePropertyChanged(nameof(HttpProxyUrl));
         RaisePropertyChanged(nameof(HttpProxyPort));

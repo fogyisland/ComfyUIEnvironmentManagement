@@ -134,11 +134,12 @@ public class SettingsRepository
         var s = new Settings();
         InfSettingsSerializer.ApplyDictToSettings(s, dict);
 
-        // v0.6.9 T2:G5 缺省 Dark;非法 theme_mode(老 settings.json 残留 "system"
-        // 之外的不可识别值)normalize 到 "dark",避免下游 ParseThemeMode 失败。
+        // v0.6.9 T2:G5:非法 theme_mode(老 settings.json 残留 "system" 之外的不可识别值)
+        // normalize 到默认值,避免下游 ParseThemeMode 失败。
+        // v1.0.0.x (2026-09-20):Settings.ThemeMode 默认值改为 "light",normalize 目标对齐。
         if (s.ThemeMode != "light" && s.ThemeMode != "dark" && s.ThemeMode != "system")
         {
-            s.ThemeMode = "dark";
+            s.ThemeMode = "light";
         }
         return s;
     }
@@ -167,7 +168,7 @@ public class SettingsRepository
 
         if (s.ThemeMode != "light" && s.ThemeMode != "dark" && s.ThemeMode != "system")
         {
-            s.ThemeMode = "dark";
+            s.ThemeMode = "light";
         }
 
         return s;

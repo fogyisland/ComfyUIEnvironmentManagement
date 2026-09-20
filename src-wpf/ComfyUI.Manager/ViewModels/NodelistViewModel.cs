@@ -195,6 +195,29 @@ public sealed class NodelistViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// v1.0.0.x (2026-09-19) T52i+user 「节点市场没有提示红色设置」:
+    /// true = SQLite nodelist_source_config 的 server_url 或 api_token 至少一个为空,
+    /// 此时不进行云端查询(下载/增量入库),只把本地 SQLite 已有 entries 展示出来。
+    /// 用户原话"在没有输入查询的URL之前,节点市场不进行云端查询,而仅仅将我们说的内容写入数据库";
+    /// "那一栏是空的就在节点市场写入请完整填写节点查询URL和Token"。
+    /// banner 由 NodelistView.xaml 绑 Visibility,红色 + ErrorBrush 文字提示去 Settings 填。
+    /// </summary>
+    private bool _isSourceConfigMissing;
+    public bool IsSourceConfigMissing
+    {
+        get => _isSourceConfigMissing;
+        private set { if (_isSourceConfigMissing == value) return; _isSourceConfigMissing = value; RaisePropertyChanged(); }
+    }
+
+    private void RefreshSourceConfigStatus()
+    {
+        if (_sourceConfig is null) { IsSourceConfigMissing = false; return; }
+        var cfg = _sourceConfig.Get();
+        IsSourceConfigMissing = string.IsNullOrWhiteSpace(cfg.ServerUrl)
+            || string.IsNullOrWhiteSpace(cfg.ApiToken);
+    }
+
+    /// <summary>
     /// v1.0.0.x (2026-09-16) T43i+user 「入库过程中加日志记录,我希望看到进度和日志」:
     /// 入库滚动日志。ConsolePanel Lines 绑定。cap 500 行(跟 LogViewerViewModel 一致),
     /// AppendLog 自动 RemoveAt(0) 滚动裁掉最旧行。
@@ -411,6 +434,10 @@ public sealed class NodelistViewModel : ViewModelBase
         // LocalModels VM 早走「placeholder 提示手动刷新」模式,但 Nodelist 用户反馈
         // 「节点为空」是因为 MainViewModel 切过来只 fire EnsureSeededAsync(download+ingest)
         // 不 reload → 已有 entry 不显示。SQLite 读很快,fire-and-forget 安全。
+        // v1.0.0.x (2026-09-19) T52i:SourceConfig 缺失检测 ——
+        // banner 由 RefreshSourceConfigStatus 算 IsSourceConfigMissing 触发,
+        // XAML 显红色(红色)。EnsureSeededAsync 在 guard 内显式跳 download。
+        RefreshSourceConfigStatus();
         _ = Task.Run(async () =>
         {
             try { await ReloadAsync(); }
@@ -622,6 +649,18 @@ public sealed class NodelistViewModel : ViewModelBase
     /// </summary>
     public async Task EnsureSeededAsync()
     {
+        // v1.0.0.x (2026-09-19) T52i+user 「节点市场没有提示红色设置」:
+        // SourceConfig 缺失(server_url/api_token 空) → 跳过云端下载和增量入库,
+        // 只展示本地 SQLite 已有 entries。ReloadAsync 由 ctor fire-and-forget 触发,
+        // 此处不需要再调 —— 用户在 SQLite 看到的就是当前全部本地内容。
+        // banner 由 XAML 显红色,引导去「应用设置 → 节点市场」填 server_url/api_token。
+        if (IsSourceConfigMissing)
+        {
+            StatusText = "请完整填写节点查询URL和Token,节点市场暂不进行云端查询";
+            await ReloadAsync();
+            return;
+        }
+
         if (IsNodelistDirectoryCustomized)
         {
             // 已配路径 — 直接 reload

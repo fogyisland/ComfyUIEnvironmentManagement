@@ -212,7 +212,6 @@ public class Settings
     public ModelSourceProxyMode ModelSourceModelScopeProxyMode { get; set; } = ModelSourceProxyMode.InheritGlobal;
 
     // —— 环境 / 工具 ——
-    [JsonPropertyName("python_venv_baseline")] public string PythonVenvBaseline { get; set; } = "";
     // v0.6.22++:全局代理三态 — Off / InheritSystem / Custom。
     // 默认 = InheritSystem(企业 VPN 用户开箱即用 — 走 OS 默认 proxy / WPAD / PAC)。
     // 老 settings.json 含 bool `http_proxy_enabled` + `http_proxy_use_system`
@@ -342,7 +341,6 @@ public class Settings
         target.ModelSourceModelScopeMirrorUrl = source.ModelSourceModelScopeMirrorUrl;
         target.ModelSourceModelScopeProxyMode = source.ModelSourceModelScopeProxyMode;
         // —— 环境 / 工具 ——
-        target.PythonVenvBaseline = source.PythonVenvBaseline;
         target.GitExe = source.GitExe;
         target.ComfyUiStartupTimeoutSeconds = source.ComfyUiStartupTimeoutSeconds;
         target.ComfyUiLocale = source.ComfyUiLocale;

@@ -66,4 +66,21 @@
     <SolidColorBrush x:Key="ConsoleHeaderBrush" Color="#2D2D2D" />
     <SolidColorBrush x:Key="ConsoleForegroundBrush" Color="#E6E1E5" />
     <SolidColorBrush x:Key="ConsoleAccentBrush" Color="#569CD6" />
+
+    <!-- v1.0.0.x (2026-09-19) T52 v2 修 Dark button fallback:
+         Theme.xaml MaterialButton / DangerButton 用 DynamicResource 查
+         ButtonBackgroundBrush 等 brush。palette 之前没定义这些 key →
+         WPF fallback 到 SystemColors.ControlBrush(浅灰),Dark 主题下反差刺眼
+         (user 反馈"暗黑环境下按钮底色问题又出现")。按 Theme.xaml
+         line 111-183 注释里 user 原话具体 RGB 落到 palette 文件。-->
+    <SolidColorBrush x:Key="ButtonBackgroundBrush" Color="#3A3A3A" />
+    <SolidColorBrush x:Key="ButtonBackgroundHoverBrush" Color="#454545" />
+    <SolidColorBrush x:Key="ButtonBackgroundPressedBrush" Color="#2A2A2A" />
+    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#7A7A7A" />
+    <SolidColorBrush x:Key="ButtonForegroundBrush" Color="#E6E1E5" />
+    <SolidColorBrush x:Key="DangerButtonBackgroundBrush" Color="#5A2D2D" />
+    <SolidColorBrush x:Key="DangerButtonBackgroundHoverBrush" Color="#6A3535" />
+    <SolidColorBrush x:Key="DangerButtonBackgroundPressedBrush" Color="#3D1F1F" />
+    <SolidColorBrush x:Key="DangerButtonBorderBrush" Color="#B00020" />
+    <SolidColorBrush x:Key="DangerButtonForegroundBrush" Color="#FFFFFF" />
 </ResourceDictionary>
