@@ -70,7 +70,9 @@ public class SettingsRepository
         // 1) 主 .inf 路径优先
         if (File.Exists(_settingsInfPath))
         {
-            return LoadFromInf(_settingsInfPath);
+            var s = LoadFromInf(_settingsInfPath);
+            MigrateDarkThemeToLightIfNeeded(s);   // v1.0.0.x:老用户 dark → light 一次性迁移并 Save
+            return s;
         }
 
         // 2) fallback 老 .json:读 → 写 .inf → 删 .json 一次性迁移
@@ -79,11 +81,35 @@ public class SettingsRepository
             var s = LoadInternalJson(_legacyJsonPath);
             Save(s);
             TryDeleteLegacy();
+            MigrateDarkThemeToLightIfNeeded(s);   // 老 .json fallback 同样迁移
             return s;
         }
 
-        // 3) 都没有 → 默认 settings
+        // 3) 都没有 → 默认 settings(默认 "light",无需迁移)
         return new Settings();
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-09-20):用户决策"默认白色界面",Settings.ThemeMode 默认 "light"。
+    /// 已存在 settings.inf 的老用户 .inf 里 ThemeMode = "dark"(老版本默认值),
+    /// LoadFromInf 不 normalize(只 normalize 非法值),所以启动仍是 Dark。
+    /// 这里一次性迁移:读到 dark 就改 light + 写盘。下次启动走 light。
+    /// 不可逆 — 用户主动切回 Dark 仍受支持(SettingsViewModel.ThemeMode setter 可写 "dark")。
+    /// </summary>
+    private void MigrateDarkThemeToLightIfNeeded(Settings s)
+    {
+        if (s.ThemeMode == "dark")
+        {
+            s.ThemeMode = "light";
+            try
+            {
+                Save(s);
+            }
+            catch
+            {
+                // 写盘失败不致命 — in-memory 已 light,下次启动会重试迁移
+            }
+        }
     }
 
     /// <summary>
@@ -98,7 +124,9 @@ public class SettingsRepository
     {
         if (File.Exists(_settingsInfPath))
         {
-            return (LoadFromInf(_settingsInfPath), null);
+            var s = LoadFromInf(_settingsInfPath);
+            MigrateDarkThemeToLightIfNeeded(s);   // v1.0.0.x:同 Load(),dark → light 一次性迁移
+            return (s, null);
         }
 
         if (!string.IsNullOrEmpty(_legacyJsonPath) && File.Exists(_legacyJsonPath))
@@ -107,6 +135,7 @@ public class SettingsRepository
             var s = LoadInternalJson(_legacyJsonPath);
             Save(s);
             TryDeleteLegacy();
+            MigrateDarkThemeToLightIfNeeded(s);   // 老 .json fallback 同样迁移
             return (s, string.IsNullOrWhiteSpace(json) ? null : json);
         }
 

@@ -226,6 +226,32 @@ public sealed class SettingsRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void LoadWithRawJson_OldDarkThemeMode_MigratesToLight_AndPersistsToDisk()
+    {
+        // v1.0.0.x (2026-09-20):App.xaml.cs 启动流程走 LoadWithRawJson()(而非 Load())。
+        // 如果 Migration 只挂在 Load(),启动流程读到的 settings 仍是 dark → ThemeService.Apply(Dark)
+        // → App 启动后立刻 Apply Dark,line 296 settingsRepo.Save(settings) 落盘 dark。
+        // 这里补齐 LoadWithRawJson 也要走 Migration。
+        var infPath = Path.Combine(_tempDir, "config", "settings.inf");
+        Directory.CreateDirectory(Path.GetDirectoryName(infPath)!);
+        InfWriter.Write(infPath, new System.Collections.Generic.Dictionary<string, string>
+        {
+            ["theme_mode"] = "dark",
+        });
+
+        var repo = NewRepoNoLegacy();
+        var (s, rawJson) = repo.LoadWithRawJson();
+
+        // in-memory:已迁移到 light
+        Assert.Equal("light", s.ThemeMode);
+        Assert.Null(rawJson);
+
+        // 磁盘上 .inf 已被改写 light
+        var reloadedInf = new SettingsRepository(infPath).Load();
+        Assert.Equal("light", reloadedInf.ThemeMode);
+    }
+
+    [Fact]
     public void Load_InvalidThemeMode_NormalizesToLight()
     {
         // v1.0.0.x (2026-09-20):Settings.ThemeMode 默认值改为 "light",
@@ -254,5 +280,35 @@ public sealed class SettingsRepositoryTests : IDisposable
 
         var s = repo.Load();
         Assert.Equal(HttpProxyMode.InheritSystem, s.HttpProxyMode);
+    }
+
+    [Fact]
+    public void Load_OldDarkThemeMode_MigratesToLight_AndPersistsToDisk()
+    {
+        // v1.0.0.x (2026-09-20):用户决策"默认白色界面"。
+        // 已存在的 settings.inf 老用户 .inf 里 ThemeMode = "dark"(老版本默认值),
+        // LoadFromInf 不 normalize(只 normalize 非法值)→ 启动仍是 Dark。
+        // 修法:Load 入口检测 dark → 改 light + 写盘,下次启动走 light。
+        // 不可逆 — 用户主动切回 Dark 仍受支持。
+        var infPath = Path.Combine(_tempDir, "config", "settings.inf");
+        Directory.CreateDirectory(Path.GetDirectoryName(infPath)!);
+        InfWriter.Write(infPath, new System.Collections.Generic.Dictionary<string, string>
+        {
+            ["theme_mode"] = "dark",
+        });
+
+        var repo = NewRepoNoLegacy();
+        var s = repo.Load();
+
+        // in-memory:已迁移到 light
+        Assert.Equal("light", s.ThemeMode);
+
+        // 磁盘上 .inf 已被改写 light(下次启动不再触发迁移)
+        var reloaded = repo.Load();
+        Assert.Equal("light", reloaded.ThemeMode);
+
+        // 直接读 .inf 原文确认持久化
+        var reloadedInf = new SettingsRepository(infPath).Load();
+        Assert.Equal("light", reloadedInf.ThemeMode);
     }
 }
