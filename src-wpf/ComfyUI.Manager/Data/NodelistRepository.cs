@@ -116,7 +116,7 @@ public sealed class NodelistRepository
     /// v1.0.0.x T43i.2.2-fix:5 个 ≤0.017% 覆盖率列(AptDependency/DependenciesJson/
     /// Nickname/LastUpdate/BadgesJson)从签名 + SQL/Parameters 中移除。
     /// </summary>
-    public void UpsertEntry(
+    public bool UpsertEntry(
         string author, string repoName, string source,
         string? id, string? reference, string? reference2, string? description,
         string? filesJson, string? installType, string? pipJson,
@@ -183,6 +183,7 @@ public sealed class NodelistRepository
             cmd.Parameters.AddWithValue("@jsPath", (object?)jsPath ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@gitUrl", (object?)gitUrl ?? DBNull.Value);
             cmd.ExecuteNonQuery();
+            return true;  // new row inserted
         }
         else if (hasChanges)
         {
@@ -221,8 +222,10 @@ public sealed class NodelistRepository
             cmd.Parameters.AddWithValue("@author", author);
             cmd.Parameters.AddWithValue("@repo", repoName);
             cmd.ExecuteNonQuery();
+            return true;  // UPDATE performed (diff detected)
         }
         // else: 内容无变化 → 不发 SQL,啥都不写
+        return false;  // no diff,no write
     }
 
     /// <summary>v1.0.0.x T43i.4+user:12 个 raw JSON 列变更对比载体。
@@ -282,7 +285,7 @@ public sealed class NodelistRepository
     private static bool StringEq(string? x, string? y)
         => x is null ? y is null : y is not null && x.Equals(y, StringComparison.Ordinal);
 
-    public void UpsertDetail(Detail d)
+    public bool UpsertDetail(Detail d)
     {
         using var conn = _factory.Open();
         // v1.0.0.x (2026-09-16) T43i.4+user「无变动不写入数据库」+ user「增加一个 release
@@ -311,6 +314,7 @@ public sealed class NodelistRepository
                         @topics, @raw, @host, @now)";
             AddDetailParameters(cmd, d);
             cmd.ExecuteNonQuery();
+            return true;  // new detail inserted
         }
         else if (hasChanges)
         {
@@ -334,8 +338,10 @@ public sealed class NodelistRepository
                 WHERE author = @author AND repo_name = @repo AND version = @ver";
             AddDetailParameters(cmd, d);
             cmd.ExecuteNonQuery();
+            return true;  // UPDATE performed (raw_json diff)
         }
         // else: raw_json 完全相同 → 不发 SQL,啥都不写(用户原话「无变动不写入」)
+        return false;  // no diff,no write
     }
 
     /// <summary>v1.0.0.x T43i.4+user:把 Detail 18 个字段绑成 NodelistRepository.Detail 的 SqliteCommand parameters。

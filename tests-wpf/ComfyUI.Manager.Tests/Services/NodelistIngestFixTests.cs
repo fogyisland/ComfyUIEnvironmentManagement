@@ -181,6 +181,59 @@ public sealed class NodelistIngestFixTests
         }
     }
 
+    // ───── Task 2: UpsertEntry + UpsertDetail bool return ─────
+
+    [Fact]
+    public void UpsertEntry_WhenFieldsUnchanged_ReturnsFalse()
+    {
+        // spec §5.1: UpsertEntry 必须返回 bool,wrote UPDATE / no change。
+        // 入库 + 再入库同 13 raw JSON cols → 第二次返 false(无 diff)。
+        var tempDir = Path.Combine(Path.GetTempPath(), $"upsert-entry-bool-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var factory = new SqliteConnectionFactory(Path.Combine(tempDir, "state.db"));
+            var repo = new NodelistRepository(factory);
+
+            // 1. 首次 upsert:should return true(新 row written)
+            var firstReturn = repo.UpsertEntry(
+                author: "key1", repoName: "repo1", source: "json",
+                id: "abc", reference: "https://github.com/key1/repo1", reference2: null,
+                description: "first desc", filesJson: "[\"a.zip\"]", installType: "git-clone",
+                pipJson: "[\"torch\"]", preemptionsJson: null, nodenamePattern: "Node$",
+                category: "Core", tagsJson: "[\"tag1\"]", jsPath: null, gitUrl: null);
+            Assert.True(firstReturn, "first UpsertEntry on new row should return true");
+
+            // 2. 二次 upsert:同 13 cols → should return false(no diff,no UPDATE)
+            var secondReturn = repo.UpsertEntry(
+                author: "key1", repoName: "repo1", source: "json",
+                id: "abc", reference: "https://github.com/key1/repo1", reference2: null,
+                description: "first desc", filesJson: "[\"a.zip\"]", installType: "git-clone",
+                pipJson: "[\"torch\"]", preemptionsJson: null, nodenamePattern: "Node$",
+                category: "Core", tagsJson: "[\"tag1\"]", jsPath: null, gitUrl: null);
+            Assert.False(secondReturn, "second UpsertEntry with unchanged fields should return false");
+
+            // 3. 三次 upsert:改 1 col(description) → should return true(diff,UPDATE triggered)
+            var thirdReturn = repo.UpsertEntry(
+                author: "key1", repoName: "repo1", source: "json",
+                id: "abc", reference: "https://github.com/key1/repo1", reference2: null,
+                description: "CHANGED desc", filesJson: "[\"a.zip\"]", installType: "git-clone",
+                pipJson: "[\"torch\"]", preemptionsJson: null, nodenamePattern: "Node$",
+                category: "Core", tagsJson: "[\"tag1\"]", jsPath: null, gitUrl: null);
+            Assert.True(thirdReturn, "UpsertEntry with 1 col diff should return true");
+
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+            }
+            catch { /* best-effort cleanup */ }
+        }
+    }
+
     private static string ResolveRepoRelativePath(string relativePath)
     {
         var dir = AppContext.BaseDirectory;
