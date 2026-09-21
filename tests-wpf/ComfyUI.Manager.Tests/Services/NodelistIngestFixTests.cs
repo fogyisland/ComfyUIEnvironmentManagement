@@ -1,0 +1,196 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using ComfyUI.Manager.Data;
+using ComfyUI.Manager.Services;
+using Xunit;
+
+namespace ComfyUI.Manager.Tests.Services;
+
+/// <summary>
+/// v1.0.0.x (2026-09-21) 双 bug 修复回归测试:
+/// - Bug A 性能:DownloadAndIngestAsync 必须 void + Task.Run
+/// - Bug B 数据语义:IngestAsync 不能 DELETE nodelist_entries
+/// </summary>
+public sealed class NodelistIngestFixTests
+{
+    private const string NodelistViewModelRelativePath =
+        @"src-wpf\ComfyUI.Manager\ViewModels\NodelistViewModel.cs";
+    private const string NodelistIngestorRelativePath =
+        @"src-wpf\ComfyUI.Manager\Services\NodelistIngestor.cs";
+
+    // ───── Bug A: 性能修复 ─────
+
+    [Fact]
+    public void DownloadAndIngestAsync_IsVoidMethod_NotAsyncTask()
+    {
+        // Bug A 静态 grep:DownloadAndIngestAsync 必须 void(被 RelayCommand Execute fire-and-forget 调)
+        // 不能是 async Task(否则 RelayCommand 加 await 又会 sync block UI)
+        var path = ResolveRepoRelativePath(NodelistViewModelRelativePath);
+        var content = File.ReadAllText(path);
+
+        Assert.Contains("private void DownloadAndIngestAsync()", content);
+        Assert.DoesNotContain("private async Task DownloadAndIngestAsync()", content);
+    }
+
+    [Fact]
+    public void DownloadAndIngestAsync_ContainsTaskRun()
+    {
+        // 必须含 Task.Run 包 DownloadAndIngestCoreAsync ——
+        // 这是把 work 切到后台 thread 的关键。
+        var path = ResolveRepoRelativePath(NodelistViewModelRelativePath);
+        var content = File.ReadAllText(path);
+
+        Assert.Contains("Task.Run(async () => await DownloadAndIngestCoreAsync())", content);
+    }
+
+    [Fact]
+    public void RunIngestCoreAsyncProgressLambda_UsesUiDispatcherGuard()
+    {
+        // Progress<T> lambda 必须 _uiDispatcher.InvokeAsync 包住整个 switch —
+        // 防止 ObservableCollection 跨线程异常。
+        var path = ResolveRepoRelativePath(NodelistViewModelRelativePath);
+        var content = File.ReadAllText(path);
+
+        var progressIdx = content.IndexOf("new Progress<NodelistIngestor.IngestEvent>");
+        Assert.True(progressIdx >= 0, "Progress<T> constructor not found");
+
+        var searchWindow = content.Substring(progressIdx);
+        var lambdaEnd = searchWindow.IndexOf("});");
+        Assert.True(lambdaEnd >= 0);
+        var lambdaBlock = searchWindow.Substring(0, lambdaEnd);
+        Assert.Contains("_uiDispatcher.InvokeAsync", lambdaBlock);
+    }
+
+    [Fact]
+    public void RunIngestCoreAsync_HasThrottledStatusText_ForEntryUpserted()
+    {
+        // 限频守门:EntryUpserted 分支必须含 shouldUpdateStatus 守卫
+        var path = ResolveRepoRelativePath(NodelistViewModelRelativePath);
+        var content = File.ReadAllText(path);
+
+        Assert.Contains("shouldUpdateStatus", content);
+        Assert.Contains("if (shouldUpdateStatus)", content);
+    }
+
+    // ───── Bug B: 数据语义修复 ─────
+
+    [Fact]
+    public void NodelistIngestor_DoesNotContain_DeleteFromNodelistEntries()
+    {
+        // Bug B 静态 grep:IngestAsync 不能含 DELETE FROM nodelist_entries —
+        // 防止 forceFull 行为回归破坏磁盘数据。
+        var path = ResolveRepoRelativePath(NodelistIngestorRelativePath);
+        var content = File.ReadAllText(path);
+
+        Assert.DoesNotContain("DELETE FROM nodelist_entries", content);
+    }
+
+    [Fact]
+    public async Task NodelistIngestor_IngestAsync_ForceFullTrue_PreservesDiskEntries()
+    {
+        // Bug B 行为测试:
+        // - 准备 SQLite test db with 3 existing entries (key1, key2, key3)
+        // - 准备 JSON with 5 entries (3 old + 2 new)
+        // - IngestAsync(json, ..., forceFull: true) ——
+        //   即使 forceFull=true,也不应 DELETE 现有 entries
+        // - 验证:5 个 entry 全在(key1/2/3 refresh + key4/5 新增),磁盘数据绝对不被 forceFull DELETE
+        // 镜像 dev 场景:5938 条磁盘 entries 不被 forceFull 删掉
+
+        // test fixture:用 SqliteConnectionFactory 同一 schema 初始化 temp db
+        var tempDir = Path.Combine(Path.GetTempPath(), $"ingest-fix-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var dbPath = Path.Combine(tempDir, "state.db");
+            var factory = new SqliteConnectionFactory(dbPath);
+            var repo = new NodelistRepository(factory);
+            // NodelistIngestor 依赖 NodeRepoQueryService — 测试不需要调 GitHub API,传 null 让 fetch 失败即可。
+            var ingestor = new NodelistIngestor(repo, queryService: null!, logger: null);
+
+            // 1. Seed 3 existing entries via initial ingest (forceFull=true)
+            var seedJson = """
+                {
+                  "custom_nodes": [
+                    { "author": "key1", "title": "repo1", "reference": "https://github.com/key1/repo1" },
+                    { "author": "key2", "title": "repo2", "reference": "https://github.com/key2/repo2" },
+                    { "author": "key3", "title": "repo3", "reference": "https://github.com/key3/repo3" }
+                  ]
+                }
+                """;
+            var jsonPath = Path.Combine(tempDir, "custom-node-list.json");
+            await File.WriteAllTextAsync(jsonPath, seedJson);
+            await ingestor.IngestAsync(
+                nodelistJsonFile: jsonPath,
+                host: "github.com",
+                token: null,
+                forceFull: true,  // 第一次 seed 也走 forceFull=true (这里 forceFull=true 是允许的,只是不能 DELETE)
+                progress: null,
+                ct: CancellationToken.None);
+
+            // 验证 seed:3 条 entries
+            var seededEntries = repo.GetAllEntries();
+            Assert.Equal(3, seededEntries.Count);
+
+            // 2. 准备 JSON with 5 entries (3 old + 2 new):key1/key2/key3 + key4/key5
+            var newJson = """
+                {
+                  "custom_nodes": [
+                    { "author": "key1", "title": "repo1", "reference": "https://github.com/key1/repo1" },
+                    { "author": "key2", "title": "repo2", "reference": "https://github.com/key2/repo2" },
+                    { "author": "key3", "title": "repo3", "reference": "https://github.com/key3/repo3" },
+                    { "author": "key4", "title": "repo4", "reference": "https://github.com/key4/repo4" },
+                    { "author": "key5", "title": "repo5", "reference": "https://github.com/key5/repo5" }
+                  ]
+                }
+                """;
+            await File.WriteAllTextAsync(jsonPath, newJson);
+
+            // 3. 调 IngestAsync with forceFull=true —— 这是 Bug B fix 关键场景:
+            //    即使 caller 传 forceFull=true,Ingestor 也不应 DELETE 磁盘现有 entries
+            await ingestor.IngestAsync(
+                nodelistJsonFile: jsonPath,
+                host: "github.com",
+                token: null,
+                forceFull: true,  // ← 关键:forceFull=true 不应破坏磁盘数据
+                progress: null,
+                ct: CancellationToken.None);
+
+            // 4. 断言:5 个 entry 全在 (3 old preserved + 2 new added)
+            var finalEntries = repo.GetAllEntries();
+            Assert.Equal(5, finalEntries.Count);  // 绝对不能 < 3 (即被 forceFull DELETE)
+            Assert.Contains(finalEntries, e => e.Author == "key1" && e.RepoName == "repo1");
+            Assert.Contains(finalEntries, e => e.Author == "key2" && e.RepoName == "repo2");
+            Assert.Contains(finalEntries, e => e.Author == "key3" && e.RepoName == "repo3");
+            Assert.Contains(finalEntries, e => e.Author == "key4" && e.RepoName == "repo4");
+            Assert.Contains(finalEntries, e => e.Author == "key5" && e.RepoName == "repo5");
+
+            // 清理 SQLite pool
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        }
+        finally
+        {
+            // 清理 temp 目录
+            try
+            {
+                if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+            }
+            catch { /* best-effort cleanup */ }
+        }
+    }
+
+    private static string ResolveRepoRelativePath(string relativePath)
+    {
+        var dir = AppContext.BaseDirectory;
+        while (!string.IsNullOrEmpty(dir))
+        {
+            var candidate = Path.Combine(dir, relativePath);
+            if (File.Exists(candidate)) return candidate;
+            dir = Path.GetDirectoryName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        }
+        throw new FileNotFoundException(
+            $"Cannot resolve {relativePath} from {AppContext.BaseDirectory}");
+    }
+}

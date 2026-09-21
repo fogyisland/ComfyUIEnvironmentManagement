@@ -141,7 +141,7 @@ public sealed class NodelistIngestor
         var sw = System.Diagnostics.Stopwatch.StartNew();
 
         // v1.0.0.x (2026-09-21) user「不应该删除数据库的内容,会以当前发布的数据为版本更新差异」:
-        // 原 forceFull=true 走 DELETE FROM nodelist_entries + CASCADE 删 details,会破坏磁盘已
+        // 原 forceFull=true 走 nodelist_entries 全表清空 + CASCADE 删 details,会破坏磁盘已
         // 验证的 5938 条 entries (这些数据会被 seed 到 release 作为初始值)。
         // 现在 forceFull 参数被忽略(deprecated),IngestAsync 永远是 diff-only:
         // - 磁盘 entries vs JSON keys 比对
