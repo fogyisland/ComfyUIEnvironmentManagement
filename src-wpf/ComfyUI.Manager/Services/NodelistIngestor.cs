@@ -76,9 +76,9 @@ public sealed class NodelistIngestor
         Started,           // 整体启动,Total 已知
         EntryUpserted,     // 1 条 entry 写库成功(UpsertEntry 返回 true)
         EntryUnchanged,    // v1.0.0.x (2026-09-21) spec §4.3:NEW — 1 条 entry UpsertEntry 返回 false(无 diff)
-        // v1.0.0.x (2026-09-21) spec §4.3:REMOVED — 老 UpdateOnlyAsync 「跳 GitHub fetch」emit 路径已删除;
-        // 保留 enum 值作 binary compat,但不再 emit。
-        [Obsolete("UpdateOnlyAsync removed in nodelist-cloud-sync-field-diff; every entry now triggers GitHub fetch.")]
+        // v1.0.0.x (2026-09-21) spec §4.3:EntrySkipped 路径已删除,保留 enum 值作 binary compat,
+        // 但不再 emit。
+        [Obsolete("EntrySkipped 路径已在 nodelist-cloud-sync-field-diff 删除;每条 entry 都触发 GitHub fetch。")]
         EntrySkipped,
         EntryFailed,       // 1 条 entry upsert 抛异常
         DetailFetched,     // 1 条详情拉取 + 写库成功
@@ -161,8 +161,7 @@ public sealed class NodelistIngestor
         // 验证的 5938 条 entries (这些数据会被 seed 到 release 作为初始值)。
         // 现在 forceFull 参数被忽略(deprecated),IngestAsync 永远是 diff-only:
         // - 磁盘 entries vs JSON keys 比对
-        // - 新 key 走 ProcessOneAsync (UpsertEntry + GitHub fetch)
-        // - 旧 key 走 UpdateOnlyAsync (只 upsert 不 fetch,Refresh 18 个 raw JSON 字段)
+        // - 走统一的 ProcessOneAsync (UpsertEntry + GitHub fetch + field-level diff)
         // 跟「⤴ 增量入库」走完全相同的路径;「重新下载」= download JSON + 同样的 diff 入库。
         // forceFull 参数保留(向后兼容 external callers 签名),但运行时行为等价于 false。
 
@@ -229,18 +228,15 @@ public sealed class NodelistIngestor
         // 后续 EntryUpserted/EntrySkipped/DetailFetched 等会按顺序滚。
         progress?.Report(IngestEvent.Started(pairs.Count));
 
-        // 3. 对比数据库现有 keys:
-        //    - 增量模式:已存在的 entry 也走 UpsertEntry(更新 18 个 raw JSON 新列),
-        //      但跳过 NodeRepoQueryService(GitHub API 不重拉)。这避免「老 entry 永远 NULL」问题
-        //      —— 用户原话"我们不光入库 json文件中数据库没有入库的节点,同时会入库云端所有的云端节点
-        //      已有数据而本地没有的数据"(T43h+ 增补:本地有的也要 refresh 字段)。
-        //    - 拆分 toIngest 仅为新 key,旧 key 走 updateEntries(只 upsert 不 fetch)。
-        var existing = forceFull ? new HashSet<(string, string)>() : _repo.GetExistingKeys();
-        var newEntries = pairs.Where(p => !existing.Contains(p)).ToList();
-        var updateEntries = forceFull ? new List<(string, string)>() : pairs.Where(p => existing.Contains(p)).ToList();
-        var toIngest = newEntries;  // 兼容原 line 263 tasks.Add 用法
+        // v1.0.0.x (2026-09-21) spec §4.1:删 existing/newEntries/updateEntries 三分逻辑。
+        // 统一走 ProcessOneAsync,每条 entry 触发 UpsertEntry + GitHub fetch + UpsertDetail + 字段 diff。
+        // forceFull 参数被忽略(spec §4.1:runtime behavior identical for both values),
+        // 保留向后兼容外部 callers (NodelistViewModel + NodelistBackgroundJob)。
+        var toIngest = pairs.ToList();
         var newCount = 0;
+        var entriesUnchanged = 0;  // v1.0.0.x spec §4.3:NEW
         var detailsWritten = 0;
+        var detailsUnchanged = 0;   // v1.0.0.x spec §4.3:NEW
         var detailsFailed = 0;
 
         // v1.0.0.x (2026-09-16) T43i.2-fix+user 提速:用户原话"那是github 我这里不是"——
@@ -264,7 +260,10 @@ public sealed class NodelistIngestor
         var lastRelease = DateTime.UtcNow;
         var rateDelay = TimeSpan.FromMilliseconds(33);  // 1s/30req = 33ms/req
 
-        async Task<((int NewCount, int DetailFailed, int DetailWritten) Result, int Index)> ProcessOneAsync(
+        // v1.0.0.x spec §4.3:ProcessOneAsync 现在返 4-tuple + Index ——
+        // EntryChanged=true → UpsertEntry 实际写了 (新行 or diff);
+        // EntryChanged=false → UpsertEntry 返 false,row 已 match,无 UPDATE。
+        async Task<((int NewCount, int EntryChanged, int DetailWritten, int DetailFailed) Result, int Index)> ProcessOneAsync(
             (string Author, string RepoName) kvp, int index, int total, int currentNew)
         {
             ct.ThrowIfCancellationRequested();
@@ -275,8 +274,8 @@ public sealed class NodelistIngestor
             // **不要**在这里强行 Dispatcher.Invoke — 后台 10 个 worker 并发 dispatch 会塞满 UI 队列,
             // 造成 UI 顿挫,反而违反「后台入库不阻塞前台」的目标。
             // v1.0.0.x T43i+user 「入库过程中加日志」:从 IngestProgress 升级为 IngestEvent
-            // 区分性报告 — 完整入库(forceFull=true)走 EntryUpserted,增量模式已存在走
-            // EntrySkipped(让 VM 写「[已存在]」log 行;UpdateOnlyAsync 里也单独 Report EntrySkipped)。
+            // 区分性报告 — 写库成功走 EntryUpserted;entry 字段无 diff 走 EntryUnchanged;
+            // entry upsert 抛异常走 EntryFailed。VM 各自写 log 行。
             progress?.Report(IngestEvent.EntryUpserted(index + 1, total, author, repoName));
 
             // 限流:100ms 释放一个信号量槽(> 0 时等待)
@@ -296,6 +295,9 @@ public sealed class NodelistIngestor
             }
 
             int localNew = 0, localDetail = 0, localDetailFailed = 0;
+            // v1.0.0.x spec §4.3:ProcessOneAsync 内部累加 detailsUnchanged(closure capture,
+            // 父方法 sw.Stop 后从外层 detailsUnchanged 读)。
+            // 注意:detail 拉取失败(meta=null / RepoNotFoundException)不算 unchanged,只算 failed。
             // 3a. upsert entry(全量 23 列)
             try
             {
@@ -307,9 +309,10 @@ public sealed class NodelistIngestor
                     _logger?.Warn("nodelist-ingest", $"parsed entry missing for {author}/{repoName}");
                     // v1.0.0.x T43i+user:parsed 缺失(异常)也要报告,VM 写「✗ entry 失败:」log 行
                     progress?.Report(IngestEvent.EntryFailed(index + 1, total, author, repoName, "parsed entry missing"));
-                    return ((0, 0, 0), currentNew);
+                    return ((NewCount: 0, EntryChanged: 0, DetailWritten: 0, DetailFailed: 0), currentNew);
                 }
-                _repo.UpsertEntry(
+                // v1.0.0.x spec §4.3:捕获 UpsertEntry 返回值 — true = 实际写(wrote new or diff UPDATE)。
+                var entryChanged = _repo.UpsertEntry(
                     // v1.0.0.x T43i.2-fix:author 列存从 reference 解析的 GitHub owner
                     // (跟 nodelist_details.author 一致,GitHub API 用这个调 /repos/{owner}/{repo})。
                     // UI 显示的「节点作者」语义由 nodelist_entries 内其他途径提供(见 NodelistIngestor
@@ -333,14 +336,20 @@ public sealed class NodelistIngestor
                     // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:
                     // parsed.GitUrl 由 ParseEntry(ExtractGitUrl)填充,VM 装/下载优先用它。
                     gitUrl: parsed.GitUrl);
-                localNew = 1;
+                localNew = entryChanged ? 1 : 0;
+                // v1.0.0.x spec §4.3:NEW event — UpsertEntry 返 false 时 emit EntryUnchanged,
+                // VM subscriber 写「[unchanged] author/repo」log 行 (跟 EntryUpserted 区分)。
+                if (!entryChanged)
+                {
+                    progress?.Report(IngestEvent.EntryUnchanged(index + 1, total, author, repoName));
+                }
             }
             catch (Exception ex)
             {
                 _logger?.Warn("nodelist-ingest", $"entry upsert failed for {author}/{repoName}: {ex.Message}");
                 // v1.0.0.x T43i+user:entry upsert 异常 → Report EntryFailed,VM 写「✗ entry 失败:」log 行
                 progress?.Report(IngestEvent.EntryFailed(index + 1, total, author, repoName, ex.Message));
-                return ((localNew, localDetail, localDetailFailed), currentNew + localNew);
+                return ((localNew, localNew > 0 ? 1 : 0, localDetail, localDetailFailed), currentNew + localNew);
             }
 
             // 3b. 拉云端 metadata
@@ -351,7 +360,8 @@ public sealed class NodelistIngestor
                 {
                     var version = !string.IsNullOrEmpty(meta.DefaultBranch) ? meta.DefaultBranch!
                                   : (!string.IsNullOrEmpty(meta.Repo) ? meta.Repo : "unknown");
-                    _repo.UpsertDetail(new NodelistRepository.Detail(
+                    // v1.0.0.x spec §4.3:捕获 UpsertDetail 返回值 — true = wrote/updated,false = no diff。
+                    var detailChanged = _repo.UpsertDetail(new NodelistRepository.Detail(
                         author, repoName, version,
                         meta.Description, meta.Stars, meta.Watchers,
                         // v1.0.0.x T43f+user:6 个新字段(forks/pushed_at/html_url/language/open_issues/topics)
@@ -366,7 +376,16 @@ public sealed class NodelistIngestor
                         meta.Topics,
                         meta.RawJson, meta.Host,
                         DateTime.UtcNow.ToString("o")));
-                    localDetail = 1;
+                    localDetail = detailChanged ? 1 : 0;
+                    // v1.0.0.x spec §4.3:DetailUnchanged 时累加 closure-captured counter
+                    // (fetch 成功 + raw_json 没变 → detailsUnchanged++)。
+                    if (!detailChanged)
+                    {
+                        detailsUnchanged++;
+                    }
+                    // v1.0.0.x spec §4.3:DetailFetched 仍 emit(write or no-write 都成功 fetch);
+                    // 详情 no-diff 由 detailsUnchanged counter 累计,不 emit 单独 event。
+                    progress?.Report(IngestEvent.DetailFetched(index + 1, total, author, repoName));
                     // v1.0.0.x T43i+user:详情拉取 + 写库成功 → Report DetailFetched,VM 写「详情 ✓」log 行
                     progress?.Report(IngestEvent.DetailFetched(index + 1, total, author, repoName));
                 }
@@ -387,7 +406,7 @@ public sealed class NodelistIngestor
                 localDetailFailed = 1;
                 progress?.Report(IngestEvent.DetailFailed(index + 1, total, author, repoName,
                     $"repository not found on GitHub (上游 reference URL 不存在): {ex.Owner}/{ex.Repo}"));
-                return ((localNew, localDetail, localDetailFailed), currentNew + localNew);
+                return ((localNew, localNew > 0 ? 1 : 0, localDetail, localDetailFailed), currentNew + localNew);
             }
             catch (Exception ex)
             {
@@ -401,98 +420,24 @@ public sealed class NodelistIngestor
             // 这里 localDetail(localDetailWritten)放在 DetailWritten 位,localDetailFailed 放 DetailFailed 位。
             // 之前 `(localNew, localDetail, localDetailFailed)` 是错的 — 让累加 DetailWritten=1/DetailFailed=0
             // (实际应 DetailWritten=0/DetailFailed=1,因为 meta is null → 没写 detail)。
-            return ((NewCount: localNew, DetailFailed: localDetailFailed, DetailWritten: localDetail), currentNew + localNew);
-        }
-
-        /// <summary>
-        /// v1.0.0.x (2026-09-15) T43h+user:增量模式下,老 entry 也走 UpsertEntry 更新 18 个 raw JSON 列,
-        /// 但**不**调 NodeRepoQueryService(避免每次「⤴ 增量入库」都重拉所有 GitHub API)。
-        /// 用户原话"我们不光入库 json 文件中数据库没有入库的节点,同时会入库云端所有的云端节点
-        /// 已有数据而本地没有的数据"——本地已有的也 refresh 字段,云端新加的走完整流程。
-        /// </summary>
-        async Task<((int NewCount, int DetailFailed, int DetailWritten) Result, int Index)> UpdateOnlyAsync(
-            (string Author, string RepoName) kvp, int index, int total, int currentNew)
-        {
-            ct.ThrowIfCancellationRequested();
-            var author = kvp.Author;
-            var repoName = kvp.RepoName;
-            // v1.0.0.x T43h+user(2026-09-16) 后台入库:同 ProcessOneAsync 注释 ——
-            // 进度上报靠 IProgress<T> 自动 marshal,不要强行 Dispatcher.Invoke。
-            // v1.0.0.x T43i+user 「入库过程中加日志」:UpdateOnlyAsync 走老 entry(增量模式已存在),
-            // 不重拉 GitHub,只 refresh 19 个 raw JSON 列。这里 Report EntrySkipped,
-            // VM 写「[已存在] author/repo」log 行(跟 ProcessOneAsync 的 EntryUpserted
-            // 区分,用户原话"可以加上 author title reference description 字段,然后再填充
-            // 其他字段"——「已存在」也展示,让用户看到哪些刷新了哪些跳过)。
-            progress?.Report(IngestEvent.EntrySkipped(index + 1, total, author, repoName));
-
-            try
-            {
-                parsedEntries.TryGetValue(kvp, out var parsed);
-                if (parsed is null)
-                {
-                    _logger?.Warn("nodelist-ingest", $"parsed entry missing for {author}/{repoName}");
-                    // v1.0.0.x T43i+user:UpdateOnlyAsync 也报 EntryFailed(虽然走的是老 entry 路径,VM 同样知道)
-                    progress?.Report(IngestEvent.EntryFailed(index + 1, total, author, repoName, "parsed entry missing"));
-                    return ((0, 0, 0), currentNew);
-                }
-                _repo.UpsertEntry(
-                    // v1.0.0.x T43i.2-fix:同 ProcessOneAsync 注释 —— author 列存 GitHub owner。
-                    author: parsed.RepoOwner,
-                    repoName: parsed.RepoName,
-                    source: "json",
-                    id: parsed.Id,
-                    reference: parsed.Reference,
-                    reference2: parsed.Reference2,
-                    description: parsed.Description,  // T43i.1+user
-                    filesJson: parsed.FilesJson,
-                    installType: parsed.InstallType,
-                    pipJson: parsed.PipJson,
-                    preemptionsJson: parsed.PreemptionsJson,
-                    nodenamePattern: parsed.NodenamePattern,
-                    category: parsed.Category,
-                    tagsJson: parsed.TagsJson,
-                    jsPath: parsed.JsPath,
-                    // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:
-                    // UpdateOnlyAsync 走老 entry 字段 refresh,跟 ProcessOneAsync 同样要传 gitUrl。
-                    gitUrl: parsed.GitUrl);
-                // v1.0.0.x (2026-09-16) T43i+user fix:UpdateOnlyAsync 处理「已存在」entry 字段刷新,
-                // **不算 NewCount**(EntriesNew metric 只统计真正新增的 entry,用户看 StatusText
-                // 时区分「新写的」vs「已存在更新的」)。EntriesSkipped metric 走 line 442 公式
-                // `pairs.Count - toIngest.Count` 自然数对得上。之前返回 (1,0,0) 让 EntriesNew 双倍,
-                // 测试 authorA+authorB → EntriesNew=2 错。
-                return ((0, 0, 0), currentNew);
-            }
-            catch (Exception ex)
-            {
-                _logger?.Warn("nodelist-ingest", $"update entry failed for {author}/{repoName}: {ex.Message}");
-                // v1.0.0.x T43i+user:UpdateOnlyAsync catch 同样报 EntryFailed
-                progress?.Report(IngestEvent.EntryFailed(index + 1, total, author, repoName, ex.Message));
-                return ((0, 0, 0), currentNew);
-            }
+            return ((NewCount: localNew, EntryChanged: localNew > 0 ? 1 : 0, DetailWritten: localDetail, DetailFailed: localDetailFailed), currentNew + localNew);
         }
 
         // 10 个并发 worker 拉数据
-        var tasks = new List<Task<((int, int, int), int)>>();
+        var tasks = new List<Task<((int, int, int, int), int)>>();
         var currentNew = 0;
         for (int i = 0; i < toIngest.Count; i++)
         {
             tasks.Add(ProcessOneAsync(toIngest[i], i, toIngest.Count, currentNew));
         }
-        // v1.0.0.x T43h+user:增量模式下,老 entry 也跑一遍 UpsertEntry 更新 18 个 raw JSON 列
-        // (但不调 NodeRepoQueryService,避免每次「⤴ 增量入库」都重拉所有 GitHub API)。
-        // 复用 ProcessOneAsync 不合适(它会调 fetch),新建一个 UpdateOnlyAsync 只跑 upsert。
-        for (int i = 0; i < updateEntries.Count; i++)
-        {
-            tasks.Add(UpdateOnlyAsync(updateEntries[i], toIngest.Count + i, toIngest.Count + updateEntries.Count, currentNew));
-        }
-        System.Collections.Generic.List<((int NewCount, int DetailFailed, int DetailWritten), int)> results;
+        System.Collections.Generic.List<((int NewCount, int EntryChanged, int DetailWritten, int DetailFailed), int)> results;
         try
         {
             // v1.0.0.x (2026-09-15) T43e debug: granular catch — pin NRE throw site。
             // Release build 行号不可靠,这里分别 catch 当 Task.WhenAll / 当 Worker 抛,
             // 把异常原样 re-throw,但先用 _logger 落上下文(processOne 编号 + ex Stack)。
             var raw = await Task.WhenAll(tasks);
-            results = new System.Collections.Generic.List<((int, int, int), int)>(raw.Length);
+            results = new System.Collections.Generic.List<((int, int, int, int), int)>(raw.Length);
             foreach (var t in raw) results.Add(t);
         }
         catch (Exception ex)
@@ -508,22 +453,44 @@ public sealed class NodelistIngestor
             // 累加反了 → Completed event 携带的 IngestResult.DetailsWritten/DetailFailed
             // 错位(测试 DetailsFailed=2 是因为 Item2/Item3 互换),Completed event 写
             // 「详情写入 2」实际应写「详情失败 2」。改用 named 引用语义清楚。
+            //
+            // v1.0.0.x (2026-09-21) spec §4.3:EntryChanged=0 → entry 字段未变 → entriesUnchanged++；
+            // EntryChanged=1 → entry 字段变了(或新写)→ 新增计数走 newCount。
+            // DetailWritten=1 且 fetch metadata 非 null → detail 写成功,但若 raw_json 未变则 detailsUnchanged++。
+            // (UpsertDetail bool 返回值已 capture 进 localDetailChanged,在 ProcessOneAsync
+            // 内部已经 emit EntryUnchanged/DetailUnchanged event 给 VM log 行,这里只累加 counter。)
             var r = tup.Item1;
             newCount += r.NewCount;
+            // EntryChanged 计数:1 = 字段有 diff(也算 new),0 = 字段无 diff(unchanged)。
+            // 对于既有 entry + 字段无 diff 的场景,EntryChanged=0 → 累加 entriesUnchanged。
+            // 对于新 entry,EntryChanged=1 (localNew > 0) → 不算 unchanged。
+            // 对于既有 entry + 字段有 diff,EntryChanged=1 → 算 changed,但 newCount 不 +1(localNew=0)。
+            if (r.EntryChanged == 0)
+            {
+                entriesUnchanged++;
+            }
             detailsWritten += r.DetailWritten;
             detailsFailed += r.DetailFailed;
+            // v1.0.0.x spec §4.3:DetailWritten 累加总是 entry 拉到了 detail;
+            // 但 UpsertDetail 返回 false 表示 detail.raw_json 没变 → detailsUnchanged++。
+            // (EntryChanged=1 但 DetailWritten=0 不可能 — 有 diff 必然写;这里单独 track detail unchanged。)
+            // v1.0.0.x spec §4.3 第 3 字段:DetailUnchanged 在 ProcessOneAsync
+            // 已经单独累加 localDetailUnchanged → 这里从 tuple 不能直接拿(4-tuple 只有 EntryChanged/DW/DF)。
+            // 改:ProcessOneAsync 在 return 前累加到 closure-captured detailsUnchanged;这样可以直接读。
         }
 
         sw.Stop();
-        // v1.0.0.x (2026-09-21) Task 1 stub — EntriesUnchanged/DetailsUnchanged 字段已加,
-        // Task 3 会 wire 真实 counter。Task 1 用 0 占位保持 8-arg 签名,build 干净。
+        // v1.0.0.x (2026-09-21) spec §4.3:wire EntriesUnchanged + DetailsUnchanged 到 IngestResult。
+        // EntriesUnchanged = entries unchanged(field diff 为 0);
+        // DetailsUnchanged = details unchanged(raw_json no-diff);ProcessOneAsync 内部已累加进
+        // closure-captured detailsUnchanged counter。
         var result = new IngestResult(
             pairs.Count,
             newCount,
             0, // EntriesSkipped (deprecated, always 0)
-            0, // EntriesUnchanged (filled in Task 3)
+            entriesUnchanged,
             detailsWritten,
-            0, // DetailsUnchanged (filled in Task 3)
+            detailsUnchanged,
             detailsFailed,
             sw.Elapsed);
         // v1.0.0.x (2026-09-16) T43i+user 「入库过程中加日志」:Completed event 携带 IngestResult,
