@@ -383,9 +383,6 @@ public sealed class NodelistIngestor
                     {
                         detailsUnchanged++;
                     }
-                    // v1.0.0.x spec §4.3:DetailFetched 仍 emit(write or no-write 都成功 fetch);
-                    // 详情 no-diff 由 detailsUnchanged counter 累计,不 emit 单独 event。
-                    progress?.Report(IngestEvent.DetailFetched(index + 1, total, author, repoName));
                     // v1.0.0.x T43i+user:详情拉取 + 写库成功 → Report DetailFetched,VM 写「详情 ✓」log 行
                     progress?.Report(IngestEvent.DetailFetched(index + 1, total, author, repoName));
                 }
