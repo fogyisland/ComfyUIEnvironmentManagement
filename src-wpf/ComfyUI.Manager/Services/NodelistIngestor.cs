@@ -140,14 +140,15 @@ public sealed class NodelistIngestor
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
 
-        if (forceFull)
-        {
-            // 完整入库:删现有 entries,级联删 details(FK ON DELETE CASCADE)
-            using var conn = OpenConn();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "DELETE FROM nodelist_entries";
-            cmd.ExecuteNonQuery();
-        }
+        // v1.0.0.x (2026-09-21) user「不应该删除数据库的内容,会以当前发布的数据为版本更新差异」:
+        // 原 forceFull=true 走 DELETE FROM nodelist_entries + CASCADE 删 details,会破坏磁盘已
+        // 验证的 5938 条 entries (这些数据会被 seed 到 release 作为初始值)。
+        // 现在 forceFull 参数被忽略(deprecated),IngestAsync 永远是 diff-only:
+        // - 磁盘 entries vs JSON keys 比对
+        // - 新 key 走 ProcessOneAsync (UpsertEntry + GitHub fetch)
+        // - 旧 key 走 UpdateOnlyAsync (只 upsert 不 fetch,Refresh 18 个 raw JSON 字段)
+        // 跟「⤴ 增量入库」走完全相同的路径;「重新下载」= download JSON + 同样的 diff 入库。
+        // forceFull 参数保留(向后兼容 external callers 签名),但运行时行为等价于 false。
 
         if (!File.Exists(nodelistJsonFile))
         {
