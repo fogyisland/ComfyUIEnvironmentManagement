@@ -108,6 +108,9 @@ public class Settings
     // 空字符串 = 不动 env 的 models 目录(沿用项目根 fallback)。
     [JsonPropertyName("default_models_directory")]
     public string DefaultModelsDirectory { get; set; } = "";
+    /// <summary>v1.0.0.x (2026-09-18) T52 v2:模型下载并发上限。范围 1-4,违反由 SettingsViewModel setter 抛 ArgumentOutOfRangeException。ModelDownloader 构造时读取。</summary>
+    [JsonPropertyName("max_concurrent_downloads")]
+    public int MaxConcurrentDownloads { get; set; } = 2;
     /// <summary>
     /// v1.0.0.x (2026-09-17) T46:LocalModelsView toolbar 搜索框上次输入的字符串。
     /// VM 在 ctor 末尾读这个还原,setter 写这个持久化(走 SettingsRepository.Save)。
@@ -209,7 +212,6 @@ public class Settings
     public ModelSourceProxyMode ModelSourceModelScopeProxyMode { get; set; } = ModelSourceProxyMode.InheritGlobal;
 
     // —— 环境 / 工具 ——
-    [JsonPropertyName("python_venv_baseline")] public string PythonVenvBaseline { get; set; } = "";
     // v0.6.22++:全局代理三态 — Off / InheritSystem / Custom。
     // 默认 = InheritSystem(企业 VPN 用户开箱即用 — 走 OS 默认 proxy / WPAD / PAC)。
     // 老 settings.json 含 bool `http_proxy_enabled` + `http_proxy_use_system`
@@ -305,6 +307,7 @@ public class Settings
         target.LocalNodeDirectory = source.LocalNodeDirectory;
         target.LocalNodesDirectory = source.LocalNodesDirectory;
         target.DefaultModelsDirectory = source.DefaultModelsDirectory;
+        target.MaxConcurrentDownloads = source.MaxConcurrentDownloads;
         // v1.0.0.x (2026-09-17) T46:LocalModelsView 搜索框持久化字段 —
         // 应用关闭重开,SettingsViewModel.SaveCommand 镜像后 user leaves 应用也能还原。
         target.LocalModelsFilter = source.LocalModelsFilter;
@@ -338,7 +341,6 @@ public class Settings
         target.ModelSourceModelScopeMirrorUrl = source.ModelSourceModelScopeMirrorUrl;
         target.ModelSourceModelScopeProxyMode = source.ModelSourceModelScopeProxyMode;
         // —— 环境 / 工具 ——
-        target.PythonVenvBaseline = source.PythonVenvBaseline;
         target.GitExe = source.GitExe;
         target.ComfyUiStartupTimeoutSeconds = source.ComfyUiStartupTimeoutSeconds;
         target.ComfyUiLocale = source.ComfyUiLocale;

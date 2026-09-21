@@ -633,7 +633,14 @@ public class SettingsViewModel : ViewModelBase, IDisposable
     public string NodelistApiToken
     {
         get => _settings.NodelistApiToken;
-        set { _settings.NodelistApiToken = value ?? ""; MarkDirty(nameof(NodelistApiToken)); }
+        set
+        {
+            var v = value ?? "";
+            if (_settings.NodelistApiToken == v) return;
+            _settings.NodelistApiToken = v;
+            MarkDirty(nameof(NodelistApiToken));
+            RaisePropertyChanged();
+        }
     }
 
     /// <summary>
@@ -1062,6 +1069,20 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         set { _settings.DefaultModelsDirectory = value ?? ""; MarkDirty(nameof(DefaultModelsDirectory)); RaisePropertyChanged(); }
     }
 
+    /// <summary>v1.0.0.x (2026-09-18) T52 v2:模型下载并发上限(1-4)。变更后 SettingsViewModel 内部 _dirty["MaxConcurrentDownloads"] = true。ModelDownloader 通过 _settings.MaxConcurrentDownloads 读取。</summary>
+    public int MaxConcurrentDownloads
+    {
+        get => _settings.MaxConcurrentDownloads;
+        set
+        {
+            if (value < 1 || value > 4)
+                throw new ArgumentOutOfRangeException(nameof(value), value, "并发上限必须在 1-4 之间");
+            _settings.MaxConcurrentDownloads = value;
+            MarkDirty(nameof(MaxConcurrentDownloads));
+            RaisePropertyChanged();
+        }
+    }
+
     // v1.0.0.x (2026-09-17):用户显式 gate NSFW 模型查询。关 = marketplace 不显示/不拉取 NSFW。
     // 默认 false。ModelMarketplaceViewModel ctor 读这个字段初始化 _includeNsfw,
     // 关闭时强制 setter 拒绝写 true + UI 灰掉。
@@ -1178,11 +1199,6 @@ public class SettingsViewModel : ViewModelBase, IDisposable
     }
 
     // —— 环境 / 工具 ——
-    public string PythonVenvBaseline
-    {
-        get => _settings.PythonVenvBaseline;
-        set { _settings.PythonVenvBaseline = value; MarkDirty(nameof(PythonVenvBaseline)); RaisePropertyChanged(); }
-    }
     public string GitExe
     {
         get => _settings.GitExe;
@@ -1582,7 +1598,6 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         RaisePropertyChanged(nameof(ModelSourceModelScopeMirrorUrl));
         RaisePropertyChanged(nameof(IsModelScopeMirrorInsecure));
         RaisePropertyChanged(nameof(LogDirectory));
-        RaisePropertyChanged(nameof(PythonVenvBaseline));
         RaisePropertyChanged(nameof(GitExe));
         RaisePropertyChanged(nameof(HttpProxyUrl));
         RaisePropertyChanged(nameof(HttpProxyPort));

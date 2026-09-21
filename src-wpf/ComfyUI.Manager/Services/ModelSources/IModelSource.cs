@@ -53,4 +53,11 @@ public interface IModelSource
     /// baseModel(0.6.22+)透传到 SearchPageAsync — CivitAI 跟 query-detected 合并作为
     /// <c>?baseModels=</c> filter,HF 接收但 no-op。</summary>
     Task<IReadOnlyList<ModelEntry>> SearchAsync(string query, int maxResults, CancellationToken ct, bool includeNsfw = true, string? baseModel = null, IProgress<string>? progress = null);
+
+    /// <summary>v1.0.0.x (2026-09-18) T52 v2:通过 source-specific identifier 获取单个 ModelEntry。
+    /// identifier 格式由 source 内部定义:
+    /// - CivitAI:numeric id(如 "12345",ModelUrlParser 从 URL ".../models/12345" 提取)
+    /// - HuggingFace:repo_id(如 "owner/abc",ModelUrlParser 从 URL ".../{owner}/{repo}" 拼接)
+    /// 找不到(404)返回 null;网络错误抛 HttpRequestException。</summary>
+    Task<ModelEntry?> GetByIdAsync(string identifier, CancellationToken ct);
 }

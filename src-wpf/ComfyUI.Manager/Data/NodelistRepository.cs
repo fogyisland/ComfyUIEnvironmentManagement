@@ -52,7 +52,14 @@ public sealed class NodelistRepository
         string? NodenamePattern,
         string? Category,
         string? TagsJson,
-        string? JsPath);
+        string? JsPath,
+        // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:
+        // raw JSON custom-node-list.json 顶层 `files` 数组的第一个元素 —— ComfyUI-Manager 维护方
+        // 钦定的 git clone URL(可能带 .git 后缀)。节点作者 raw JSON author 字段可能是 display name,
+        // reference URL 偶有 typo,files[0] 是真正拿来 git clone 的串。
+        // UI 装/下载优先用 DB 中 GitUrl,fallback 拼 https://github.com/{Author}/{RepoName}.git。
+        // 老 DB backfill 为 NULL,下次入库 UpsertEntry 回填。
+        string? GitUrl);
 
     public sealed record Detail(
         string Author,
@@ -109,21 +116,25 @@ public sealed class NodelistRepository
     /// v1.0.0.x T43i.2.2-fix:5 个 ≤0.017% 覆盖率列(AptDependency/DependenciesJson/
     /// Nickname/LastUpdate/BadgesJson)从签名 + SQL/Parameters 中移除。
     /// </summary>
-    public void UpsertEntry(
+    public bool UpsertEntry(
         string author, string repoName, string source,
         string? id, string? reference, string? reference2, string? description,
         string? filesJson, string? installType, string? pipJson,
         string? preemptionsJson, string? nodenamePattern, string? category,
-        string? tagsJson, string? jsPath)
+        string? tagsJson, string? jsPath,
+        // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:
+        // Ingestor 从 files 数组第一个元素抽出,存 git_url 列。装/下载优先用它,
+        // fallback 拼 https://github.com/{Author}/{RepoName}.git。允许 NULL(老 DB backfill)。
+        string? gitUrl)
     {
         using var conn = _factory.Open();
         // v1.0.0.x (2026-09-16) T43i.4+user「无变动不写入数据库」:
-        // 先 SELECT 11 个 raw JSON 列(id/reference/reference2/description/files_json/
+        // 先 SELECT 12 个 raw JSON 列(id/reference/reference2/description/files_json/
         // install_type/pip_json/preemptions_json/nodename_pattern/category/tags_json/
-        // js_path)对比 caller 给的值 ——
-        // - 行不存在 → INSERT 新行(填 first_seen_at + last_ingested_at + 11 列)
-        // - 行存在 + 11 列内容完全相同 → 跳过(什么都不写,last_ingested_at 也不动)
-        // - 行存在 + 11 列任一不同 → UPDATE 11 列 + last_ingested_at(保持 first_seen_at 不变)
+        // js_path/git_url)对比 caller 给的值 ——
+        // - 行不存在 → INSERT 新行(填 first_seen_at + last_ingested_at + 12 列)
+        // - 行存在 + 12 列内容完全相同 → 跳过(什么都不写,last_ingested_at 也不动)
+        // - 行存在 + 12 列任一不同 → UPDATE 12 列 + last_ingested_at(保持 first_seen_at 不变)
         //
         // 实现:用 COALESCE 把 NULL 转空字符串方便 string.Equals,但 pip_json 等 JSON 字段
         // 不能用空串 → 改成 NullOrEqualsIsDbNull 手动 null-safe equals。Semantic 简单:
@@ -136,7 +147,7 @@ public sealed class NodelistRepository
         bool isNew = existing is null;
         var incoming = new EntryRawJsonColumns(
             id, reference, reference2, description, filesJson, installType, pipJson,
-            preemptionsJson, nodenamePattern, category, tagsJson, jsPath);
+            preemptionsJson, nodenamePattern, category, tagsJson, jsPath, gitUrl);
         bool hasChanges = isNew || !EntryRawJsonColumnsEqual(existing!, incoming);
 
         using var cmd = conn.CreateCommand();
@@ -148,12 +159,12 @@ public sealed class NodelistRepository
                     (author, repo_name, first_seen_at, last_ingested_at, source,
                      id, reference, reference2, description, files_json, install_type,
                      pip_json, preemptions_json, nodename_pattern, category,
-                     tags_json, js_path)
+                     tags_json, js_path, git_url)
                 VALUES
                     (@author, @repo, @now, @now, @source,
                      @id, @reference, @reference2, @description, @filesJson, @installType,
                      @pipJson, @preemptionsJson, @nodenamePattern, @category,
-                     @tagsJson, @jsPath)";
+                     @tagsJson, @jsPath, @gitUrl)";
             cmd.Parameters.AddWithValue("@author", author);
             cmd.Parameters.AddWithValue("@repo", repoName);
             cmd.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("o"));
@@ -170,11 +181,13 @@ public sealed class NodelistRepository
             cmd.Parameters.AddWithValue("@category", (object?)category ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@tagsJson", (object?)tagsJson ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@jsPath", (object?)jsPath ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@gitUrl", (object?)gitUrl ?? DBNull.Value);
             cmd.ExecuteNonQuery();
+            return true;  // new row inserted
         }
         else if (hasChanges)
         {
-            // 内容变化:UPDATE 11 列 + last_ingested_at(first_seen_at 不改)
+            // 内容变化:UPDATE 12 列 + last_ingested_at(first_seen_at 不改)
             cmd.CommandText = @"
                 UPDATE nodelist_entries SET
                     last_ingested_at = @now,
@@ -189,7 +202,8 @@ public sealed class NodelistRepository
                     nodename_pattern = @nodenamePattern,
                     category = @category,
                     tags_json = @tagsJson,
-                    js_path = @jsPath
+                    js_path = @jsPath,
+                    git_url = @gitUrl
                 WHERE author = @author AND repo_name = @repo";
             cmd.Parameters.AddWithValue("@now", DateTime.UtcNow.ToString("o"));
             cmd.Parameters.AddWithValue("@id", (object?)id ?? DBNull.Value);
@@ -204,30 +218,37 @@ public sealed class NodelistRepository
             cmd.Parameters.AddWithValue("@category", (object?)category ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@tagsJson", (object?)tagsJson ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@jsPath", (object?)jsPath ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@gitUrl", (object?)gitUrl ?? DBNull.Value);
             cmd.Parameters.AddWithValue("@author", author);
             cmd.Parameters.AddWithValue("@repo", repoName);
             cmd.ExecuteNonQuery();
+            return true;  // UPDATE performed (diff detected)
         }
         // else: 内容无变化 → 不发 SQL,啥都不写
+        return false;  // no diff,no write
     }
 
-    /// <summary>v1.0.0.x T43i.4+user:11 个 raw JSON 列变更对比载体。
-    /// 跟 NodelistRepository 同文件命名空间,private — 仅 UpsertEntry 内部用。</summary>
+    /// <summary>v1.0.0.x T43i.4+user:12 个 raw JSON 列变更对比载体。
+    /// 跟 NodelistRepository 同文件命名空间,private — 仅 UpsertEntry 内部用。
+    /// v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:加 GitUrl。
+    /// </summary>
     private sealed record EntryRawJsonColumns(
         string? Id, string? Reference, string? Reference2, string? Description,
         string? FilesJson, string? InstallType, string? PipJson,
         string? PreemptionsJson, string? NodenamePattern, string? Category,
-        string? TagsJson, string? JsPath);
+        string? TagsJson, string? JsPath, string? GitUrl);
 
-    /// <summary>v1.0.0.x T43i.4+user:SELECT 现有 entry 的 11 个 raw JSON 列 ——
-    /// 行不存在返 null,存在返 EntryRawJsonColumns(SQL NULL → C# null)。</summary>
+    /// <summary>v1.0.0.x T43i.4+user:SELECT 现有 entry 的 12 个 raw JSON 列 ——
+    /// 行不存在返 null,存在返 EntryRawJsonColumns(SQL NULL → C# null)。
+    /// v1.0.0.x (2026-09-21) 加 git_url。</summary>
     private static EntryRawJsonColumns? SelectEntryRawJsonColumns(
         SqliteConnection conn, string author, string repoName)
     {
         using var cmd = conn.CreateCommand();
         cmd.CommandText = @"
             SELECT id, reference, reference2, description, files_json, install_type,
-                   pip_json, preemptions_json, nodename_pattern, category, tags_json, js_path
+                   pip_json, preemptions_json, nodename_pattern, category, tags_json,
+                   js_path, git_url
             FROM nodelist_entries
             WHERE author = @a AND repo_name = @r";
         cmd.Parameters.AddWithValue("@a", author);
@@ -237,12 +258,13 @@ public sealed class NodelistRepository
         string? Get(int i) => rdr.IsDBNull(i) ? null : rdr.GetString(i);
         return new EntryRawJsonColumns(
             Get(0), Get(1), Get(2), Get(3), Get(4), Get(5),
-            Get(6), Get(7), Get(8), Get(9), Get(10), Get(11));
+            Get(6), Get(7), Get(8), Get(9), Get(10), Get(11), Get(12));
     }
 
-    /// <summary>v1.0.0.x T43i.4+user:11 个 raw JSON 列内容对比 ——
+    /// <summary>v1.0.0.x T43i.4+user:12 个 raw JSON 列内容对比 ——
     /// 两边都 null / 两边 string 相等 → same;任一不同 → diff。
-    /// 用 string.Equals(Ordinal) 而非 ReferenceEquals。</summary>
+    /// 用 string.Equals(Ordinal) 而非 ReferenceEquals。
+    /// v1.0.0.x (2026-09-21) 加 GitUrl 对比。</summary>
     private static bool EntryRawJsonColumnsEqual(EntryRawJsonColumns a, EntryRawJsonColumns b)
     {
         return StringEq(a.Id, b.Id)
@@ -256,13 +278,14 @@ public sealed class NodelistRepository
             && StringEq(a.NodenamePattern, b.NodenamePattern)
             && StringEq(a.Category, b.Category)
             && StringEq(a.TagsJson, b.TagsJson)
-            && StringEq(a.JsPath, b.JsPath);
+            && StringEq(a.JsPath, b.JsPath)
+            && StringEq(a.GitUrl, b.GitUrl);
     }
 
     private static bool StringEq(string? x, string? y)
         => x is null ? y is null : y is not null && x.Equals(y, StringComparison.Ordinal);
 
-    public void UpsertDetail(Detail d)
+    public bool UpsertDetail(Detail d)
     {
         using var conn = _factory.Open();
         // v1.0.0.x (2026-09-16) T43i.4+user「无变动不写入数据库」+ user「增加一个 release
@@ -291,6 +314,7 @@ public sealed class NodelistRepository
                         @topics, @raw, @host, @now)";
             AddDetailParameters(cmd, d);
             cmd.ExecuteNonQuery();
+            return true;  // new detail inserted
         }
         else if (hasChanges)
         {
@@ -314,8 +338,10 @@ public sealed class NodelistRepository
                 WHERE author = @author AND repo_name = @repo AND version = @ver";
             AddDetailParameters(cmd, d);
             cmd.ExecuteNonQuery();
+            return true;  // UPDATE performed (raw_json diff)
         }
         // else: raw_json 完全相同 → 不发 SQL,啥都不写(用户原话「无变动不写入」)
+        return false;  // no diff,no write
     }
 
     /// <summary>v1.0.0.x T43i.4+user:把 Detail 18 个字段绑成 NodelistRepository.Detail 的 SqliteCommand parameters。
@@ -368,7 +394,8 @@ public sealed class NodelistRepository
         // 老 DB backfill 后新列全 NULL,Read 通过 IsDBNull 兜底返回 null。
         cmd.CommandText = @"SELECT author, repo_name, first_seen_at, last_ingested_at, source,
                 id, reference, reference2, description, files_json, install_type,
-                pip_json, preemptions_json, nodename_pattern, category, tags_json, js_path
+                pip_json, preemptions_json, nodename_pattern, category, tags_json,
+                js_path, git_url
             FROM nodelist_entries ORDER BY author, repo_name";
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
@@ -390,7 +417,8 @@ public sealed class NodelistRepository
                 reader.IsDBNull(13) ? null : reader.GetString(13),       // nodename_pattern
                 reader.IsDBNull(14) ? null : reader.GetString(14),       // category
                 reader.IsDBNull(15) ? null : reader.GetString(15),       // tags_json
-                reader.IsDBNull(16) ? null : reader.GetString(16)));     // js_path
+                reader.IsDBNull(16) ? null : reader.GetString(16),       // js_path
+                reader.IsDBNull(17) ? null : reader.GetString(17)));     // git_url (2026-09-21)
         }
         return list;
     }

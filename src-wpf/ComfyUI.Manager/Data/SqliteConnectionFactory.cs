@@ -244,6 +244,11 @@ public sealed class SqliteConnectionFactory
                 category TEXT,                 -- 类别(少数条目)
                 tags_json TEXT,                -- JSON array,raw tags(跟 GitHub API topics 不同源)
                 js_path TEXT,                  -- JS 路径(部分条目才有)
+                -- v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:
+                -- raw JSON `files[0]`(节点作者钦定的 git clone URL)。Ingestor.ParseEntry 解析时填,
+                -- 老 DB backfill 后新列为 NULL,下次入库时被刷新。NodelistViewModel 装/下载优先用,
+                -- fallback 拼 https://github.com/{author}/{repo}.git。
+                git_url TEXT,
                 PRIMARY KEY (author, repo_name)
             );
             CREATE INDEX IF NOT EXISTS ix_nodelist_entries_repo
@@ -341,6 +346,15 @@ public sealed class SqliteConnectionFactory
         EnsureColumn(conn, "nodelist_entries", "category", "TEXT");
         EnsureColumn(conn, "nodelist_entries", "tags_json", "TEXT");
         EnsureColumn(conn, "nodelist_entries", "js_path", "TEXT");
+        // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:
+        // raw JSON custom-node-list.json 每个 entry 顶层有 files: ["https://github.com/foo/bar.git", ...],
+        // 这是节点作者实际部署的 git clone URL(权威串解析后)。之前 UI 安装/下载走 entry.Author + entry.RepoName
+        // 拼成 https://github.com/{author}/{repo}.git —— 但 11% entry 的 author 字段 != reference URL 的
+        // GitHub owner(节点作者字段可能是 display name),且 raw reference URL 自身偶有拼错(typo);
+        // files[0] 是 ComfyUI-Manager 维护方钦定的 git clone URL,跟实际 clone 行为匹配。
+        // 新列存 files[0],NodelistViewModel 装/下载优先用 DB 值,fallback 拼 https://github.com/{author}/{repo}.git。
+        // 老 DB backfill:列加 NULL,下次入库时被刷新(增量 / 完整入库都走 UpsertEntry)。
+        EnsureColumn(conn, "nodelist_entries", "git_url", "TEXT");
 
         // v1.0.0.x (2026-09-16) T43i.2.1-fix+user「raw_stars/raw_license 列 0% 覆盖率,删掉」:
         // 老 DB 已经 ship 过(staging release),必须 ALTER TABLE DROP COLUMN 清掉。
@@ -417,6 +431,39 @@ public sealed class SqliteConnectionFactory
         {
             sentinel.CommandText = @"INSERT OR IGNORE INTO nodelist_source_config (id) VALUES (1)";
             sentinel.ExecuteNonQuery();
+        }
+
+        // v1.0.0.x (2026-09-21) hotfix:启动期一次性修磁盘脏数据。
+        // 历史:某次 Save 镜像把 "https://" 拼到了已经含 https:// 的 URL 之前,致
+        // nodelist_source_config.server_url 落 "https://https://github.pudafo.com/..."。
+        // Ingestor 拿这坏 host 调 GitHub API → DNS 失败 → nodelist_details 全 0 行(1154
+        // entries / 0 details)。用户决策:不要在读写两端 sanitize —— 写入端原样存、读取
+        // 端原样拿,只在启动期修一次磁盘脏数据(对齐 SettingsRepository.MigrateDarkTheme
+        // pattern)。之后所有路径拿到的都是干净值,读写无需 sanitize。
+        //
+        // 幂等:迁移后 server_url 已经单层 → MigrateDirtyServerUrl 返原值 → UPDATE 不改行
+        // → rowcount=0 → skip。可多次启动重跑。
+        using (var migSel = conn.CreateCommand())
+        {
+            migSel.CommandText = "SELECT server_url FROM nodelist_source_config WHERE id = 1";
+            using var rd = migSel.ExecuteReader();
+            if (rd.Read())
+            {
+                var dirty = rd.GetString(0);
+                var clean = NodelistSourceConfigRepository.MigrateDirtyServerUrl(dirty);
+                if (!string.Equals(clean, dirty, StringComparison.Ordinal))
+                {
+                    using var migUpd = conn.CreateCommand();
+                    migUpd.CommandText = @"
+                        UPDATE nodelist_source_config
+                        SET server_url = @clean,
+                            updated_at = @ts
+                        WHERE id = 1";
+                    migUpd.Parameters.AddWithValue("@clean", clean);
+                    migUpd.Parameters.AddWithValue("@ts", DateTime.UtcNow.ToString("o"));
+                    migUpd.ExecuteNonQuery();
+                }
+            }
         }
     }
 

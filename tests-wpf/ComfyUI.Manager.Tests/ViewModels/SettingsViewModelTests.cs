@@ -376,4 +376,31 @@ public class SettingsViewModelTests : IDisposable
             _stored = s;
         }
     }
+
+    // v1.0.0.x (2026-09-18) T52 v2:并发上限字段 setter 默认值 2、Save 持久化、越界抛异常。
+    [Fact]
+    public void MaxConcurrentDownloads_DefaultIs2()
+    {
+        var vm = new SettingsViewModel(new SettingsRepository(_path), HttpProxyConfig.Disabled, new FakeValidator(isValid: true));
+        Assert.Equal(2, vm.MaxConcurrentDownloads);
+    }
+
+    [Fact]
+    public void MaxConcurrentDownloads_SetPersistsAfterSave()
+    {
+        var vm = new SettingsViewModel(new SettingsRepository(_path), HttpProxyConfig.Disabled, new FakeValidator(isValid: true));
+        vm.MaxConcurrentDownloads = 3;
+        vm.SaveCommand.Execute(null);
+
+        var reloaded = new SettingsRepository(_path).Load();
+        Assert.Equal(3, reloaded.MaxConcurrentDownloads);
+    }
+
+    [Fact]
+    public void MaxConcurrentDownloads_OutOfRange_Throws()
+    {
+        var vm = new SettingsViewModel(new SettingsRepository(_path), HttpProxyConfig.Disabled, new FakeValidator(isValid: true));
+        Assert.Throws<ArgumentOutOfRangeException>(() => vm.MaxConcurrentDownloads = 0);
+        Assert.Throws<ArgumentOutOfRangeException>(() => vm.MaxConcurrentDownloads = 5);
+    }
 }

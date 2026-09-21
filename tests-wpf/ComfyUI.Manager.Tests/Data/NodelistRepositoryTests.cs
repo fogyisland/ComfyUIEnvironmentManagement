@@ -53,7 +53,7 @@ public class NodelistRepositoryTests : IDisposable
             nodenamePattern: "Inspire$",
             category: "Core",
             tagsJson: "[\"management\",\"core\"]",
-            jsPath: "js/manager.js");
+            jsPath: "js/manager.js", gitUrl: null);
 
         var entries = _repo.GetAllEntries();
         Assert.Single(entries);
@@ -81,7 +81,7 @@ public class NodelistRepositoryTests : IDisposable
             id: null, reference: null, reference2: null, description: null, filesJson: null,
             installType: null, pipJson: null, preemptionsJson: null,
             nodenamePattern: null, category: null,
-            tagsJson: null, jsPath: null);
+            tagsJson: null, jsPath: null, gitUrl: null);
 
         var entries = _repo.GetAllEntries();
         Assert.Single(entries);
@@ -100,7 +100,7 @@ public class NodelistRepositoryTests : IDisposable
             id: "v1", installType: "git-clone", pipJson: "[\"torch\"]",
             reference: null, reference2: null, description: null, filesJson: null,
             preemptionsJson: null, nodenamePattern: null, category: null,
-            tagsJson: null, jsPath: null);
+            tagsJson: null, jsPath: null, gitUrl: null);
 
         // 第 2 次入库(同 PK):id="v2",pip 变 — ON CONFLICT DO UPDATE 应覆盖
         _repo.UpsertEntry(
@@ -108,7 +108,7 @@ public class NodelistRepositoryTests : IDisposable
             id: "v2", installType: "unzip", pipJson: "[\"numpy\"]",
             reference: null, reference2: null, description: null, filesJson: null,
             preemptionsJson: null, nodenamePattern: null, category: null,
-            tagsJson: null, jsPath: null);
+            tagsJson: null, jsPath: null, gitUrl: null);
 
         var entries = _repo.GetAllEntries();
         Assert.Single(entries);
@@ -134,7 +134,7 @@ public class NodelistRepositoryTests : IDisposable
             filesJson: "[\"x.zip\"]", installType: "git-clone",
             pipJson: "[\"torch\"]", preemptionsJson: null,
             nodenamePattern: null, category: null,
-            tagsJson: "[\"core\"]", jsPath: null);
+            tagsJson: "[\"core\"]", jsPath: null, gitUrl: null);
 
         var firstRead = ReadEntryTimestamps(_factory, "a", "b");
         Assert.NotNull(firstRead.firstSeen);
@@ -151,7 +151,7 @@ public class NodelistRepositoryTests : IDisposable
             filesJson: "[\"x.zip\"]", installType: "git-clone",
             pipJson: "[\"torch\"]", preemptionsJson: null,
             nodenamePattern: null, category: null,
-            tagsJson: "[\"core\"]", jsPath: null);
+            tagsJson: "[\"core\"]", jsPath: null, gitUrl: null);
 
         var secondRead = ReadEntryTimestamps(_factory, "a", "b");
         // last_ingested_at 必须保持原值(无变动不写入)
@@ -171,7 +171,7 @@ public class NodelistRepositoryTests : IDisposable
             filesJson: null, installType: "git-clone",
             pipJson: null, preemptionsJson: null,
             nodenamePattern: null, category: null,
-            tagsJson: null, jsPath: null);
+            tagsJson: null, jsPath: null, gitUrl: null);
 
         var firstRead = ReadEntryTimestamps(_factory, "a", "b");
 
@@ -185,7 +185,7 @@ public class NodelistRepositoryTests : IDisposable
             filesJson: null, installType: "git-clone",
             pipJson: null, preemptionsJson: null,
             nodenamePattern: null, category: null,
-            tagsJson: null, jsPath: null);
+            tagsJson: null, jsPath: null, gitUrl: null);
 
         var secondRead = ReadEntryTimestamps(_factory, "a", "b");
         // last_ingested_at 必须更新
@@ -205,7 +205,7 @@ public class NodelistRepositoryTests : IDisposable
             id: null, reference: null, reference2: null, description: null,
             filesJson: null, installType: null, pipJson: null,
             preemptionsJson: null, nodenamePattern: null, category: null,
-            tagsJson: null, jsPath: null);
+            tagsJson: null, jsPath: null, gitUrl: null);
 
         var firstRead = ReadEntryTimestamps(_factory, "a", "b");
 
@@ -217,7 +217,7 @@ public class NodelistRepositoryTests : IDisposable
             id: null, reference: null, reference2: null, description: null,
             filesJson: null, installType: null, pipJson: null,
             preemptionsJson: null, nodenamePattern: null, category: null,
-            tagsJson: null, jsPath: null);
+            tagsJson: null, jsPath: null, gitUrl: null);
 
         var secondRead = ReadEntryTimestamps(_factory, "a", "b");
         // null vs null 应该判定为 same
@@ -233,7 +233,7 @@ public class NodelistRepositoryTests : IDisposable
             id: "new-entry", reference: null, reference2: null, description: null,
             filesJson: null, installType: null, pipJson: null,
             preemptionsJson: null, nodenamePattern: null, category: null,
-            tagsJson: null, jsPath: null);
+            tagsJson: null, jsPath: null, gitUrl: null);
 
         var entries = _repo.GetAllEntries();
         Assert.Single(entries);

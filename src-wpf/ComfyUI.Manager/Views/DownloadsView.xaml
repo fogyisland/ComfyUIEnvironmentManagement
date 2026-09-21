@@ -1,91 +1,209 @@
 <UserControl x:Class="ComfyUI.Manager.Views.DownloadsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
              xmlns:models="clr-namespace:ComfyUI.Manager.Models"
-             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d"
-             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              d:DataContext="{d:DesignInstance Type=vm:DownloadsViewModel, IsDesignTimeCreatable=False}">
-    <!--
-      T52 模型下载独立入口 — Task 5 三态 UI:
-      空/错误 (ImportText + 2 按钮 + 错误 Border + hint) + 主 (Model Info + 版本列表 + Reset)。
-      双 StackPanel 用 IsImporting 的 Bool/!Bool 切换可见性。
-    -->
-    <Grid>
-        <!-- ============================================================ -->
-        <!-- 空状态 / 错误: ImportText 文本框 + 2 按钮 + 错误 Border       -->
-        <!-- ============================================================ -->
-        <StackPanel Visibility="{Binding IsImporting, Converter={StaticResource InverseBoolToVisibility}}">
-            <TextBlock Text="从模型市场复制 JSON 后粘贴此处:" Margin="0,0,0,8" />
-            <TextBox Text="{Binding ImportText, UpdateSourceTrigger=PropertyChanged}"
-                     AcceptsReturn="True" TextWrapping="Wrap"
-                     Height="200" VerticalScrollBarVisibility="Auto"
-                     FontFamily="Consolas" />
-            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <Button Content="📋 从剪贴板粘贴" Command="{Binding ImportFromClipboardCommand}"
-                        Style="{StaticResource MaterialButton}" />
-                <Button Content="导入" Command="{Binding ImportFromTextCommand}"
-                        Style="{StaticResource MaterialButton}" Margin="8,0,0,0" />
-            </StackPanel>
-            <Border Background="#FF6B6B" CornerRadius="4" Padding="12" Margin="0,12,0,0"
-                    Visibility="{Binding ImportError, Converter={StaticResource NullToVisibility}}">
-                <StackPanel>
-                    <TextBlock Text="❌ 导入失败" FontWeight="Bold" Foreground="White" />
-                    <TextBlock Text="{Binding ImportError}" Foreground="White"
-                               TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0" />
-                </StackPanel>
-            </Border>
-            <TextBlock Text="💡 模型市场 → 卡片 → 📋 → 复制 JSON"
-                       FontSize="10" Foreground="{DynamicResource OutlineBrush}"
-                       Margin="0,16,0,0" />
-        </StackPanel>
+    <UserControl.Resources>
+        <!-- TabItem 3D 选中态(镜像 KindChipRadioStyle) -->
+        <Style x:Key="DownloadsTabItemStyle" TargetType="TabItem">
+            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource OnSurfaceBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Border" Background="{TemplateBinding Background}"
+                                BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Border" Property="Background" Value="{DynamicResource SurfaceVariantBrush}" />
+                                <Setter TargetName="Border" Property="BorderBrush" Value="{DynamicResource OutlineBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
-        <!-- ============================================================ -->
-        <!-- 主界面: Model Info Border + 版本列表 (ItemsControl) + Reset   -->
-        <!-- ============================================================ -->
-        <StackPanel Visibility="{Binding IsImporting, Converter={StaticResource BoolToVisibility}}">
-            <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="6" Padding="12">
+        <!-- 队列行 layout:cover 64x64 + 标题 + 进度 + 速度/ETA + 按钮 -->
+        <DataTemplate x:Key="ActiveItemTemplate" DataType="{x:Type models:DownloadItem}">
+            <Border Margin="0,4" Padding="12" CornerRadius="6"
+                    Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="64" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <!-- Cover placeholder(64x64 圆形) -->
+                    <Border Grid.Column="0" Width="64" Height="64" CornerRadius="32"
+                            Background="{DynamicResource SurfaceVariantBrush}" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title[0]}" FontSize="28" FontWeight="Bold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontWeight="Bold" />
+                        <TextBlock Text="{Binding VersionName}" Opacity="0.7" FontSize="11" />
+                        <ProgressBar Value="{Binding ProgressPercent, Mode=OneWay}" Maximum="100" Height="6" Margin="0,4,0,0" />
+                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                            <TextBlock Text="{Binding ProgressText}" FontSize="11" Margin="0,0,12,0" />
+                            <TextBlock Text="{Binding SpeedDisplay}" FontSize="11" Margin="0,0,12,0" />
+                            <TextBlock Text="ETA " FontSize="11" />
+                            <TextBlock Text="{Binding EtaDisplay}" FontSize="11" />
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="⏸" ToolTip="暂停"
+                                Command="{Binding PauseCommand}"
+                                Visibility="{Binding CanPause, Converter={StaticResource BoolToVisibility}}"
+                                Style="{StaticResource MaterialButton}" />
+                        <Button Content="▶" ToolTip="继续"
+                                Command="{Binding ResumeCommand}"
+                                Visibility="{Binding CanResume, Converter={StaticResource BoolToVisibility}}"
+                                Style="{StaticResource MaterialButton}" />
+                        <Button Content="✕" ToolTip="取消"
+                                Command="{Binding CancelCommand}"
+                                Visibility="{Binding CanCancel, Converter={StaticResource BoolToVisibility}}"
+                                Style="{StaticResource MaterialButton}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 顶部 import zone -->
+        <Border Grid.Row="0" Padding="12" Margin="0,0,0,16"
+                Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1" CornerRadius="6">
+            <StackPanel>
+                <TextBlock Text="📥 粘贴 CivitAI / HuggingFace 模型 URL 或 Model JSON"
+                           FontWeight="Bold" Margin="0,0,0,8" />
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="📋 从剪贴板粘贴"
+                            Command="{Binding ImportFromClipboardCommand}"
+                            Style="{StaticResource MaterialButton}" Margin="8,0,0,0" />
+                    <Button DockPanel.Dock="Right" Content="导入"
+                            Command="{Binding ImportFromTextCommand}"
+                            Style="{StaticResource MaterialButton}" Margin="8,0,0,0" />
+                    <TextBox Text="{Binding ImportText, UpdateSourceTrigger=PropertyChanged}" />
+                </DockPanel>
+                <Border Padding="8,4" Margin="0,8,0,0" CornerRadius="4"
+                        Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource ErrorBrush}" BorderThickness="1"
+                        Visibility="{Binding HasError, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Text="{Binding ImportError}" Foreground="{DynamicResource ErrorBrush}" />
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- 主区域:已导入模型预览 + Tab 队列 -->
+        <Grid Grid.Row="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <!-- 已导入模型预览 -->
+            <Border Grid.Row="0" Padding="12" Margin="0,0,0,8"
+                    Background="{DynamicResource SurfaceVariantBrush}" BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1" CornerRadius="6"
+                    Visibility="{Binding HasImportedModel, Converter={StaticResource BoolToVisibility}}">
                 <StackPanel>
-                    <TextBlock Text="{Binding ImportedModel.Title}" FontWeight="Bold" FontSize="14" />
-                    <TextBlock FontSize="11" Foreground="{DynamicResource OutlineBrush}" Margin="0,4,0,0">
-                        <Run Text="{Binding ImportedModel.Source}" />
-                        <Run Text=" · ID: " />
-                        <Run Text="{Binding ImportedModel.SourceId}" />
-                        <Run Text=" · " />
-                        <Run Text="{Binding ImportedModel.Kind}" />
-                        <Run Text=" · " />
-                        <Run Text="{Binding ImportedModel.Versions.Count, Mode=OneWay}" />
-                        <Run Text=" versions" />
-                    </TextBlock>
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right" Text="🔄 导入另一个"
+                                   MouseLeftButtonUp="OnResetClicked" Cursor="Hand" Margin="8,0,0,0" />
+                        <TextBlock Text="{Binding ImportedModel.Title}" FontWeight="Bold" FontSize="16" />
+                    </DockPanel>
+                    <ItemsControl ItemsSource="{Binding ImportedModel.Versions}" Margin="0,8,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type models:ModelVersionEntry}">
+                                <Border Padding="8,4" Margin="0,2" CornerRadius="4"
+                                        Background="{DynamicResource SurfaceBrush}">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="📥"
+                                                Command="{Binding DataContext.EnqueueVersionCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}"
+                                                Style="{StaticResource MaterialButton}" />
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Name}" FontWeight="Bold" />
+                                            <TextBlock Text="{Binding SizeDisplay}" FontSize="11" Opacity="0.7" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </StackPanel>
             </Border>
-            <TextBlock Text="Versions:" FontWeight="Bold" Margin="0,16,0,8" />
-            <ItemsControl ItemsSource="{Binding ImportedModel.Versions}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate DataType="{x:Type models:ModelVersionEntry}">
-                        <Grid Margin="0,4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                                <TextBlock Text="{Binding SizeDisplay, Mode=OneWay}"
-                                           FontSize="10"
-                                           Foreground="{DynamicResource OutlineBrush}" />
-                            </StackPanel>
-                            <Button Grid.Column="1" Content="📥 下载" Padding="8,4"
-                                    Style="{StaticResource MaterialButton}"
-                                    Command="{Binding DataContext.DownloadVersionCommand,
-                                              RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                    CommandParameter="{Binding}" />
-                        </Grid>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <Button Content="🔄 导入另一个" Command="{Binding ResetCommand}"
-                    Style="{StaticResource MaterialButton}" Margin="0,16,0,0" />
-        </StackPanel>
+
+            <!-- Tab 队列 -->
+            <TabControl Grid.Row="1">
+                <TabItem Header="📥 当前下载 (0)" Style="{StaticResource DownloadsTabItemStyle}">
+                    <Grid>
+                        <TextBlock Text="无正在进行的下载" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Visibility="{Binding ActiveCount, Converter={StaticResource ZeroCountToVisibility}, ConverterParameter=invert}" />
+                        <ItemsControl ItemsSource="{Binding Active}" ItemTemplate="{StaticResource ActiveItemTemplate}"
+                                      Visibility="{Binding ActiveCount, Converter={StaticResource ZeroCountToVisibility}}" />
+                    </Grid>
+                </TabItem>
+                <TabItem Header="✅ 已完成 (0)" Style="{StaticResource DownloadsTabItemStyle}">
+                    <Grid>
+                        <TextBlock Text="暂无已完成下载" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <ItemsControl ItemsSource="{Binding Completed}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type models:DownloadItem}">
+                                    <Border Padding="8" Margin="0,2">
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Content="📂" ToolTip="打开所在文件夹"
+                                                    Command="{Binding OpenFolderCommand}"
+                                                    Visibility="{Binding CanOpenFolder, Converter={StaticResource BoolToVisibility}}"
+                                                    Style="{StaticResource MaterialButton}" />
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Title}" FontWeight="Bold" />
+                                                <TextBlock Text="{Binding SizeDisplay}" FontSize="11" Opacity="0.7" />
+                                                <TextBlock Text="{Binding CompletedAtUtc, Converter={StaticResource IsoDateTimeConverter}}"
+                                                           FontSize="11" Opacity="0.5" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Grid>
+                </TabItem>
+                <TabItem Header="❌ 失败 (0)" Style="{StaticResource DownloadsTabItemStyle}">
+                    <Grid>
+                        <TextBlock Text="暂无失败下载" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <ItemsControl ItemsSource="{Binding Failed}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type models:DownloadItem}">
+                                    <Border Padding="8" Margin="0,2">
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Content="🔄" ToolTip="重试"
+                                                    Command="{Binding RetryCommand}"
+                                                    Style="{StaticResource MaterialButton}" />
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Title}" FontWeight="Bold" />
+                                                <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource ErrorBrush}"
+                                                           FontSize="11" TextWrapping="Wrap" MaxHeight="40" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Grid>
+                </TabItem>
+            </TabControl>
+        </Grid>
     </Grid>
 </UserControl>

@@ -1,8 +1,9 @@
-using System.Collections.Generic;
+using System.IO;
 using System.Linq;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Threading.Tasks;
+using ComfyUI.Manager.Data;
 using ComfyUI.Manager.Models;
+using ComfyUI.Manager.Services;
 using ComfyUI.Manager.ViewModels;
 using Xunit;
 
@@ -10,131 +11,108 @@ namespace ComfyUI.Manager.Tests.ViewModels;
 
 public class DownloadsViewModelTests
 {
-    private static ModelEntry MakeValidModel() => new ModelEntry
+    private static (DownloadsQueueService svc, DownloadsViewModel vm, RecordingSink sink) Setup()
     {
-        Source = ModelSourceKind.CivitAi,
-        SourceId = "12345678",
-        SourceUrl = "https://civitai.com/models/12345678",
-        Title = "TestModel",
-        Kind = ModelKind.Checkpoint,
-        NsfwKind = ModelNsfwKind.None,
-        Versions = new List<ModelVersionEntry>
-        {
-            new ModelVersionEntry
-            {
-                SourceVersionId = "v1",
-                Name = "v1.0",
-                PrimaryDownloadUrl = "https://civitai.com/api/download/models/123",
-                SizeBytes = 100L * 1024 * 1024,
-            },
-        },
-    };
-
-    private static string ValidJson() => JsonSerializer.Serialize(MakeValidModel());
+        var repo = new DownloadsRepository(Path.GetTempPath());  // ignore actual file
+        var svc = new DownloadsQueueService(
+            downloadAsync: (_, _, _, _, _, _) => Task.FromResult(new ModelDownloadResult { Success = true }),
+            repo: repo,
+            modelsDir: Path.GetTempPath());
+        var sink = new RecordingSink();
+        var settings = new Settings { DefaultModelsDirectory = Path.GetTempPath() };
+        var vm = new DownloadsViewModel(svc, sink.ResolveImportAsync, sink.ShowDialogAsync, settings, logger: null);
+        return (svc, vm, sink);
+    }
 
     [Fact]
-    public void Ctor_StartsEmpty()
+    public async Task ImportFromTextCommand_WithUrl_DelegatesToResolveImportAsync()
     {
-        var vm = new DownloadsViewModel();
+        var (svc, vm, sink) = Setup();
+        var model = new ModelEntry { Title = "Test", Source = ModelSourceKind.CivitAi, SourceId = "1" };
+        sink.ResolveResult = model;
+
+        vm.ImportText = "https://civitai.com/models/12345";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, sink.ResolveCallCount);
+        Assert.Same(model, vm.ImportedModel);
+        Assert.Null(vm.ImportError);
+    }
+
+    [Fact]
+    public async Task ImportFromTextCommand_WithJson_DelegatesToJsonDeserialize()
+    {
+        var (svc, vm, sink) = Setup();
+        var json = "{\"source\":\"CivitAi\",\"source_id\":\"1\",\"title\":\"Test\",\"versions\":[{\"id\":\"v1\",\"name\":\"v1\",\"primary_download_url\":\"https://x\",\"size_bytes\":1024}]}";
+
+        vm.ImportText = json;
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Null(vm.ImportError);  // sanity — if not null, JSON parse failed
+        Assert.NotNull(vm.ImportedModel);
+        Assert.Equal("Test", vm.ImportedModel!.Title);
+        Assert.Equal(0, sink.ResolveCallCount);  // 没走 URL 路径
+    }
+
+    [Fact]
+    public async Task ImportFromTextCommand_UnrecognizedText_SetsImportError()
+    {
+        var (svc, vm, _) = Setup();
+        vm.ImportText = "random text";
+
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.NotNull(vm.ImportError);
+        Assert.Null(vm.ImportedModel);
+    }
+
+    [Fact]
+    public async Task EnqueueVersionCommand_EnqueuesViaQueueService()
+    {
+        var (svc, vm, sink) = Setup();
+        var version = new ModelVersionEntry { Id = "v1", Name = "v1", SizeBytes = 1024, PrimaryDownloadUrl = "https://x" };
+        // ModelEntry.Versions is init-only; use reflection to set (T51 Ruling 11 precedent).
+        var model = new ModelEntry { Title = "Test", Source = ModelSourceKind.CivitAi, SourceId = "1" };
+        typeof(ModelEntry).GetProperty(nameof(ModelEntry.Versions))!
+            .SetValue(model, new[] { version });
+        typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.Parent))!
+            .SetValue(version, model);
+
+        vm.ImportedModel = model;
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        await vm.EnqueueVersionCommand.ExecuteAsync(version);
+
+        Assert.Single(svc.Active);
+        Assert.Equal("Test", svc.Active[0].Title);
+    }
+
+    [Fact]
+    public void ResetImportCommand_ClearsImportedModel()
+    {
+        var (svc, vm, _) = Setup();
+        vm.ImportedModel = new ModelEntry { Title = "X" };
+
+        vm.ResetImportCommand.Execute(null);
+
         Assert.Null(vm.ImportedModel);
         Assert.Null(vm.ImportError);
         Assert.Equal("", vm.ImportText);
-        Assert.False(vm.IsImporting);
-        Assert.False(vm.HasError);
     }
 
-    [Fact]
-    public void ImportFromText_ValidJson_PopulatesImportedModel()
+    private class RecordingSink
     {
-        var vm = new DownloadsViewModel();
-        vm.ImportText = ValidJson();
-        vm.ImportFromTextCommand.Execute(null);
+        public int ResolveCallCount;
+        public ModelEntry? ResolveResult;
+        public (ModelKind, DownloadToModelsDialogViewModel.DownloadMode) DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Cancel);
 
-        Assert.NotNull(vm.ImportedModel);
-        Assert.Equal("TestModel", vm.ImportedModel!.Title);
-        Assert.Single(vm.ImportedModel.Versions);
-        Assert.Null(vm.ImportError);
-        Assert.True(vm.IsImporting);
-        Assert.False(vm.ImportFromTextCommand.CanExecute(null));
-        // 成功 ImportFromText 后 ImportText 清空(spec §3.1)
-        Assert.Equal("", vm.ImportText);
-    }
-
-    [Fact]
-    public void ImportFromText_InvalidJson_SetsImportErrorAndKeepsText()
-    {
-        var vm = new DownloadsViewModel();
-        vm.ImportText = "{ not json at all";
-        vm.ImportFromTextCommand.Execute(null);
-
-        Assert.Null(vm.ImportedModel);
-        Assert.NotNull(vm.ImportError);
-        Assert.Contains("JSON 解析失败", vm.ImportError);
-        Assert.Equal("{ not json at all", vm.ImportText);  // 错误时文本保留
-        Assert.True(vm.HasError);
-        Assert.False(vm.IsImporting);
-    }
-
-    [Fact]
-    public void ImportFromText_MissingPrimaryDownloadUrl_SetsImportError()
-    {
-        // version.SourceVersionId 缺 → 触发 "version[0] (v1.0) 缺少 PrimaryDownloadUrl" 或 SourceVersionId 缺
-        var model = MakeValidModel();
-        // mutate version[0] to have empty PrimaryDownloadUrl (init-only via reflection like T51 Ruling 11)
-        var version = model.Versions[0];
-        typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.PrimaryDownloadUrl))!
-            .SetValue(version, "");
-
-        var vm = new DownloadsViewModel();
-        vm.ImportText = JsonSerializer.Serialize(model);
-        vm.ImportFromTextCommand.Execute(null);
-
-        Assert.Null(vm.ImportedModel);
-        Assert.NotNull(vm.ImportError);
-        Assert.Contains("缺少 PrimaryDownloadUrl", vm.ImportError);
-    }
-
-    [Fact]
-    public void DownloadVersionCommand_ParamVersion_CallsCallback()
-    {
-        // 用 reflection patch init-only Parent(Ruling 11 pattern,T51 precedent)
-        var model = new ModelEntry
+        public Task<ModelEntry?> ResolveImportAsync(string text)
         {
-            Source = ModelSourceKind.CivitAi,
-            SourceId = "1",
-            SourceUrl = "u",
-            Title = "T",
-            Kind = ModelKind.Checkpoint,
-            NsfwKind = ModelNsfwKind.None,
-            Versions = new List<ModelVersionEntry>
-            {
-                new ModelVersionEntry { SourceVersionId = "v1", Name = "v1", PrimaryDownloadUrl = "https://x" },
-            },
-        };
-        var version = model.Versions[0];
+            ResolveCallCount++;
+            return Task.FromResult(ResolveResult);
+        }
 
-        ModelEntry? capturedModel = null;
-        ModelVersionEntry? capturedVersion = null;
-        var vm = new DownloadsViewModel(onDownloadVersion: (m, v) =>
-        {
-            capturedModel = m;
-            capturedVersion = v;
-        });
-
-        // 序列化在 patch Parent 前(避免 Versions → Parent → Versions 自循环)
-        vm.ImportText = JsonSerializer.Serialize(model);
-        vm.ImportFromTextCommand.Execute(null);
-        Assert.NotNull(vm.ImportedModel);
-
-        // init-only Parent: 通过 reflection patch(导入成功后用于 callback 验证)
-        var parentProp = typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.Parent));
-        parentProp!.SetValue(version, vm.ImportedModel);
-
-        vm.DownloadVersionCommand.Execute(version);
-
-        // 回调收到的是 vm.ImportedModel(JSON 反序列化后的新实例)而非原 model,比 Title 而非 Same
-        Assert.NotNull(capturedModel);
-        Assert.Equal(model.Title, capturedModel!.Title);
-        Assert.Same(version, capturedVersion);
+        public Task<(ModelKind, DownloadToModelsDialogViewModel.DownloadMode)> ShowDialogAsync(ModelEntry m, ModelVersionEntry v)
+            => Task.FromResult(DialogResult);
     }
 }

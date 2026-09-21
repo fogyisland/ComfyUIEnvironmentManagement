@@ -93,6 +93,9 @@ internal class FakeSource : IModelSource
         CivitAiSort sort, CivitAiPeriod period, CancellationToken ct, bool includeNsfw = true, string? baseModel = null, IProgress<string>? progress = null) =>
         Task.FromResult<(IReadOnlyList<ModelEntry>, string?)>(
             ((IReadOnlyList<ModelEntry>)_entries, (string?)null));
+
+    public Task<ModelEntry?> GetByIdAsync(string identifier, CancellationToken ct) =>
+        Task.FromResult<ModelEntry?>(null);
 }
 
 internal class ThrowingSource : IModelSource
@@ -105,5 +108,7 @@ internal class ThrowingSource : IModelSource
     public Task<(IReadOnlyList<ModelEntry> entries, string? nextCursor)> SearchPageAsync(
         string query, string? cursor, int pageSize,
         CivitAiSort sort, CivitAiPeriod period, CancellationToken ct, bool includeNsfw = true, string? baseModel = null, IProgress<string>? progress = null) =>
+        throw new InvalidOperationException("boom");
+    public Task<ModelEntry?> GetByIdAsync(string identifier, CancellationToken ct) =>
         throw new InvalidOperationException("boom");
 }

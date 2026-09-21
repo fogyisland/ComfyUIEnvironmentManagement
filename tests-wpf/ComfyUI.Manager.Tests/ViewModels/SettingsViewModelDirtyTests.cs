@@ -159,6 +159,9 @@ public sealed class SettingsViewModelDirtyTests : IDisposable
     public void DiscardCommand_RevertsThemeMode_InMemory()
     {
         // G3:Discard 必须能回滚 ThemeMode(尽管它即时预览)
+        // v1.0.0.x (2026-09-20):Settings.ThemeMode 默认值改为 "light",
+        // vm 初始 in-memory = "light"。setter 第一次调 "dark" 触发 Apply(Dark);
+        // 再调 "light" 触发 Apply(Light);最后 discard 落回 disk 默认 "light" → Apply(Light)。
         var themeService = new RecordingThemeService();
         var vm = new SettingsViewModel(
             new SettingsRepository(_path),
@@ -167,14 +170,17 @@ public sealed class SettingsViewModelDirtyTests : IDisposable
             sharedSettings: null,
             themeService: themeService);
 
-        vm.ThemeMode = "light";   // 触发 Apply(Light)
+        // VM 启动后 themeService 还未触发 Apply。
+        Assert.Null(themeService.LastApplied);
+
+        vm.ThemeMode = "dark";    // light → dark,触发 Apply(Dark)
+        Assert.Equal(ThemeMode.Dark, themeService.LastApplied);
+
+        vm.ThemeMode = "light";   // dark → light,触发 Apply(Light)
         Assert.Equal(ThemeMode.Light, themeService.LastApplied);
 
-        vm.ThemeMode = "dark";    // Apply(Dark)
-        Assert.Equal(ThemeMode.Dark, themeService.LastApplied);
-
-        vm.DiscardCommand.Execute(null);   // disk 默认是 "dark",但 in-memory 已变 "dark"... 这条路径验它会重新 Apply(Dark)
-        Assert.Equal(ThemeMode.Dark, themeService.LastApplied);
+        vm.DiscardCommand.Execute(null);   // disk 默认 "light" → in-memory 落回 → Apply(Light)
+        Assert.Equal(ThemeMode.Light, themeService.LastApplied);
     }
 
     // — helpers —

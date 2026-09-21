@@ -40,6 +40,15 @@ public sealed class NodelistViewModel : ViewModelBase
     private readonly Action<string>? _onConfiguredDirectoryChanged;  // 把有效路径写回 Settings
     private readonly AppLogger? _logger;  // v1.0.0.x (2026-09-18):ctor ReloadAsync 失败日志
 
+    // v1.0.0.x (2026-09-21) Bug Fix:ctor 期捕获 UI dispatcher ———
+    // 之前 ctor 用 `Task.Run(() => ReloadAsync())` fire-and-forget 启动 reload,
+    // `ReloadAsync` 在 background thread 调 `Entries.Clear()` → `ObservableCollection.ClearItems()`
+    // → `Array.Clear` 抛 `IndexOutOfRangeException`(`itemscontrol 与项源不一致`)。
+    // VM 整个生命周期 ctor 必在 UI thread(MVVM 标准 + App.xaml.cs:MainViewModel 构造期同步),
+    // `Dispatcher.CurrentDispatcher` 捕获的就是 UI dispatcher,后续 ReloadAsync 自检
+    // `CheckAccess()` 失败就 marshal 回去,避免 ObservableCollection 跨线程崩溃。
+    private readonly System.Windows.Threading.Dispatcher _uiDispatcher;
+
     // v1.0.0.x (2026-09-15) T43g+user:详情 Action Bar 三个按钮依赖的 service。
     // 全 nullable 保留向后兼容(测试 ctor / 早期 caller 不传),App.xaml.cs 总是传。
     private readonly IBrowserLauncher? _browserLauncher;
@@ -192,6 +201,29 @@ public sealed class NodelistViewModel : ViewModelBase
     {
         get => _statusText;
         private set { _statusText = value; RaisePropertyChanged(); }
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-09-19) T52i+user 「节点市场没有提示红色设置」:
+    /// true = SQLite nodelist_source_config 的 server_url 或 api_token 至少一个为空,
+    /// 此时不进行云端查询(下载/增量入库),只把本地 SQLite 已有 entries 展示出来。
+    /// 用户原话"在没有输入查询的URL之前,节点市场不进行云端查询,而仅仅将我们说的内容写入数据库";
+    /// "那一栏是空的就在节点市场写入请完整填写节点查询URL和Token"。
+    /// banner 由 NodelistView.xaml 绑 Visibility,红色 + ErrorBrush 文字提示去 Settings 填。
+    /// </summary>
+    private bool _isSourceConfigMissing;
+    public bool IsSourceConfigMissing
+    {
+        get => _isSourceConfigMissing;
+        private set { if (_isSourceConfigMissing == value) return; _isSourceConfigMissing = value; RaisePropertyChanged(); }
+    }
+
+    private void RefreshSourceConfigStatus()
+    {
+        if (_sourceConfig is null) { IsSourceConfigMissing = false; return; }
+        var cfg = _sourceConfig.Get();
+        IsSourceConfigMissing = string.IsNullOrWhiteSpace(cfg.ServerUrl)
+            || string.IsNullOrWhiteSpace(cfg.ApiToken);
     }
 
     /// <summary>
@@ -351,6 +383,8 @@ public sealed class NodelistViewModel : ViewModelBase
         _onConfiguredDirectoryChanged = onConfiguredDirectoryChanged;
         _sourceConfig = sourceConfig;
         _logger = logger;
+        // v1.0.0.x (2026-09-21) Bug Fix:ctor 期捕获 UI dispatcher,见 field 注释。
+        _uiDispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
         _browserLauncher = browserLauncher;
         _envRepo = envRepo;
         _nodeOps = nodeOps;
@@ -361,7 +395,7 @@ public sealed class NodelistViewModel : ViewModelBase
         // NodelistDirectory getter 永远非空(fallback 到 defaultDirectory),
         // 所以按钮总是可点 — 只在 IsBusy 时禁用。修之前「Settings.NodelistDirectory 默认空 → 按钮 silent disabled」bug。
         DownloadAndIngestCommand = new RelayCommand(
-            async _ => await DownloadAndIngestAsync(),
+            _ => DownloadAndIngestAsync(),
             _ => IsNotBusy);
 
         // v1.0.0.x (2026-09-16) T43h+user:增量入库 CanExecute 只看 IsIngesting(后台跑期间禁用自己防重入),
@@ -411,15 +445,27 @@ public sealed class NodelistViewModel : ViewModelBase
         // LocalModels VM 早走「placeholder 提示手动刷新」模式,但 Nodelist 用户反馈
         // 「节点为空」是因为 MainViewModel 切过来只 fire EnsureSeededAsync(download+ingest)
         // 不 reload → 已有 entry 不显示。SQLite 读很快,fire-and-forget 安全。
-        _ = Task.Run(async () =>
+        // v1.0.0.x (2026-09-19) T52i:SourceConfig 缺失检测 ——
+        // banner 由 RefreshSourceConfigStatus 算 IsSourceConfigMissing 触发,
+        // XAML 显红色(红色)。EnsureSeededAsync 在 guard 内显式跳 download。
+        RefreshSourceConfigStatus();
+        // v1.0.0.x (2026-09-21) Bug Fix:之前用 `Task.Run(() => ReloadAsync())` 把
+        // `ObservableCollection.Clear()` 跑在 background thread → `IndexOutOfRangeException`
+        // (`itemscontrol 与项源不一致`)。VM ctor 必在 UI thread,直接 fire-and-forget
+        // `ReloadAsync()` 即可 —— `ReloadAsync` 入口自带 `CheckAccess` 守卫,
+        // 真有跨线程 caller(await ReloadAsync() 在 Task.Run 里)会 marshal 回 UI thread。
+        // 不再 `Task.Run`,避免 background thread 触碰 WPF 绑定集合。
+        _ = FireAndForgetCtorReloadAsync();
+    }
+
+    private async Task FireAndForgetCtorReloadAsync()
+    {
+        try { await ReloadAsync(); }
+        catch (Exception ex)
         {
-            try { await ReloadAsync(); }
-            catch (Exception ex)
-            {
-                StatusText = $"加载节点列表失败:{ex.Message}";
-                _logger?.Warn("nodelist", $"ctor ReloadAsync failed: {ex.Message}");
-            }
-        });
+            StatusText = $"加载节点列表失败:{ex.Message}";
+            _logger?.Warn("nodelist", $"ctor ReloadAsync failed: {ex.Message}");
+        }
     }
 
     private readonly NodelistSourceConfigRepository? _sourceConfig;
@@ -450,6 +496,11 @@ public sealed class NodelistViewModel : ViewModelBase
         public string? FilesJson { get; set; }
         public string? JsPath { get; set; }
         public string? NodenamePattern { get; set; }
+        // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」——
+        // Ingestor 从 raw JSON custom_nodes[].files[0] 提取,落到 nodelist_entries.git_url。
+        // 优先用此 URL 跑 install/download(替代 author+reponame 拼 github.com 的兜底)。
+        // null/空 → caller 走 $"https://github.com/{Author}/{RepoName}.git" 兜底。
+        public string? GitUrl { get; set; }
 
         // Computed: 反序列化 JSON 字符串数组给 XAML 用(避免 XAML 写 string.Split)。
         // 解析失败/空字符串都返空数组,UI ItemsControl 走 0-count 路径不报错。
@@ -622,6 +673,18 @@ public sealed class NodelistViewModel : ViewModelBase
     /// </summary>
     public async Task EnsureSeededAsync()
     {
+        // v1.0.0.x (2026-09-19) T52i+user 「节点市场没有提示红色设置」:
+        // SourceConfig 缺失(server_url/api_token 空) → 跳过云端下载和增量入库,
+        // 只展示本地 SQLite 已有 entries。ReloadAsync 由 ctor fire-and-forget 触发,
+        // 此处不需要再调 —— 用户在 SQLite 看到的就是当前全部本地内容。
+        // banner 由 XAML 显红色,引导去「应用设置 → 节点市场」填 server_url/api_token。
+        if (IsSourceConfigMissing)
+        {
+            StatusText = "请完整填写节点查询URL和Token,节点市场暂不进行云端查询";
+            await ReloadAsync();
+            return;
+        }
+
         if (IsNodelistDirectoryCustomized)
         {
             // 已配路径 — 直接 reload
@@ -651,6 +714,17 @@ public sealed class NodelistViewModel : ViewModelBase
     /// <summary>刷新左 list — SQLite → Entries,然后走 ApplyFilter 灌 _allFiltered + CurrentPageItems。</summary>
     public async Task ReloadAsync()
     {
+        // v1.0.0.x (2026-09-21) Bug Fix:ReloadAsync 必须跑在 UI thread ———
+        // `Entries.Clear()` / `CurrentPageItems.Clear()` 都是 `ObservableCollection`,
+        // WPF ItemsControl binding 期望 UI thread,跨线程 `Array.Clear` 抛
+        // `IndexOutOfRangeException`(历史证据:nodelist_debug.log:53-61)。
+        // 之前 ctor `Task.Run(() => ReloadAsync())` 是直接肇事者;
+        // 修后 ctor 改 fire-and-forget,真要 marshals 无碍,await ReloadAsync() 在 Task.Run 里也兜得住。
+        if (!_uiDispatcher.CheckAccess())
+        {
+            await _uiDispatcher.InvokeAsync(() => ReloadAsync());
+            return;
+        }
         var entries = _repo.GetAllEntries();
         Entries.Clear();
         // v1.0.0.x (2026-09-15) feat/nodelist-market-redesign (T43):左 list 不再嵌套 details —
@@ -683,6 +757,7 @@ public sealed class NodelistViewModel : ViewModelBase
                 Category = e.Category,
                 JsPath = e.JsPath,
                 NodenamePattern = e.NodenamePattern,
+                GitUrl = e.GitUrl,    // v1.0.0.x (2026-09-21) git_url:custom_nodes[].files[0]
             });
         }
         ApplyFilter();
@@ -842,43 +917,95 @@ public sealed class NodelistViewModel : ViewModelBase
         _ = Task.Run(async () => await RunIngestBackgroundAsync(jsonFile, "增量入库"));
     }
 
-    private async Task DownloadAndIngestAsync()
+    // v1.0.0.x (2026-09-21) perf-fix:把下载+入库整段切到后台线程 ——
+    // 用户反馈「⬇ 重新下载」点击后严重拖累软件。
+    // Root cause:原版没 Task.Run,所有 ingest work 在 UI thread 跑;
+    // 5938 个 Progress<T>.Report callback 全部 marshal 回 UI thread 触发
+    // LogLines ObservableCollection 高频写入 + StatusText binding 刷新,吃满 UI thread。
+    // 镜像 StartBackgroundIngest (line 903-918) 已 ship 的 Task.Run pattern。
+    //
+    // IsBusy setter 联动链路保持不变(DownloadAndIngestCommand / InstallCommand /
+    // DownloadToLocalCommand 全部跟随 IsNotBusy),所以 IsBusy 仍翻,UI 仍然 disable
+    // 这些按钮防重入,但前台继续响应分页/搜索/选条目/滚动(只有 IsBusy 关联的 3 个
+    // 按钮 disable,跟 StartBackgroundIngest 翻 IsIngesting 只 disable IngestCommand
+    // 自己同理)。
+    //
+    // 进度通过 Progress<T> 自动 marshal callback 到构造时捕获的 SynchronizationContext。
+    // 因为 Progress<T> ctor 在 Task.Run 内执行,捕获的是 threadpool 的 null context,
+    // fallback 到 ThreadPool.QueueUserWorkItem 在后台线程同步调用回调。
+    // LogLines 是 ObservableCollection 必须在 UI 线程写,所以 lambda 内对 UI 的
+    // 写入必须显式 _uiDispatcher.InvokeAsync(...) — 这是 Task.Run pattern 相对
+    // StartBackgroundIngest 的额外安全网(后者靠 luck / Ingestor 内部不 race)。
+    private void DownloadAndIngestAsync()
     {
         if (IsBusy) return;
         IsBusy = true;
+        StatusText = "⏳ 后台下载+入库启动中...";
+        // Task.Run 切后台 thread —— 不阻塞 UI thread,前台继续响应分页/搜索/选条目。
+        // 不等待 — DownloadAndIngestCommand.Execute 是 void,fire-and-forget;
+        // 异常由内部 catch + 落 nodelist_debug.log(不外抛)。
+        _ = Task.Run(async () => await DownloadAndIngestCoreAsync());
+    }
+
+    // v1.0.0.x (2026-09-21) perf-fix:DownloadAndIngestAsync 后台执行版本。
+    // 跟原版逻辑一致,只是跑在 threadpool 上,IsBusy 仍翻所以 UI 按钮 disable 防重入。
+    // StatusText 在后台入口写一次「启动中」,后续进度由 Progress<T> lambda 接管。
+    private async Task DownloadAndIngestCoreAsync()
+    {
         Services.NodelistDownloader.DownloadResult? dl = null;
         try
         {
             StatusText = "下载 default custom-node-list.json...";
             dl = await _downloader.DownloadDefaultAsync(NodelistDirectory);
             StatusText = $"下载完成 ({dl.SizeBytes / 1024} KB) → {dl.FilePath}";
-            await RunIngestAsync(dl.FilePath, "重新下载 + 入库");
+            // v1.0.0.x (2026-09-21) user:「不应该删除数据库的内容,会以当前发布的数据为版本更新差异」—
+            // forceFull 改为 false,跟「⤴ 增量入库」走同一 diff-only 路径,不 DELETE nodelist_entries。
+            // 实际行为:磁盘 entries vs JSON keys,新 key 走 ProcessOneAsync (GitHub fetch),旧 key
+            // 走 UpdateOnlyAsync (只 upsert 不 fetch)。这样既保留磁盘已验证的数据,又吃新 JSON
+            // 里的差异 + 新 entries。
+            await RunIngestAsync(dl.FilePath, "重新下载 + 入库", forceFull: false);
         }
         catch (Exception ex)
         {
             // v1.0.0.x (2026-09-15) T43e 修复完成后保留日志 fallback ——
             // 任何后续 NRE / 异常都先落 nodelist_debug.log,Release stack 不可靠。
-            TryWriteNreDebugLog("DownloadAndIngestAsync", ex);
-            StatusText = $"失败:{ex.Message}";
+            TryWriteNreDebugLog("DownloadAndIngestCoreAsync", ex);
+            // StatusText + IsBusy 必须在 UI 线程设,因为 IsBusy setter 触发
+            // DownloadAndIngestCommand.RaiseCanExecuteChanged 会被 WPF CommandManager
+            // 路由到 UI dispatcher;后台线程抛 InvalidOperationException。
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                StatusText = $"失败:{ex.Message}";
+                IsBusy = false;
+            });
+            return;
         }
-        finally
-        {
-            IsBusy = false;
-        }
+        await _uiDispatcher.InvokeAsync(() => IsBusy = false);
     }
 
     /// <summary>共用的入库流程 + progress + ReloadAsync + IsBusy 设置。</summary>
-    private async Task RunIngestAsync(string jsonFile, string progressLabel)
+    /// <param name="forceFull">true = 先 DELETE nodelist_entries + 级联删 details,所有 entry
+    /// 重新走 ProcessOneAsync 触发 GitHub API fetch。false = 增量模式,只 upsert 已存在的
+    /// entry 字段、不调 fetch(保留 T43h 设计意图:避免每次点击都重拉 5938 个 API)。</param>
+    private async Task RunIngestAsync(string jsonFile, string progressLabel, bool forceFull = false)
     {
-        IsBusy = true;
+        // v1.0.0.x (2026-09-21) V4 verify fix:RunIngestAsync 现在被后台 task 调
+        // (DownloadAndIngestCoreAsync 在 Task.Run 内 await),entry 处 IsBusy 也必须在
+        // UI 线程设。原 plan brief Step 4 只 marshal 了 finally,但 entry `IsBusy = true`
+        // 仍是裸调,setter 触发 RaiseCanExecuteChanged → WPF CommandManager 跨线程 →
+        // 「调用线程无法访问此对象因为另一个线程拥有此对象」。
+        // 镜像 finally 的同款守卫,fix regression。
+        await _uiDispatcher.InvokeAsync(() => IsBusy = true);
         try
         {
-            await RunIngestCoreAsync(jsonFile, progressLabel, isBackground: false);
+            await RunIngestCoreAsync(jsonFile, progressLabel, isBackground: false, forceFull: forceFull);
             await ReloadAsync();
         }
         finally
         {
-            IsBusy = false;
+            // v1.0.0.x (2026-09-21) perf-fix:RunIngestAsync 现在被后台 task 调,
+            // IsBusy 必须在 UI 线程翻,避免 RaiseCanExecuteChanged 跨线程。
+            await _uiDispatcher.InvokeAsync(() => IsBusy = false);
         }
     }
 
@@ -890,15 +1017,22 @@ public sealed class NodelistViewModel : ViewModelBase
     /// </summary>
     private async Task RunIngestBackgroundAsync(string jsonFile, string progressLabel)
     {
-        IsIngesting = true;
+        // v1.0.0.x (2026-09-21) V4 verify fix:跟 RunIngestAsync 同款问题 —— 镜像
+        // 同一 commit 的 fix pattern。StartBackgroundIngest (line 903-918) 把
+        // RunIngestBackgroundAsync 包在 Task.Run 内跑 threadpool,所以 IsIngesting entry
+        // 也必须 marshal 到 UI thread,否则 setter 触发 RaiseCanExecuteChanged → WPF
+        // CommandManager 跨线程 → 「调用线程无法访问此对象因为另一个线程拥有此对象」。
+        await _uiDispatcher.InvokeAsync(() => IsIngesting = true);
         try
         {
-            await RunIngestCoreAsync(jsonFile, progressLabel, isBackground: true);
+            await RunIngestCoreAsync(jsonFile, progressLabel, isBackground: true, forceFull: false);
             await ReloadAsync();
         }
         finally
         {
-            IsIngesting = false;
+            // v1.0.0.x (2026-09-21) perf-fix:同理 RunIngestBackgroundAsync 跑在 threadpool
+            // (被 StartBackgroundIngest 的 Task.Run 调),IsIngesting 翻必须 marshal 回 UI thread。
+            await _uiDispatcher.InvokeAsync(() => IsIngesting = false);
         }
     }
 
@@ -908,7 +1042,9 @@ public sealed class NodelistViewModel : ViewModelBase
     /// 2. 拉 host/token(从 SQLite source config 或 fallback 到 Host/Token)
     /// 3. await IngestAsync(后台 worker 不会跨线程 dispatch UI)
     /// </summary>
-    private async Task RunIngestCoreAsync(string jsonFile, string progressLabel, bool isBackground)
+    /// <param name="forceFull">传给 IngestAsync:下载 + 入库路径用 true 强制 refresh + 拉 GitHub;
+    /// 后台增量路径用 false 保留 T43h 设计。</param>
+    private async Task RunIngestCoreAsync(string jsonFile, string progressLabel, bool isBackground, bool forceFull)
     {
         try
         {
@@ -917,53 +1053,80 @@ public sealed class NodelistViewModel : ViewModelBase
                 : $"{progressLabel}:解析 + 入库中...";
             var progress = new Progress<NodelistIngestor.IngestEvent>(evt =>
             {
-                switch (evt.Kind)
+                // v1.0.0.x (2026-09-21) perf-fix:
+                // 1. StatusText 限频 —— 5938 个 EntryUpserted 不再每次都触发 binding update;
+                //    每 100 entry 才更新一次,LogLines 仍每条写(用户 audit 需要)。
+                // 2. UI dispatcher 守卫 —— Progress<T> ctor 在 Task.Run 内执行,捕获的
+                //    SynchronizationContext 是 null,callback 实际在后台线程跑;
+                //    ObservableCollection (LogLines) 必须在 UI 线程写,所以 lambda 内
+                //    所有 UI 操作显式 marshal 到 _uiDispatcher。
+                var shouldUpdateStatus = evt.Kind switch
                 {
-                    case NodelistIngestor.IngestEventKind.Started:
-                        ClearLogs();
-                        IsLogPanelVisible = true;
-                        AppendLog($"── 入库启动 — 共 {evt.Total} 条 entry ──");
-                        StatusText = isBackground
-                            ? $"⏳ 后台入库(0/{evt.Total}):开始..."
-                            : $"{progressLabel}(0/{evt.Total}):开始...";
-                        break;
+                    NodelistIngestor.IngestEventKind.EntryUpserted =>
+                        evt.Current == 0 || evt.Current % 100 == 0 || evt.Current == evt.Total,
+                    NodelistIngestor.IngestEventKind.EntryUnchanged =>
+                        evt.Current == 0 || evt.Current % 100 == 0 || evt.Current == evt.Total,
+                    _ => true  // Started / Completed / EntryFailed / DetailFetched / DetailFailed:全量
+                };
+                _uiDispatcher.InvokeAsync(() =>
+                {
+                    switch (evt.Kind)
+                    {
+                        case NodelistIngestor.IngestEventKind.Started:
+                            ClearLogs();
+                            IsLogPanelVisible = true;
+                            AppendLog($"── 入库启动 — 共 {evt.Total} 条 entry ──");
+                            StatusText = isBackground
+                                ? $"⏳ 后台入库(0/{evt.Total}):开始..."
+                                : $"{progressLabel}(0/{evt.Total}):开始...";
+                            break;
 
-                    case NodelistIngestor.IngestEventKind.EntryUpserted:
-                        AppendLog($"[新] {evt.Author}/{evt.RepoName}  ({evt.Current}/{evt.Total})");
-                        StatusText = isBackground
-                            ? $"⏳ 后台入库({evt.Current}/{evt.Total}):{evt.Author}/{evt.RepoName}"
-                            : $"{progressLabel}({evt.Current}/{evt.Total}):{evt.Author}/{evt.RepoName}";
-                        break;
+                        case NodelistIngestor.IngestEventKind.EntryUpserted:
+                            AppendLog($"[新] {evt.Author}/{evt.RepoName}  ({evt.Current}/{evt.Total})");
+                            if (shouldUpdateStatus)
+                            {
+                                StatusText = isBackground
+                                    ? $"⏳ 后台入库({evt.Current}/{evt.Total}):{evt.Author}/{evt.RepoName}"
+                                    : $"{progressLabel}({evt.Current}/{evt.Total}):{evt.Author}/{evt.RepoName}";
+                            }
+                            break;
 
-                    case NodelistIngestor.IngestEventKind.EntrySkipped:
-                        AppendLog($"[已存在] {evt.Author}/{evt.RepoName}  ({evt.Current}/{evt.Total})");
-                        StatusText = isBackground
-                            ? $"⏳ 后台入库({evt.Current}/{evt.Total} 跳过):{evt.Author}/{evt.RepoName}"
-                            : $"{progressLabel}({evt.Current}/{evt.Total} 跳过):{evt.Author}/{evt.RepoName}";
-                        break;
+                        case NodelistIngestor.IngestEventKind.EntryUnchanged:
+                            // v1.0.0.x (2026-09-21) nodelist-cloud-sync-field-diff:
+                            // spec §4.3 — log 行 + StatusText 限频(每 100 entry,跟 EntryUpserted 一致)
+                            // 避免 log panel 刷屏(5938 entries 全 fetch 后 unchanged 占多数)。
+                            AppendLog($"[unchanged] {evt.Author}/{evt.RepoName}  ({evt.Current}/{evt.Total})");
+                            if (shouldUpdateStatus)
+                            {
+                                StatusText = isBackground
+                                    ? $"⏳ 后台入库({evt.Current}/{evt.Total}):{evt.Author}/{evt.RepoName}"
+                                    : $"{progressLabel}({evt.Current}/{evt.Total}):{evt.Author}/{evt.RepoName}";
+                            }
+                            break;
 
-                    case NodelistIngestor.IngestEventKind.EntryFailed:
-                        AppendLog($"✗ entry 失败:{evt.Author}/{evt.RepoName} — {evt.Message}");
-                        break;
+                        case NodelistIngestor.IngestEventKind.EntryFailed:
+                            AppendLog($"✗ entry 失败:{evt.Author}/{evt.RepoName} — {evt.Message}");
+                            break;
 
-                    case NodelistIngestor.IngestEventKind.DetailFetched:
-                        AppendLog($"  详情 ✓ {evt.Author}/{evt.RepoName}");
-                        break;
+                        case NodelistIngestor.IngestEventKind.DetailFetched:
+                            AppendLog($"  详情 ✓ {evt.Author}/{evt.RepoName}");
+                            break;
 
-                    case NodelistIngestor.IngestEventKind.DetailFailed:
-                        AppendLog($"  详情 ✗ {evt.Author}/{evt.RepoName} — {evt.Message}");
-                        break;
+                        case NodelistIngestor.IngestEventKind.DetailFailed:
+                            AppendLog($"  详情 ✗ {evt.Author}/{evt.RepoName} — {evt.Message}");
+                            break;
 
-                    case NodelistIngestor.IngestEventKind.Completed:
-                        var r = evt.Result!;
-                        AppendLog($"── 完成 — 扫 {r.EntriesScanned},新增 {r.EntriesNew},跳过 {r.EntriesSkipped}," +
-                                  $"详情写入 {r.DetailsWritten}(失败 {r.DetailsFailed}),耗时 {r.Elapsed:hh\\:mm\\:ss} ──");
-                        IsLogPanelVisible = false;  // 完成时折叠(用户原话)
-                        StatusText = isBackground
-                            ? $"✓ 后台入库完成 — 扫 {r.EntriesScanned},新增 {r.EntriesNew},跳过 {r.EntriesSkipped},详情 {r.DetailsWritten}(失败 {r.DetailsFailed})"
-                            : $"{progressLabel}完成 — 扫 {r.EntriesScanned},新增 {r.EntriesNew},跳过 {r.EntriesSkipped},详情 {r.DetailsWritten}(失败 {r.DetailsFailed})";
-                        break;
-                }
+                        case NodelistIngestor.IngestEventKind.Completed:
+                            var r = evt.Result!;
+                            AppendLog($"── 完成 — 扫 {r.EntriesScanned},新增 {r.EntriesNew},跳过 {r.EntriesSkipped}," +
+                                      $"详情写入 {r.DetailsWritten}(失败 {r.DetailsFailed}),耗时 {r.Elapsed:hh\\:mm\\:ss} ──");
+                            IsLogPanelVisible = false;
+                            StatusText = isBackground
+                                ? $"✓ 后台入库完成 — 扫 {r.EntriesScanned},新增 {r.EntriesNew},跳过 {r.EntriesSkipped},详情 {r.DetailsWritten}(失败 {r.DetailsFailed})"
+                                : $"{progressLabel}完成 — 扫 {r.EntriesScanned},新增 {r.EntriesNew},跳过 {r.EntriesSkipped},详情 {r.DetailsWritten}(失败 {r.DetailsFailed})";
+                            break;
+                    }
+                });
             });
             var (host, token) = _sourceConfig is not null
                 ? ((Func<(string, string)>)(() =>
@@ -976,7 +1139,7 @@ public sealed class NodelistViewModel : ViewModelBase
             // VM lambda 已写「── 完成 — ...」行 + 设 IsLogPanelVisible=false + 更新 StatusText。
             // 这里不再二次处理 result(避免重复);保留 var 让后续调试可用。
             var result = await _ingestor.IngestAsync(
-                jsonFile, host, token, forceFull: false, progress: progress);
+                jsonFile, host, token, forceFull: forceFull, progress: progress);
             _ = result;
         }
         catch (Exception ex)
@@ -1024,13 +1187,35 @@ public sealed class NodelistViewModel : ViewModelBase
     }
 
     // v1.0.0.x (2026-09-15) T43g+user 「详情 Action Bar」(3 个 button) ——
-    // 浏览器打开 + 复制链接 + 一键安装。选 Entry 后 detail 头按钮启用,统一拿 SelectedDetails[0].HtmlUrl。
+    // 浏览器打开 + 复制链接 + 一键安装。选 Entry 后 detail 头按钮启用。
 
-    /// <summary>从 SelectedDetails 取最新 version 的 html_url(无 detail 时返回 null)。</summary>
+    /// <summary>取选中 entry 的仓库 URL。
+    /// v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」修:
+    /// 之前只看 SelectedDetails[0].HtmlUrl(GitHub API 详情拉到的 html_url),
+    /// 但详情未拉是拉(空详情)/ 详情拉失败(HtmlUrl 为空)→ 三个 button 报「无仓库链接」。
+    /// 现在优先用 NodelistEntryRow.GitUrl(SQLite nodelist_entries.git_url 列,
+    /// raw JSON custom_nodes[].files[0] 提取)—— 这是入库即有,不需要先拉 GitHub API 详情。
+    /// fallback 链:
+    ///   1. entry.GitUrl(已入库的 files[0] 真仓库 URL,GitHub/Gitee/自建 git 都支持)
+    ///   2. SelectedDetails[0].HtmlUrl(GitHub API 详情 html_url,Github 限定)
+    ///   3. 拼 https://github.com/{Author}/{RepoName}(老 DB 无 git_url 兜底)
+    /// DB single source of truth — git_url 优先于 API 派生字段,避免「DB 有但 UI 没」。</summary>
     private string? GetSelectedRepoUrl()
     {
+        var entry = _selectedEntry;
+        if (entry is not null && !string.IsNullOrWhiteSpace(entry.GitUrl))
+        {
+            return entry.GitUrl;
+        }
         var first = SelectedDetails.FirstOrDefault(d => !string.IsNullOrWhiteSpace(d.HtmlUrl));
-        return first?.HtmlUrl;
+        if (first?.HtmlUrl is { } apiUrl && !string.IsNullOrWhiteSpace(apiUrl))
+        {
+            return apiUrl;
+        }
+        // 最后兜底:跟 InstallNodeAsync / DownloadToLocalAsync 一样的拼 URL
+        return entry is null || string.IsNullOrWhiteSpace(entry.RepoName)
+            ? null
+            : $"https://github.com/{entry.Author}/{entry.RepoName}";
     }
 
     // v1.0.0.x (2026-09-15) T43h+user:debug panel 「📄 查看完整 GitHub API 响应」按钮 —
@@ -1130,7 +1315,13 @@ public sealed class NodelistViewModel : ViewModelBase
             return;
         }
         var env = envs.First(e => e.Id == picked.Id);
-        var repoUrl = $"https://github.com/{entry.Author}/{entry.RepoName}.git";
+        // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:优先用 DB 中存的
+        // files[0] 解析后的 git_url(raw JSON 维护方钦定的 clone URL,可能跟 reference URL
+        // 不一致 —— reference 偶有 typo,author 字段可能是 display name)。fallback 拼
+        // https://github.com/{Author}/{RepoName}.git(老 DB NULL / 异常值防御)。
+        var repoUrl = !string.IsNullOrWhiteSpace(entry.GitUrl)
+            ? entry.GitUrl
+            : $"https://github.com/{entry.Author}/{entry.RepoName}.git";
         // 默认装最新版本;若用户选了某个 version,把它当 targetTag 传给 git checkout。
         // DetailRow.Version 可能是 repoName(未拉详情)或 git tag/sha — 仅当形态像 tag 才传,避免假 commit。
         var rawVersion = SelectedDetails.FirstOrDefault()?.Version;
@@ -1274,7 +1465,11 @@ public sealed class NodelistViewModel : ViewModelBase
             StatusText = "未配置本地节点目录(Settings.LocalNodeDirectory),请先在 Settings 填写";
             return;
         }
-        var repoUrl = $"https://github.com/{entry.Author}/{entry.RepoName}.git";
+        // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:同上(InstallNodeAsync
+        // 注释),优先用 DB 中存的 git_url,fallback 拼 https://github.com/{Author}/{RepoName}.git。
+        var repoUrl = !string.IsNullOrWhiteSpace(entry.GitUrl)
+            ? entry.GitUrl
+            : $"https://github.com/{entry.Author}/{entry.RepoName}.git";
 
         IsBusy = true;
         try
@@ -1295,7 +1490,7 @@ public sealed class NodelistViewModel : ViewModelBase
                 targetTag: targetTag,
                 progress: progress);
             StatusText = result.Success
-                ? $"下载成功:{entry.Author}/{entry.RepoName} → {localDir}\\{entry.RepoName} (sha={result.Version ?? "?"})"
+                ? $"下载成功:{entry.Author}/{entry.RepoName} → {Path.Combine(localDir, entry.RepoName)} (sha={result.Version ?? "?"})"
                 : $"下载失败:{result.Reason}";
         }
         catch (Exception ex)

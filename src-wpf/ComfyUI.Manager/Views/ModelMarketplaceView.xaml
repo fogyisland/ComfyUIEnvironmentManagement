@@ -162,16 +162,25 @@
             <KeyBinding Key="Return" Command="{Binding SearchCommand}" />
           </TextBox.InputBindings>
         </TextBox>
+        <!-- v1.0.0.x (2026-09-19) T52 v2 修 Dark button fallback:
+             这批裸 Button 之前没有 Style 引用 → WPF fallback 到默认 Button chrome
+             (SystemColors.ControlBrush 浅灰 + ControlTextBrush 浅黑),Dark 主题下反差刺眼。
+             全部加 Style="{StaticResource MaterialButton}" 命中 Theme.xaml line 111-183 的
+             MaterialButton Style(用 DynamicResource ButtonBackgroundBrush 等)→ palette 已在
+             Light/Dark 文件新增对应 brush。复用 MaterialButton 同款 hover/pressed/ripple。-->
         <Button Content="搜索"
                 Command="{Binding SearchCommand}"
+                Style="{StaticResource MaterialButton}"
                 Margin="8,0,0,0" Padding="14,4" />
         <Button Content="下载选中"
                 Command="{Binding DownloadSelectedCommand}"
+                Style="{StaticResource MaterialButton}"
                 Margin="8,0,0,0" Padding="14,4" />
         <!-- v0.6.22+:页码式分页 — 上一页走本地缓存,下一页缓存到底时自动补拉一页。
              页数按「筛选后」的条数算:勾 kind chip / 关 NSFW 会立刻重算页数并跳回第 1 页。-->
         <Button Content="« 上一页"
                 Command="{Binding PrevPageCommand}"
+                Style="{StaticResource MaterialButton}"
                 Margin="12,0,0,0" Padding="12,4"
                 ToolTip="回到上一页(本地缓存,不重新请求)" />
         <TextBlock VerticalAlignment="Center" Margin="8,0,0,0"
@@ -184,6 +193,7 @@
         </TextBlock>
         <Button Content="下一页 »"
                 Command="{Binding NextPageCommand}"
+                Style="{StaticResource MaterialButton}"
                 Margin="8,0,0,0" Padding="12,4"
                 ToolTip="下一页(缓存不足时自动向来源多拉一页)" />
         <!-- 筛选后的条数 — 跟页数同源,勾筛选后跟着变小。-->
@@ -198,6 +208,7 @@
              用户 2026-08-20 反馈"Console 在这个界面也是需要可以隐藏"。-->
         <Button Content="Console"
                 Command="{Binding ToggleConsoleVisibilityCommand}"
+                Style="{StaticResource MaterialButton}"
                 Margin="12,0,0,0" Padding="14,4"
                 ToolTip="显示 / 隐藏 Console 面板(跟 ✕ 等价,但能再开)" />
       </StackPanel>
@@ -440,6 +451,7 @@
                                    RelativeSource AncestorType=ItemsControl 拿外层 ItemsControl 的
                                    DataContext(= 当前 ModelEntry),避 T51 R8 同款 DataContext inheritance 陷阱。 -->
                               <Button Grid.Column="1" Content="📋"
+                                      Style="{StaticResource MaterialButton}"
                                       Padding="4,0" Margin="2,0,0,0"
                                       VerticalAlignment="Center"
                                       ToolTip="复制 Model JSON 到剪贴板(用于「模型下载」菜单粘贴)"
@@ -499,6 +511,7 @@
                 Visibility="{Binding IsConsoleVisible, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
       <DockPanel Margin="0,0,0,4">
         <Button DockPanel.Dock="Right" Content="清空"
+                Style="{StaticResource MaterialButton}"
                 Command="{Binding ClearConsoleLogCommand}" />
       </DockPanel>
       <controls:ConsolePanel

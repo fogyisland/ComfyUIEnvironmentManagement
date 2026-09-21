@@ -23,8 +23,12 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>   <!-- 0: toolbar -->
-            <RowDefinition Height="Auto"/>   <!-- 1: 日志 Border(v1.0.0.x 2026-09-16 T43i+user) -->
-            <RowDefinition Height="*"/>      <!-- 2: list + detail -->
+            <!-- v1.0.0.x (2026-09-19) T52i+user 「节点市场没有提示红色设置」:
+                 红色 banner 行,SourceConfig(server_url/api_token)缺失时显示,
+                 引导用户去「应用设置 → 节点市场」填完整;缺失时不进行云端查询(下载/入库)。 -->
+            <RowDefinition Height="Auto"/>   <!-- 1: 红色 banner (IsSourceConfigMissing) -->
+            <RowDefinition Height="Auto"/>   <!-- 2: 日志 Border(v1.0.0.x 2026-09-16 T43i+user) -->
+            <RowDefinition Height="*"/>      <!-- 3: list + detail -->
         </Grid.RowDefinitions>
 
         <!-- 顶部 toolbar(v1.0.0.x 2026-09-15 T43f+user 改造:
@@ -55,11 +59,34 @@
             </DockPanel>
         </Border>
 
+        <!-- v1.0.0.x (2026-09-19) T52i+user 「节点市场没有提示红色设置」:
+             红色 banner — SourceConfig(server_url/api_token)缺失时显示。
+             走 VM IsSourceConfigMissing → BoolToVisibility,缺失时 Visible,正常 Collapsed。
+             错误语义用 ErrorBrush + OnErrorBrush 文字保证两种主题下都有对比度;
+             内嵌一个跳转链接到「应用设置」,符合用户「在那一栏空的时候节点市场写入
+             请完整填写节点查询URL和Token」的诉求。 -->
+        <Border Grid.Row="1" Margin="8,4,8,0" Padding="12,8" CornerRadius="4"
+                Background="{DynamicResource ErrorBrush}"
+                BorderBrush="{DynamicResource ErrorVariantBrush}" BorderThickness="1"
+                Visibility="{Binding IsSourceConfigMissing, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center"
+                           Foreground="White"
+                           FontWeight="SemiBold" FontSize="13"
+                           Text="⚠ 节点查询URL 或 Token 未配置 — 请到「应用设置 → 节点市场」完整填写。节点市场暂不进行云端查询,仅展示本地 SQLite 内容。" />
+                <Button DockPanel.Dock="Right" Margin="12,0,0,0" Padding="10,3"
+                        Content="去设置"
+                        Command="{Binding DataContext.ShowSettingsCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                        Style="{StaticResource MaterialButton}"
+                        ToolTip="跳到「应用设置」页填 server_url + api_token" />
+            </DockPanel>
+        </Border>
+
         <!-- v1.0.0.x (2026-09-16) T43i+user 「入库过程中加日志记录,我希望看到进度和日志」:
              入库启动时 VM 端 IsLogPanelVisible=true 自动展开,完成时 IsLogPanelVisible=false
              自动折叠(用户原话"完成时折叠")。复用 Controls/ConsolePanel(已在 10 处使用) —
              terminal 深灰底浅字 + 复制/关闭按钮 + auto-scroll,免去新写一个 Expander 模板。 -->
-        <Border Grid.Row="1" Margin="8,4,8,0"
+        <Border Grid.Row="2" Margin="8,4,8,0"
                 Visibility="{Binding IsLogPanelVisible, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
             <controls:ConsolePanel Title="📋 入库日志"
                                    Lines="{Binding LogLines}"
@@ -68,7 +95,7 @@
         </Border>
 
         <!-- 左右结构:左 list(search + 仓库列表)+ 右 detail(版本 cards) -->
-        <Grid Grid.Row="2">
+        <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="2*" MinWidth="240"/>
                 <ColumnDefinition Width="Auto"/>

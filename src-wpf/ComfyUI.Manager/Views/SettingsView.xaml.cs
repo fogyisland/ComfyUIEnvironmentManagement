@@ -222,15 +222,6 @@ public partial class SettingsView : UserControl
         }
     }
 
-    private void BrowsePythonVenvBaseline(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is SettingsViewModel vm)
-        {
-            var picked = vm.PickFile("Python 解释器", "python.exe|python.exe;python3.exe|所有文件|*.*");
-            if (picked is not null) vm.PythonVenvBaseline = picked;
-        }
-    }
-
     private void BrowseGitExe(object sender, RoutedEventArgs e)
     {
         if (DataContext is SettingsViewModel vm)
