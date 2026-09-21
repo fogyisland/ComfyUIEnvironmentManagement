@@ -432,6 +432,39 @@ public sealed class SqliteConnectionFactory
             sentinel.CommandText = @"INSERT OR IGNORE INTO nodelist_source_config (id) VALUES (1)";
             sentinel.ExecuteNonQuery();
         }
+
+        // v1.0.0.x (2026-09-21) hotfix:启动期一次性修磁盘脏数据。
+        // 历史:某次 Save 镜像把 "https://" 拼到了已经含 https:// 的 URL 之前,致
+        // nodelist_source_config.server_url 落 "https://https://github.pudafo.com/..."。
+        // Ingestor 拿这坏 host 调 GitHub API → DNS 失败 → nodelist_details 全 0 行(1154
+        // entries / 0 details)。用户决策:不要在读写两端 sanitize —— 写入端原样存、读取
+        // 端原样拿,只在启动期修一次磁盘脏数据(对齐 SettingsRepository.MigrateDarkTheme
+        // pattern)。之后所有路径拿到的都是干净值,读写无需 sanitize。
+        //
+        // 幂等:迁移后 server_url 已经单层 → MigrateDirtyServerUrl 返原值 → UPDATE 不改行
+        // → rowcount=0 → skip。可多次启动重跑。
+        using (var migSel = conn.CreateCommand())
+        {
+            migSel.CommandText = "SELECT server_url FROM nodelist_source_config WHERE id = 1";
+            using var rd = migSel.ExecuteReader();
+            if (rd.Read())
+            {
+                var dirty = rd.GetString(0);
+                var clean = NodelistSourceConfigRepository.MigrateDirtyServerUrl(dirty);
+                if (!string.Equals(clean, dirty, StringComparison.Ordinal))
+                {
+                    using var migUpd = conn.CreateCommand();
+                    migUpd.CommandText = @"
+                        UPDATE nodelist_source_config
+                        SET server_url = @clean,
+                            updated_at = @ts
+                        WHERE id = 1";
+                    migUpd.Parameters.AddWithValue("@clean", clean);
+                    migUpd.Parameters.AddWithValue("@ts", DateTime.UtcNow.ToString("o"));
+                    migUpd.ExecuteNonQuery();
+                }
+            }
+        }
     }
 
     /// <summary>
