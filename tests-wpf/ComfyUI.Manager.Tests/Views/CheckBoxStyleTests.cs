@@ -22,29 +22,68 @@ public sealed class CheckBoxStyleTests
         // 静态 grep 守门 ——
         // Theme.xaml 隐式 CheckBox style 必须含 ControlTemplate + DynamicResource 引用,
         // 不能含 hardcoded color (回归 user-decision "Dark UI 不能用 hardcoded 黑/白")。
+        // Scope: 只 grep CheckBox Style block 内部,避免 ToggleButton / RadioButton 注释里的对比度
+        // 描述文字("Background = #FFFFFF")假阳。
         var themePath = ResolveRepoRelativePath(ThemeXamlRelativePath);
         var content = File.ReadAllText(themePath);
+        var styleBlock = ExtractImplicitCheckBoxStyleBlock(content);
+        Assert.NotNull(styleBlock);
 
         // 1. 必须含 ControlTemplate
-        Assert.Contains("TargetType=\"{x:Type CheckBox}\"", content);
-        Assert.Contains("<ControlTemplate TargetType=\"{x:Type CheckBox}\">", content);
+        Assert.Contains("TargetType=\"{x:Type CheckBox}\"", styleBlock);
+        Assert.Contains("<ControlTemplate TargetType=\"{x:Type CheckBox}\">", styleBlock);
 
         // 2. 必须引用 DynamicResource 关键 brush
-        Assert.Contains("{DynamicResource ButtonBorderBrush}", content);
-        Assert.Contains("{DynamicResource PrimaryBrush}", content);
-        Assert.Contains("{DynamicResource OnPrimaryBrush}", content);
-        Assert.Contains("{DynamicResource PrimaryVariantBrush}", content);
+        Assert.Contains("{DynamicResource ButtonBorderBrush}", styleBlock);
+        Assert.Contains("{DynamicResource PrimaryBrush}", styleBlock);
+        Assert.Contains("{DynamicResource OnPrimaryBrush}", styleBlock);
+        Assert.Contains("{DynamicResource PrimaryVariantBrush}", styleBlock);
 
-        // 3. 不能含 hardcoded color 字面
-        var lowercase = content.ToLowerInvariant();
-        Assert.DoesNotContain("white", lowercase); // 防御性(下个 style block 也不应有)
+        // 3. Style block 内部不能含 hardcoded color 字面 (Setter/Trigger value)
+        var lowercase = styleBlock.ToLowerInvariant();
+        Assert.DoesNotContain("white", lowercase);
         Assert.DoesNotContain("black", lowercase);
         Assert.DoesNotContain("#ffffff", lowercase);
         Assert.DoesNotContain("#000000", lowercase);
 
         // 4. 必须含 Box + Checkmark 关键 element
-        Assert.Contains("x:Name=\"Box\"", content);
-        Assert.Contains("x:Name=\"Checkmark\"", content);
+        Assert.Contains("x:Name=\"Box\"", styleBlock);
+        Assert.Contains("x:Name=\"Checkmark\"", styleBlock);
+    }
+
+    /// <summary>
+    /// 提取 Theme.xaml 隐式 CheckBox style block (从 `<Style TargetType="{x:Type CheckBox}">`
+    /// 到下一个 `</Style>` 结束的 XML 文本)。注释里的同款 `</Style>` 标签会干扰 naive match,
+    /// 所以用 depth counter 找真正的 Style element 结束。
+    /// </summary>
+    private static string ExtractImplicitCheckBoxStyleBlock(string fileContent)
+    {
+        const string startMarker = "<Style TargetType=\"{x:Type CheckBox}\">";
+        var startIdx = fileContent.IndexOf(startMarker, StringComparison.Ordinal);
+        if (startIdx < 0) return null;
+
+        // 从 start marker 末尾开始扫描,数 <Style ...> / </Style> 平衡
+        var scanFrom = startIdx + startMarker.Length;
+        var depth = 1;
+        var pos = scanFrom;
+        while (pos < fileContent.Length && depth > 0)
+        {
+            var openIdx = fileContent.IndexOf("<Style", pos, StringComparison.Ordinal);
+            var closeIdx = fileContent.IndexOf("</Style>", pos, StringComparison.Ordinal);
+            if (closeIdx < 0) break;
+            if (openIdx >= 0 && openIdx < closeIdx)
+            {
+                depth++;
+                pos = openIdx + 1;
+            }
+            else
+            {
+                depth--;
+                pos = closeIdx + "</Style>".Length;
+            }
+        }
+        if (depth != 0) return null;
+        return fileContent.Substring(startIdx, pos - startIdx);
     }
 
     [Fact]
