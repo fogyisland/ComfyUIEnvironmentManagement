@@ -51,8 +51,15 @@ public sealed class NodelistIngestor
     public sealed record IngestResult(
         int EntriesScanned,
         int EntriesNew,
+        // v1.0.0.x (2026-09-21) spec §4.3/§5.1:EntriesSkipped renamed semantics ——
+        // 老 plan 「跳 GitHub fetch」的 entry 数 = 0(全量 fetch)。
+        // 字段保留(向后兼容 IngestResult.EntriesSkipped 调用方),运行时恒为 0。
         int EntriesSkipped,
+        // v1.0.0.x (2026-09-21) spec §4.3:NEW — entries UpsertEntry 返回 false(无变化)的总数。
+        int EntriesUnchanged,
         int DetailsWritten,
+        // v1.0.0.x (2026-09-21) spec §4.3:NEW — details UpsertDetail 返回 false(无变化)的总数。
+        int DetailsUnchanged,
         int DetailsFailed,
         TimeSpan Elapsed);
 
@@ -66,13 +73,17 @@ public sealed class NodelistIngestor
     /// </summary>
     public enum IngestEventKind
     {
-        Started,        // 整体启动,Total 已知
-        EntryUpserted,  // 1 条新 entry 写库成功
-        EntrySkipped,   // 增量模式下已存在,跳过 GitHub fetch
-        EntryFailed,    // 1 条 entry upsert 抛异常
-        DetailFetched,  // 1 条详情拉取 + 写库成功
-        DetailFailed,   // 1 条详情拉取/写库失败(异常)
-        Completed,      // 全部完成,IngestResult 已知
+        Started,           // 整体启动,Total 已知
+        EntryUpserted,     // 1 条 entry 写库成功(UpsertEntry 返回 true)
+        EntryUnchanged,    // v1.0.0.x (2026-09-21) spec §4.3:NEW — 1 条 entry UpsertEntry 返回 false(无 diff)
+        // v1.0.0.x (2026-09-21) spec §4.3:REMOVED — 老 UpdateOnlyAsync 「跳 GitHub fetch」emit 路径已删除;
+        // 保留 enum 值作 binary compat,但不再 emit。
+        [Obsolete("UpdateOnlyAsync removed in nodelist-cloud-sync-field-diff; every entry now triggers GitHub fetch.")]
+        EntrySkipped,
+        EntryFailed,       // 1 条 entry upsert 抛异常
+        DetailFetched,     // 1 条详情拉取 + 写库成功
+        DetailFailed,      // 1 条详情拉取/写库失败(异常)
+        Completed,         // 全部完成,IngestResult 已知
     }
 
     /// <summary>
@@ -102,6 +113,11 @@ public sealed class NodelistIngestor
 
         public static IngestEvent EntrySkipped(int current, int total, string author, string repo) =>
             new(IngestEventKind.EntrySkipped, current, total, author, repo);
+
+        // v1.0.0.x (2026-09-21) spec §4.3:NEW — 1 条 entry UpsertEntry 返回 false(无 diff)。
+        // 跟 EntrySkipped 区别:Skip = 「不 fetch GitHub」,Unchanged = 「fetch 完,无字段变化」。
+        public static IngestEvent EntryUnchanged(int current, int total, string author, string repo) =>
+            new(IngestEventKind.EntryUnchanged, current, total, author, repo);
 
         public static IngestEvent EntryFailed(int current, int total, string author, string repo, string? msg = null) =>
             new(IngestEventKind.EntryFailed, current, total, author, repo, Message: msg);
@@ -153,7 +169,9 @@ public sealed class NodelistIngestor
         if (!File.Exists(nodelistJsonFile))
         {
             sw.Stop();
-            return new IngestResult(0, 0, 0, 0, 0, sw.Elapsed);
+            // v1.0.0.x (2026-09-21) Task 1 stub — 8-arg shape matches new IngestResult record;
+            // Task 3 will wire real counters via the same fields.
+            return new IngestResult(0, 0, 0, 0, 0, 0, 0, sw.Elapsed);
         }
 
         // 1. 解析 json
@@ -163,7 +181,7 @@ public sealed class NodelistIngestor
             arr.ValueKind != JsonValueKind.Array)
         {
             sw.Stop();
-            return new IngestResult(0, 0, 0, 0, 0, sw.Elapsed);
+            return new IngestResult(0, 0, 0, 0, 0, 0, 0, sw.Elapsed);
         }
 
         // 2. 提取 owner+repo_name(去重)+ v1.0.0.x T43h 全量 ParseEntry(24 个 raw JSON 字段)。
@@ -497,11 +515,15 @@ public sealed class NodelistIngestor
         }
 
         sw.Stop();
+        // v1.0.0.x (2026-09-21) Task 1 stub — EntriesUnchanged/DetailsUnchanged 字段已加,
+        // Task 3 会 wire 真实 counter。Task 1 用 0 占位保持 8-arg 签名,build 干净。
         var result = new IngestResult(
             pairs.Count,
             newCount,
-            pairs.Count - toIngest.Count,
+            0, // EntriesSkipped (deprecated, always 0)
+            0, // EntriesUnchanged (filled in Task 3)
             detailsWritten,
+            0, // DetailsUnchanged (filled in Task 3)
             detailsFailed,
             sw.Elapsed);
         // v1.0.0.x (2026-09-16) T43i+user 「入库过程中加日志」:Completed event 携带 IngestResult,
