@@ -914,8 +914,82 @@
         <Setter Property="Foreground" Value="{DynamicResource OnSurfaceBrush}"/>
     </Style>
     <Style TargetType="{x:Type CheckBox}">
+        <!-- v1.0.0.x (2026-09-19):CheckBox ControlTemplate 覆盖 ——
+             用户原话"Dark 主题下 CheckBox 仍是 win 默认黑色 chrome"。
+             Root cause:WPF CheckBox 默认 Aero2 chrome 用 SystemColors.ControlBrush + WindowBrush 渲染,
+             暗黑模式下变成 win 默认黑块 + 白底。镜像 ToggleButton pattern (line 933-970) 修复。
+             3 列 Grid: Box (16x16 描边方框) + Auto gap + ContentPresenter (*)。
+             Checkmark Path 用 OnPrimaryBrush 在 PrimaryBrush 填充上提供对比。
+             5 Triggers: IsChecked=true (填色 + checkmark 显)/ IsChecked=null (三态填色) /
+             IsMouseOver (边框 PrimaryVariant)/ IsPressed (背景 Pressed)/ IsEnabled (半透明)。
+             所有 7 brush 全部 DynamicResource + 已有 palette key(无新 palette commit)。
+             20 裸 CheckBox (Settings 14 + ModelMarketplace 2 + BulkUpdate 2 + PathMigration 1 + Workflow 1)
+             自动受益。DataGrid 列内 3 处 CheckBox 不在 scope(DataGrid chrome 隔离,user-decision 排除)。 -->
         <Setter Property="Foreground" Value="{DynamicResource OnSurfaceBrush}"/>
         <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="6,0,0,0"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type CheckBox}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="Box"
+                                Grid.Column="0"
+                                Width="16" Height="16"
+                                VerticalAlignment="Center"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"/>
+                        <Path x:Name="Checkmark"
+                              Grid.Column="0"
+                              Width="12" Height="12"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Stretch="Uniform"
+                              Fill="{DynamicResource OnPrimaryBrush}"
+                              Data="M 2,6 L 5,9 L 10,3"
+                              Stroke="{DynamicResource OnPrimaryBrush}"
+                              StrokeThickness="1.5"
+                              Visibility="Collapsed"/>
+                        <ContentPresenter Grid.Column="2"
+                                          Margin="{TemplateBinding Padding}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          TextElement.Foreground="{TemplateBinding Foreground}"
+                                          RecognizesAccessKey="True"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="{DynamicResource PrimaryBrush}"/>
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}"/>
+                            <Setter TargetName="Checkmark" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="{x:Null}">
+                            <Setter TargetName="Box" Property="Background" Value="{DynamicResource SurfaceVariantBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource PrimaryVariantBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="{DynamicResource ButtonBackgroundPressedBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5"/>
+                            <Setter Property="Cursor" Value="Arrow"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
     <Style TargetType="{x:Type RadioButton}">
         <Setter Property="Foreground" Value="{DynamicResource OnSurfaceBrush}"/>
