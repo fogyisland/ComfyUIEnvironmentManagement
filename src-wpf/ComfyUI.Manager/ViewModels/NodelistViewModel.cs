@@ -989,7 +989,13 @@ public sealed class NodelistViewModel : ViewModelBase
     /// entry 字段、不调 fetch(保留 T43h 设计意图:避免每次点击都重拉 5938 个 API)。</param>
     private async Task RunIngestAsync(string jsonFile, string progressLabel, bool forceFull = false)
     {
-        IsBusy = true;
+        // v1.0.0.x (2026-09-21) V4 verify fix:RunIngestAsync 现在被后台 task 调
+        // (DownloadAndIngestCoreAsync 在 Task.Run 内 await),entry 处 IsBusy 也必须在
+        // UI 线程设。原 plan brief Step 4 只 marshal 了 finally,但 entry `IsBusy = true`
+        // 仍是裸调,setter 触发 RaiseCanExecuteChanged → WPF CommandManager 跨线程 →
+        // 「调用线程无法访问此对象因为另一个线程拥有此对象」。
+        // 镜像 finally 的同款守卫,fix regression。
+        await _uiDispatcher.InvokeAsync(() => IsBusy = true);
         try
         {
             await RunIngestCoreAsync(jsonFile, progressLabel, isBackground: false, forceFull: forceFull);
@@ -1011,7 +1017,12 @@ public sealed class NodelistViewModel : ViewModelBase
     /// </summary>
     private async Task RunIngestBackgroundAsync(string jsonFile, string progressLabel)
     {
-        IsIngesting = true;
+        // v1.0.0.x (2026-09-21) V4 verify fix:跟 RunIngestAsync 同款问题 —— 镜像
+        // 同一 commit 的 fix pattern。StartBackgroundIngest (line 903-918) 把
+        // RunIngestBackgroundAsync 包在 Task.Run 内跑 threadpool,所以 IsIngesting entry
+        // 也必须 marshal 到 UI thread,否则 setter 触发 RaiseCanExecuteChanged → WPF
+        // CommandManager 跨线程 → 「调用线程无法访问此对象因为另一个线程拥有此对象」。
+        await _uiDispatcher.InvokeAsync(() => IsIngesting = true);
         try
         {
             await RunIngestCoreAsync(jsonFile, progressLabel, isBackground: true, forceFull: false);
@@ -1476,7 +1487,7 @@ public sealed class NodelistViewModel : ViewModelBase
                 targetTag: targetTag,
                 progress: progress);
             StatusText = result.Success
-                ? $"下载成功:{entry.Author}/{entry.RepoName} → {localDir}\\{entry.RepoName} (sha={result.Version ?? "?"})"
+                ? $"下载成功:{entry.Author}/{entry.RepoName} → {Path.Combine(localDir, entry.RepoName)} (sha={result.Version ?? "?"})"
                 : $"下载失败:{result.Reason}";
         }
         catch (Exception ex)
