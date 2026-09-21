@@ -93,8 +93,48 @@ public sealed class NodeRepoQueryService
         => $"{host.TrimEnd('/')}|{owner.ToLowerInvariant()}|{repo.ToLowerInvariant()}";
 
     /// <summary>
+    /// v1.0.0.x (2026-09-21) nodelist-details-zero-hotfix:URL 拼接。
+    /// 兼容 host 两种输入形态:
+    /// - 裸 base URL     "https://github.pudafo.com"          → 拼 "/api/v1/repos/{owner}/{repo}"
+    /// - 完整 endpoint   "https://github.pudafo.com/api/v1/repos/" → 只拼 "{owner}/{repo}"
+    /// 识别规则:host 末尾(忽略末尾 '/',大小写不敏感)等于 "/api/v1/repos" 时按 endpoint 形态走。
+    /// 例:
+    ///   BuildUrl("https://github.pudafo.com", "ltdrdata", "ComfyUI-Manager")
+    ///     → "https://github.pudafo.com/api/v1/repos/ltdrdata/ComfyUI-Manager"
+    ///   BuildUrl("https://github.pudafo.com/api/v1/repos/", "ltdrdata", "ComfyUI-Manager")
+    ///     → "https://github.pudafo.com/api/v1/repos/ltdrdata/ComfyUI-Manager"
+    ///   BuildUrl("https://github.pudafo.com/", "ltdrdata", "ComfyUI-Manager")
+    ///     → "https://github.pudafo.com/api/v1/repos/ltdrdata/ComfyUI-Manager"
+    ///   BuildUrl("HTTPS://GITHUB.PUDAFO.COM/API/V1/REPOS", "a", "b")
+    ///     → "HTTPS://GITHUB.PUDAFO.COM/API/V1/REPOS/a/b"  (大小写不敏感)
+    /// </summary>
+    internal static string BuildUrl(string host, string owner, string repo)
+    {
+        var trimmed = host.TrimEnd('/');
+        var endpointSuffix = "/api/v1/repos";
+        if (trimmed.EndsWith(endpointSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            // host 已含 endpoint,只拼 owner/repo
+            return $"{trimmed}/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}";
+        }
+        // 裸 host:拼完整 path
+        return $"{trimmed}/api/v1/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}";
+    }
+
+    /// <summary>
     /// GET {host}/api/v1/repos/{owner}/{repo} 拿 metadata(X-API-Key header)。
     /// 缓存命中复用;未命中排队 fetch(同一 host 串行避免限流)。
+    ///
+    /// v1.0.0.x (2026-09-21) nodelist-details-zero-hotfix:
+    /// host 参数兼容两种输入形态 —
+    /// (a) 裸 base URL,如 "https://github.pudafo.com"
+    /// (b) 完整 endpoint,如 "https://github.pudafo.com/api/v1/repos/"
+    /// 用户原话"这个解决方法很简单啊,就是我查询的地址加上拼接的 owner 和 repo"——
+    /// 直觉上用户在 UI 输入完整 endpoint 才正确(code 不再多拼 path)。
+    /// BuildUrl 自动识别:host 末尾已含 "/api/v1/repos"(大小写不敏感)则只拼 owner/repo,
+    /// 否则按原规则拼 "/api/v1/repos/{owner}/{repo}"。
+    /// 缓存 key 仍走 CacheKey(host, owner, repo),host 含尾巴和不含尾巴的 cache entry
+    /// 互不影响(TrimEnd 不规范化 key,user 在 UI 改 host 形态后 cache miss 是 acceptable)。
     /// </summary>
     public async Task<RepoMetadata?> FetchRepoMetadataAsync(
         string host, string? apiKey, string owner, string repo,
@@ -120,7 +160,7 @@ public sealed class NodeRepoQueryService
 
             if (!CheckRateLimit(host)) return null;
 
-            var url = $"{host.TrimEnd('/')}/api/v1/repos/{Uri.EscapeDataString(owner)}/{Uri.EscapeDataString(repo)}";
+            var url = BuildUrl(host, owner, repo);
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             req.Headers.UserAgent.ParseAdd("ComfyUIManager-NodeRepoQuery/1.0");
