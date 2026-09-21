@@ -395,7 +395,7 @@ public sealed class NodelistViewModel : ViewModelBase
         // NodelistDirectory getter 永远非空(fallback 到 defaultDirectory),
         // 所以按钮总是可点 — 只在 IsBusy 时禁用。修之前「Settings.NodelistDirectory 默认空 → 按钮 silent disabled」bug。
         DownloadAndIngestCommand = new RelayCommand(
-            async _ => await DownloadAndIngestAsync(),
+            _ => DownloadAndIngestAsync(),
             _ => IsNotBusy);
 
         // v1.0.0.x (2026-09-16) T43h+user:增量入库 CanExecute 只看 IsIngesting(后台跑期间禁用自己防重入),
@@ -917,36 +917,70 @@ public sealed class NodelistViewModel : ViewModelBase
         _ = Task.Run(async () => await RunIngestBackgroundAsync(jsonFile, "增量入库"));
     }
 
-    private async Task DownloadAndIngestAsync()
+    // v1.0.0.x (2026-09-21) perf-fix:把下载+入库整段切到后台线程 ——
+    // 用户反馈「⬇ 重新下载」点击后严重拖累软件。
+    // Root cause:原版没 Task.Run,所有 ingest work 在 UI thread 跑;
+    // 5938 个 Progress<T>.Report callback 全部 marshal 回 UI thread 触发
+    // LogLines ObservableCollection 高频写入 + StatusText binding 刷新,吃满 UI thread。
+    // 镜像 StartBackgroundIngest (line 903-918) 已 ship 的 Task.Run pattern。
+    //
+    // IsBusy setter 联动链路保持不变(DownloadAndIngestCommand / InstallCommand /
+    // DownloadToLocalCommand 全部跟随 IsNotBusy),所以 IsBusy 仍翻,UI 仍然 disable
+    // 这些按钮防重入,但前台继续响应分页/搜索/选条目/滚动(只有 IsBusy 关联的 3 个
+    // 按钮 disable,跟 StartBackgroundIngest 翻 IsIngesting 只 disable IngestCommand
+    // 自己同理)。
+    //
+    // 进度通过 Progress<T> 自动 marshal callback 到构造时捕获的 SynchronizationContext。
+    // 因为 Progress<T> ctor 在 Task.Run 内执行,捕获的是 threadpool 的 null context,
+    // fallback 到 ThreadPool.QueueUserWorkItem 在后台线程同步调用回调。
+    // LogLines 是 ObservableCollection 必须在 UI 线程写,所以 lambda 内对 UI 的
+    // 写入必须显式 _uiDispatcher.InvokeAsync(...) — 这是 Task.Run pattern 相对
+    // StartBackgroundIngest 的额外安全网(后者靠 luck / Ingestor 内部不 race)。
+    private void DownloadAndIngestAsync()
     {
         if (IsBusy) return;
         IsBusy = true;
+        StatusText = "⏳ 后台下载+入库启动中...";
+        // Task.Run 切后台 thread —— 不阻塞 UI thread,前台继续响应分页/搜索/选条目。
+        // 不等待 — DownloadAndIngestCommand.Execute 是 void,fire-and-forget;
+        // 异常由内部 catch + 落 nodelist_debug.log(不外抛)。
+        _ = Task.Run(async () => await DownloadAndIngestCoreAsync());
+    }
+
+    // v1.0.0.x (2026-09-21) perf-fix:DownloadAndIngestAsync 后台执行版本。
+    // 跟原版逻辑一致,只是跑在 threadpool 上,IsBusy 仍翻所以 UI 按钮 disable 防重入。
+    // StatusText 在后台入口写一次「启动中」,后续进度由 Progress<T> lambda 接管。
+    private async Task DownloadAndIngestCoreAsync()
+    {
         Services.NodelistDownloader.DownloadResult? dl = null;
         try
         {
             StatusText = "下载 default custom-node-list.json...";
             dl = await _downloader.DownloadDefaultAsync(NodelistDirectory);
             StatusText = $"下载完成 ({dl.SizeBytes / 1024} KB) → {dl.FilePath}";
-            // v1.0.0.x (2026-09-21) Bug Fix:用户手动点「⬇ 重新下载」时 forceFull=true ——
-            // 之前增量模式默认不重拉 GitHub API(T43h 设计:避免每次点击都重拉 5938 个 entry),
-            // 但 `nodelist_details` 从未成功填充过(line 219 existing 含全部 → toIngest=0
-            // → 全走 UpdateOnlyAsync 不调 FetchRepoMetadataAsync)。用户点击重新下载
-            // 时清掉 entries + 级联删 details(ON DELETE CASCADE),让 5938 全部重新走
-            // ProcessOneAsync 触发 GitHub fetch(~3.3 分钟,30 req/s)。IngestCommand
-            // (后台「⤴ 增量入库」按钮)继续 forceFull=false,保留 T43h 设计意图。
-            await RunIngestAsync(dl.FilePath, "重新下载 + 入库", forceFull: true);
+            // v1.0.0.x (2026-09-21) user:「不应该删除数据库的内容,会以当前发布的数据为版本更新差异」—
+            // forceFull 改为 false,跟「⤴ 增量入库」走同一 diff-only 路径,不 DELETE nodelist_entries。
+            // 实际行为:磁盘 entries vs JSON keys,新 key 走 ProcessOneAsync (GitHub fetch),旧 key
+            // 走 UpdateOnlyAsync (只 upsert 不 fetch)。这样既保留磁盘已验证的数据,又吃新 JSON
+            // 里的差异 + 新 entries。
+            await RunIngestAsync(dl.FilePath, "重新下载 + 入库", forceFull: false);
         }
         catch (Exception ex)
         {
             // v1.0.0.x (2026-09-15) T43e 修复完成后保留日志 fallback ——
             // 任何后续 NRE / 异常都先落 nodelist_debug.log,Release stack 不可靠。
-            TryWriteNreDebugLog("DownloadAndIngestAsync", ex);
-            StatusText = $"失败:{ex.Message}";
+            TryWriteNreDebugLog("DownloadAndIngestCoreAsync", ex);
+            // StatusText + IsBusy 必须在 UI 线程设,因为 IsBusy setter 触发
+            // DownloadAndIngestCommand.RaiseCanExecuteChanged 会被 WPF CommandManager
+            // 路由到 UI dispatcher;后台线程抛 InvalidOperationException。
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                StatusText = $"失败:{ex.Message}";
+                IsBusy = false;
+            });
+            return;
         }
-        finally
-        {
-            IsBusy = false;
-        }
+        await _uiDispatcher.InvokeAsync(() => IsBusy = false);
     }
 
     /// <summary>共用的入库流程 + progress + ReloadAsync + IsBusy 设置。</summary>
@@ -963,7 +997,9 @@ public sealed class NodelistViewModel : ViewModelBase
         }
         finally
         {
-            IsBusy = false;
+            // v1.0.0.x (2026-09-21) perf-fix:RunIngestAsync 现在被后台 task 调,
+            // IsBusy 必须在 UI 线程翻,避免 RaiseCanExecuteChanged 跨线程。
+            await _uiDispatcher.InvokeAsync(() => IsBusy = false);
         }
     }
 
@@ -983,7 +1019,9 @@ public sealed class NodelistViewModel : ViewModelBase
         }
         finally
         {
-            IsIngesting = false;
+            // v1.0.0.x (2026-09-21) perf-fix:同理 RunIngestBackgroundAsync 跑在 threadpool
+            // (被 StartBackgroundIngest 的 Task.Run 调),IsIngesting 翻必须 marshal 回 UI thread。
+            await _uiDispatcher.InvokeAsync(() => IsIngesting = false);
         }
     }
 
@@ -1004,53 +1042,77 @@ public sealed class NodelistViewModel : ViewModelBase
                 : $"{progressLabel}:解析 + 入库中...";
             var progress = new Progress<NodelistIngestor.IngestEvent>(evt =>
             {
-                switch (evt.Kind)
+                // v1.0.0.x (2026-09-21) perf-fix:
+                // 1. StatusText 限频 —— 5938 个 EntryUpserted 不再每次都触发 binding update;
+                //    每 100 entry 才更新一次,LogLines 仍每条写(用户 audit 需要)。
+                // 2. UI dispatcher 守卫 —— Progress<T> ctor 在 Task.Run 内执行,捕获的
+                //    SynchronizationContext 是 null,callback 实际在后台线程跑;
+                //    ObservableCollection (LogLines) 必须在 UI 线程写,所以 lambda 内
+                //    所有 UI 操作显式 marshal 到 _uiDispatcher。
+                var shouldUpdateStatus = evt.Kind switch
                 {
-                    case NodelistIngestor.IngestEventKind.Started:
-                        ClearLogs();
-                        IsLogPanelVisible = true;
-                        AppendLog($"── 入库启动 — 共 {evt.Total} 条 entry ──");
-                        StatusText = isBackground
-                            ? $"⏳ 后台入库(0/{evt.Total}):开始..."
-                            : $"{progressLabel}(0/{evt.Total}):开始...";
-                        break;
+                    NodelistIngestor.IngestEventKind.EntryUpserted =>
+                        evt.Current == 0 || evt.Current % 100 == 0 || evt.Current == evt.Total,
+                    NodelistIngestor.IngestEventKind.EntrySkipped =>
+                        evt.Current == 0 || evt.Current % 100 == 0 || evt.Current == evt.Total,
+                    _ => true  // Started / Completed / EntryFailed / DetailFetched / DetailFailed:全量
+                };
+                _uiDispatcher.InvokeAsync(() =>
+                {
+                    switch (evt.Kind)
+                    {
+                        case NodelistIngestor.IngestEventKind.Started:
+                            ClearLogs();
+                            IsLogPanelVisible = true;
+                            AppendLog($"── 入库启动 — 共 {evt.Total} 条 entry ──");
+                            StatusText = isBackground
+                                ? $"⏳ 后台入库(0/{evt.Total}):开始..."
+                                : $"{progressLabel}(0/{evt.Total}):开始...";
+                            break;
 
-                    case NodelistIngestor.IngestEventKind.EntryUpserted:
-                        AppendLog($"[新] {evt.Author}/{evt.RepoName}  ({evt.Current}/{evt.Total})");
-                        StatusText = isBackground
-                            ? $"⏳ 后台入库({evt.Current}/{evt.Total}):{evt.Author}/{evt.RepoName}"
-                            : $"{progressLabel}({evt.Current}/{evt.Total}):{evt.Author}/{evt.RepoName}";
-                        break;
+                        case NodelistIngestor.IngestEventKind.EntryUpserted:
+                            AppendLog($"[新] {evt.Author}/{evt.RepoName}  ({evt.Current}/{evt.Total})");
+                            if (shouldUpdateStatus)
+                            {
+                                StatusText = isBackground
+                                    ? $"⏳ 后台入库({evt.Current}/{evt.Total}):{evt.Author}/{evt.RepoName}"
+                                    : $"{progressLabel}({evt.Current}/{evt.Total}):{evt.Author}/{evt.RepoName}";
+                            }
+                            break;
 
-                    case NodelistIngestor.IngestEventKind.EntrySkipped:
-                        AppendLog($"[已存在] {evt.Author}/{evt.RepoName}  ({evt.Current}/{evt.Total})");
-                        StatusText = isBackground
-                            ? $"⏳ 后台入库({evt.Current}/{evt.Total} 跳过):{evt.Author}/{evt.RepoName}"
-                            : $"{progressLabel}({evt.Current}/{evt.Total} 跳过):{evt.Author}/{evt.RepoName}";
-                        break;
+                        case NodelistIngestor.IngestEventKind.EntrySkipped:
+                            AppendLog($"[已存在] {evt.Author}/{evt.RepoName}  ({evt.Current}/{evt.Total})");
+                            if (shouldUpdateStatus)
+                            {
+                                StatusText = isBackground
+                                    ? $"⏳ 后台入库({evt.Current}/{evt.Total} 跳过):{evt.Author}/{evt.RepoName}"
+                                    : $"{progressLabel}({evt.Current}/{evt.Total} 跳过):{evt.Author}/{evt.RepoName}";
+                            }
+                            break;
 
-                    case NodelistIngestor.IngestEventKind.EntryFailed:
-                        AppendLog($"✗ entry 失败:{evt.Author}/{evt.RepoName} — {evt.Message}");
-                        break;
+                        case NodelistIngestor.IngestEventKind.EntryFailed:
+                            AppendLog($"✗ entry 失败:{evt.Author}/{evt.RepoName} — {evt.Message}");
+                            break;
 
-                    case NodelistIngestor.IngestEventKind.DetailFetched:
-                        AppendLog($"  详情 ✓ {evt.Author}/{evt.RepoName}");
-                        break;
+                        case NodelistIngestor.IngestEventKind.DetailFetched:
+                            AppendLog($"  详情 ✓ {evt.Author}/{evt.RepoName}");
+                            break;
 
-                    case NodelistIngestor.IngestEventKind.DetailFailed:
-                        AppendLog($"  详情 ✗ {evt.Author}/{evt.RepoName} — {evt.Message}");
-                        break;
+                        case NodelistIngestor.IngestEventKind.DetailFailed:
+                            AppendLog($"  详情 ✗ {evt.Author}/{evt.RepoName} — {evt.Message}");
+                            break;
 
-                    case NodelistIngestor.IngestEventKind.Completed:
-                        var r = evt.Result!;
-                        AppendLog($"── 完成 — 扫 {r.EntriesScanned},新增 {r.EntriesNew},跳过 {r.EntriesSkipped}," +
-                                  $"详情写入 {r.DetailsWritten}(失败 {r.DetailsFailed}),耗时 {r.Elapsed:hh\\:mm\\:ss} ──");
-                        IsLogPanelVisible = false;  // 完成时折叠(用户原话)
-                        StatusText = isBackground
-                            ? $"✓ 后台入库完成 — 扫 {r.EntriesScanned},新增 {r.EntriesNew},跳过 {r.EntriesSkipped},详情 {r.DetailsWritten}(失败 {r.DetailsFailed})"
-                            : $"{progressLabel}完成 — 扫 {r.EntriesScanned},新增 {r.EntriesNew},跳过 {r.EntriesSkipped},详情 {r.DetailsWritten}(失败 {r.DetailsFailed})";
-                        break;
-                }
+                        case NodelistIngestor.IngestEventKind.Completed:
+                            var r = evt.Result!;
+                            AppendLog($"── 完成 — 扫 {r.EntriesScanned},新增 {r.EntriesNew},跳过 {r.EntriesSkipped}," +
+                                      $"详情写入 {r.DetailsWritten}(失败 {r.DetailsFailed}),耗时 {r.Elapsed:hh\\:mm\\:ss} ──");
+                            IsLogPanelVisible = false;
+                            StatusText = isBackground
+                                ? $"✓ 后台入库完成 — 扫 {r.EntriesScanned},新增 {r.EntriesNew},跳过 {r.EntriesSkipped},详情 {r.DetailsWritten}(失败 {r.DetailsFailed})"
+                                : $"{progressLabel}完成 — 扫 {r.EntriesScanned},新增 {r.EntriesNew},跳过 {r.EntriesSkipped},详情 {r.DetailsWritten}(失败 {r.DetailsFailed})";
+                            break;
+                    }
+                });
             });
             var (host, token) = _sourceConfig is not null
                 ? ((Func<(string, string)>)(() =>
