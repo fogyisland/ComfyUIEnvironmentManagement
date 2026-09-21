@@ -234,6 +234,74 @@ public sealed class NodelistIngestFixTests
         }
     }
 
+    [Fact]
+    public void UpsertDetail_WhenRawJsonUnchanged_ReturnsFalse()
+    {
+        // spec §5.1: UpsertDetail 必须返回 bool。raw_json 完全相同 → false(无 diff)。
+        // nodelist_details 有 FK → nodelist_entries(author, repo_name) ON DELETE CASCADE,
+        // 必须先 UpsertEntry 才能 UpsertDetail。
+        var tempDir = Path.Combine(Path.GetTempPath(), $"upsert-detail-bool-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var factory = new SqliteConnectionFactory(Path.Combine(tempDir, "state.db"));
+            var repo = new NodelistRepository(factory);
+
+            // 先 seed entry(FK target),UpsertEntry 自身已带 13 cols diff 逻辑。
+            repo.UpsertEntry(
+                author: "key1", repoName: "repo1", source: "json",
+                id: "abc", reference: "https://github.com/key1/repo1", reference2: null,
+                description: "first desc", filesJson: "[\"a.zip\"]", installType: "git-clone",
+                pipJson: "[\"torch\"]", preemptionsJson: null, nodenamePattern: "Node$",
+                category: "Core", tagsJson: "[\"tag1\"]", jsPath: null, gitUrl: null);
+
+            var rawJson1 = """{"branches":["main"],"releaseCount":1}""";
+
+            var firstReturn = repo.UpsertDetail(new NodelistRepository.Detail(
+                Author: "key1", RepoName: "repo1", Version: "main",
+                Description: "desc", Stars: 100, Watchers: 50, Forks: 20,
+                License: "MIT", DefaultBranch: "main",
+                UpdatedAt: "2026-09-01T00:00:00Z", PushedAt: null,
+                HtmlUrl: "https://github.com/key1/repo1", Language: "C#",
+                OpenIssues: 5, Topics: "ai,test", RawJson: rawJson1,
+                Host: "github.com", FetchedAt: "2026-09-21T00:00:00Z"));
+            Assert.True(firstReturn, "first UpsertDetail on new row should return true");
+
+            // 2nd:同 raw_json → false
+            var secondReturn = repo.UpsertDetail(new NodelistRepository.Detail(
+                Author: "key1", RepoName: "repo1", Version: "main",
+                Description: "desc", Stars: 100, Watchers: 50, Forks: 20,
+                License: "MIT", DefaultBranch: "main",
+                UpdatedAt: "2026-09-01T00:00:00Z", PushedAt: null,
+                HtmlUrl: "https://github.com/key1/repo1", Language: "C#",
+                OpenIssues: 5, Topics: "ai,test", RawJson: rawJson1,
+                Host: "github.com", FetchedAt: "2026-09-21T00:00:01Z"));
+            Assert.False(secondReturn, "second UpsertDetail with same raw_json should return false");
+
+            // 3rd:不同 raw_json (新增 release) → true
+            var rawJson2 = """{"branches":["main","dev"],"releaseCount":2,"latestRelease":"v1.0"}""";
+            var thirdReturn = repo.UpsertDetail(new NodelistRepository.Detail(
+                Author: "key1", RepoName: "repo1", Version: "main",
+                Description: "desc", Stars: 100, Watchers: 50, Forks: 20,
+                License: "MIT", DefaultBranch: "main",
+                UpdatedAt: "2026-09-01T00:00:00Z", PushedAt: null,
+                HtmlUrl: "https://github.com/key1/repo1", Language: "C#",
+                OpenIssues: 5, Topics: "ai,test", RawJson: rawJson2,
+                Host: "github.com", FetchedAt: "2026-09-21T00:00:02Z"));
+            Assert.True(thirdReturn, "UpsertDetail with raw_json diff should return true");
+
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+            }
+            catch { /* best-effort cleanup */ }
+        }
+    }
+
     // ───── Task 3: IngestAsync 全 entry 都触发 GitHub fetch ─────
 
     [Fact]

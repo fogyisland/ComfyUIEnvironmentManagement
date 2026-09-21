@@ -1064,7 +1064,7 @@ public sealed class NodelistViewModel : ViewModelBase
                 {
                     NodelistIngestor.IngestEventKind.EntryUpserted =>
                         evt.Current == 0 || evt.Current % 100 == 0 || evt.Current == evt.Total,
-                    NodelistIngestor.IngestEventKind.EntrySkipped =>
+                    NodelistIngestor.IngestEventKind.EntryUnchanged =>
                         evt.Current == 0 || evt.Current % 100 == 0 || evt.Current == evt.Total,
                     _ => true  // Started / Completed / EntryFailed / DetailFetched / DetailFailed:全量
                 };
@@ -1091,13 +1091,16 @@ public sealed class NodelistViewModel : ViewModelBase
                             }
                             break;
 
-                        case NodelistIngestor.IngestEventKind.EntrySkipped:
-                            AppendLog($"[已存在] {evt.Author}/{evt.RepoName}  ({evt.Current}/{evt.Total})");
+                        case NodelistIngestor.IngestEventKind.EntryUnchanged:
+                            // v1.0.0.x (2026-09-21) nodelist-cloud-sync-field-diff:
+                            // spec §4.3 — log 行 + StatusText 限频(每 100 entry,跟 EntryUpserted 一致)
+                            // 避免 log panel 刷屏(5938 entries 全 fetch 后 unchanged 占多数)。
+                            AppendLog($"[unchanged] {evt.Author}/{evt.RepoName}  ({evt.Current}/{evt.Total})");
                             if (shouldUpdateStatus)
                             {
                                 StatusText = isBackground
-                                    ? $"⏳ 后台入库({evt.Current}/{evt.Total} 跳过):{evt.Author}/{evt.RepoName}"
-                                    : $"{progressLabel}({evt.Current}/{evt.Total} 跳过):{evt.Author}/{evt.RepoName}";
+                                    ? $"⏳ 后台入库({evt.Current}/{evt.Total}):{evt.Author}/{evt.RepoName}"
+                                    : $"{progressLabel}({evt.Current}/{evt.Total}):{evt.Author}/{evt.RepoName}";
                             }
                             break;
 
