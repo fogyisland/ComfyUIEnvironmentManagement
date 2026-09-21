@@ -1111,13 +1111,35 @@ public sealed class NodelistViewModel : ViewModelBase
     }
 
     // v1.0.0.x (2026-09-15) T43g+user 「详情 Action Bar」(3 个 button) ——
-    // 浏览器打开 + 复制链接 + 一键安装。选 Entry 后 detail 头按钮启用,统一拿 SelectedDetails[0].HtmlUrl。
+    // 浏览器打开 + 复制链接 + 一键安装。选 Entry 后 detail 头按钮启用。
 
-    /// <summary>从 SelectedDetails 取最新 version 的 html_url(无 detail 时返回 null)。</summary>
+    /// <summary>取选中 entry 的仓库 URL。
+    /// v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」修:
+    /// 之前只看 SelectedDetails[0].HtmlUrl(GitHub API 详情拉到的 html_url),
+    /// 但详情未拉是拉(空详情)/ 详情拉失败(HtmlUrl 为空)→ 三个 button 报「无仓库链接」。
+    /// 现在优先用 NodelistEntryRow.GitUrl(SQLite nodelist_entries.git_url 列,
+    /// raw JSON custom_nodes[].files[0] 提取)—— 这是入库即有,不需要先拉 GitHub API 详情。
+    /// fallback 链:
+    ///   1. entry.GitUrl(已入库的 files[0] 真仓库 URL,GitHub/Gitee/自建 git 都支持)
+    ///   2. SelectedDetails[0].HtmlUrl(GitHub API 详情 html_url,Github 限定)
+    ///   3. 拼 https://github.com/{Author}/{RepoName}(老 DB 无 git_url 兜底)
+    /// DB single source of truth — git_url 优先于 API 派生字段,避免「DB 有但 UI 没」。</summary>
     private string? GetSelectedRepoUrl()
     {
+        var entry = _selectedEntry;
+        if (entry is not null && !string.IsNullOrWhiteSpace(entry.GitUrl))
+        {
+            return entry.GitUrl;
+        }
         var first = SelectedDetails.FirstOrDefault(d => !string.IsNullOrWhiteSpace(d.HtmlUrl));
-        return first?.HtmlUrl;
+        if (first?.HtmlUrl is { } apiUrl && !string.IsNullOrWhiteSpace(apiUrl))
+        {
+            return apiUrl;
+        }
+        // 最后兜底:跟 InstallNodeAsync / DownloadToLocalAsync 一样的拼 URL
+        return entry is null || string.IsNullOrWhiteSpace(entry.RepoName)
+            ? null
+            : $"https://github.com/{entry.Author}/{entry.RepoName}";
     }
 
     // v1.0.0.x (2026-09-15) T43h+user:debug panel 「📄 查看完整 GitHub API 响应」按钮 —
