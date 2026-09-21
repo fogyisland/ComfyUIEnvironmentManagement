@@ -58,7 +58,7 @@ public class NodelistDetailIncrementalTests : IDisposable
             id: null, reference: null, reference2: null, description: null,
             filesJson: null, installType: null, pipJson: null,
             preemptionsJson: null, nodenamePattern: null, category: null,
-            tagsJson: null, jsPath: null);
+            tagsJson: null, jsPath: null, gitUrl: null);
     }
 
     [Fact]
