@@ -40,6 +40,15 @@ public sealed class NodelistViewModel : ViewModelBase
     private readonly Action<string>? _onConfiguredDirectoryChanged;  // 把有效路径写回 Settings
     private readonly AppLogger? _logger;  // v1.0.0.x (2026-09-18):ctor ReloadAsync 失败日志
 
+    // v1.0.0.x (2026-09-21) Bug Fix:ctor 期捕获 UI dispatcher ———
+    // 之前 ctor 用 `Task.Run(() => ReloadAsync())` fire-and-forget 启动 reload,
+    // `ReloadAsync` 在 background thread 调 `Entries.Clear()` → `ObservableCollection.ClearItems()`
+    // → `Array.Clear` 抛 `IndexOutOfRangeException`(`itemscontrol 与项源不一致`)。
+    // VM 整个生命周期 ctor 必在 UI thread(MVVM 标准 + App.xaml.cs:MainViewModel 构造期同步),
+    // `Dispatcher.CurrentDispatcher` 捕获的就是 UI dispatcher,后续 ReloadAsync 自检
+    // `CheckAccess()` 失败就 marshal 回去,避免 ObservableCollection 跨线程崩溃。
+    private readonly System.Windows.Threading.Dispatcher _uiDispatcher;
+
     // v1.0.0.x (2026-09-15) T43g+user:详情 Action Bar 三个按钮依赖的 service。
     // 全 nullable 保留向后兼容(测试 ctor / 早期 caller 不传),App.xaml.cs 总是传。
     private readonly IBrowserLauncher? _browserLauncher;
@@ -374,6 +383,8 @@ public sealed class NodelistViewModel : ViewModelBase
         _onConfiguredDirectoryChanged = onConfiguredDirectoryChanged;
         _sourceConfig = sourceConfig;
         _logger = logger;
+        // v1.0.0.x (2026-09-21) Bug Fix:ctor 期捕获 UI dispatcher,见 field 注释。
+        _uiDispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
         _browserLauncher = browserLauncher;
         _envRepo = envRepo;
         _nodeOps = nodeOps;
@@ -438,15 +449,23 @@ public sealed class NodelistViewModel : ViewModelBase
         // banner 由 RefreshSourceConfigStatus 算 IsSourceConfigMissing 触发,
         // XAML 显红色(红色)。EnsureSeededAsync 在 guard 内显式跳 download。
         RefreshSourceConfigStatus();
-        _ = Task.Run(async () =>
+        // v1.0.0.x (2026-09-21) Bug Fix:之前用 `Task.Run(() => ReloadAsync())` 把
+        // `ObservableCollection.Clear()` 跑在 background thread → `IndexOutOfRangeException`
+        // (`itemscontrol 与项源不一致`)。VM ctor 必在 UI thread,直接 fire-and-forget
+        // `ReloadAsync()` 即可 —— `ReloadAsync` 入口自带 `CheckAccess` 守卫,
+        // 真有跨线程 caller(await ReloadAsync() 在 Task.Run 里)会 marshal 回 UI thread。
+        // 不再 `Task.Run`,避免 background thread 触碰 WPF 绑定集合。
+        _ = FireAndForgetCtorReloadAsync();
+    }
+
+    private async Task FireAndForgetCtorReloadAsync()
+    {
+        try { await ReloadAsync(); }
+        catch (Exception ex)
         {
-            try { await ReloadAsync(); }
-            catch (Exception ex)
-            {
-                StatusText = $"加载节点列表失败:{ex.Message}";
-                _logger?.Warn("nodelist", $"ctor ReloadAsync failed: {ex.Message}");
-            }
-        });
+            StatusText = $"加载节点列表失败:{ex.Message}";
+            _logger?.Warn("nodelist", $"ctor ReloadAsync failed: {ex.Message}");
+        }
     }
 
     private readonly NodelistSourceConfigRepository? _sourceConfig;
@@ -477,6 +496,11 @@ public sealed class NodelistViewModel : ViewModelBase
         public string? FilesJson { get; set; }
         public string? JsPath { get; set; }
         public string? NodenamePattern { get; set; }
+        // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」——
+        // Ingestor 从 raw JSON custom_nodes[].files[0] 提取,落到 nodelist_entries.git_url。
+        // 优先用此 URL 跑 install/download(替代 author+reponame 拼 github.com 的兜底)。
+        // null/空 → caller 走 $"https://github.com/{Author}/{RepoName}.git" 兜底。
+        public string? GitUrl { get; set; }
 
         // Computed: 反序列化 JSON 字符串数组给 XAML 用(避免 XAML 写 string.Split)。
         // 解析失败/空字符串都返空数组,UI ItemsControl 走 0-count 路径不报错。
@@ -690,6 +714,17 @@ public sealed class NodelistViewModel : ViewModelBase
     /// <summary>刷新左 list — SQLite → Entries,然后走 ApplyFilter 灌 _allFiltered + CurrentPageItems。</summary>
     public async Task ReloadAsync()
     {
+        // v1.0.0.x (2026-09-21) Bug Fix:ReloadAsync 必须跑在 UI thread ———
+        // `Entries.Clear()` / `CurrentPageItems.Clear()` 都是 `ObservableCollection`,
+        // WPF ItemsControl binding 期望 UI thread,跨线程 `Array.Clear` 抛
+        // `IndexOutOfRangeException`(历史证据:nodelist_debug.log:53-61)。
+        // 之前 ctor `Task.Run(() => ReloadAsync())` 是直接肇事者;
+        // 修后 ctor 改 fire-and-forget,真要 marshals 无碍,await ReloadAsync() 在 Task.Run 里也兜得住。
+        if (!_uiDispatcher.CheckAccess())
+        {
+            await _uiDispatcher.InvokeAsync(() => ReloadAsync());
+            return;
+        }
         var entries = _repo.GetAllEntries();
         Entries.Clear();
         // v1.0.0.x (2026-09-15) feat/nodelist-market-redesign (T43):左 list 不再嵌套 details —
@@ -722,6 +757,7 @@ public sealed class NodelistViewModel : ViewModelBase
                 Category = e.Category,
                 JsPath = e.JsPath,
                 NodenamePattern = e.NodenamePattern,
+                GitUrl = e.GitUrl,    // v1.0.0.x (2026-09-21) git_url:custom_nodes[].files[0]
             });
         }
         ApplyFilter();
@@ -891,7 +927,14 @@ public sealed class NodelistViewModel : ViewModelBase
             StatusText = "下载 default custom-node-list.json...";
             dl = await _downloader.DownloadDefaultAsync(NodelistDirectory);
             StatusText = $"下载完成 ({dl.SizeBytes / 1024} KB) → {dl.FilePath}";
-            await RunIngestAsync(dl.FilePath, "重新下载 + 入库");
+            // v1.0.0.x (2026-09-21) Bug Fix:用户手动点「⬇ 重新下载」时 forceFull=true ——
+            // 之前增量模式默认不重拉 GitHub API(T43h 设计:避免每次点击都重拉 5938 个 entry),
+            // 但 `nodelist_details` 从未成功填充过(line 219 existing 含全部 → toIngest=0
+            // → 全走 UpdateOnlyAsync 不调 FetchRepoMetadataAsync)。用户点击重新下载
+            // 时清掉 entries + 级联删 details(ON DELETE CASCADE),让 5938 全部重新走
+            // ProcessOneAsync 触发 GitHub fetch(~3.3 分钟,30 req/s)。IngestCommand
+            // (后台「⤴ 增量入库」按钮)继续 forceFull=false,保留 T43h 设计意图。
+            await RunIngestAsync(dl.FilePath, "重新下载 + 入库", forceFull: true);
         }
         catch (Exception ex)
         {
@@ -907,12 +950,15 @@ public sealed class NodelistViewModel : ViewModelBase
     }
 
     /// <summary>共用的入库流程 + progress + ReloadAsync + IsBusy 设置。</summary>
-    private async Task RunIngestAsync(string jsonFile, string progressLabel)
+    /// <param name="forceFull">true = 先 DELETE nodelist_entries + 级联删 details,所有 entry
+    /// 重新走 ProcessOneAsync 触发 GitHub API fetch。false = 增量模式,只 upsert 已存在的
+    /// entry 字段、不调 fetch(保留 T43h 设计意图:避免每次点击都重拉 5938 个 API)。</param>
+    private async Task RunIngestAsync(string jsonFile, string progressLabel, bool forceFull = false)
     {
         IsBusy = true;
         try
         {
-            await RunIngestCoreAsync(jsonFile, progressLabel, isBackground: false);
+            await RunIngestCoreAsync(jsonFile, progressLabel, isBackground: false, forceFull: forceFull);
             await ReloadAsync();
         }
         finally
@@ -932,7 +978,7 @@ public sealed class NodelistViewModel : ViewModelBase
         IsIngesting = true;
         try
         {
-            await RunIngestCoreAsync(jsonFile, progressLabel, isBackground: true);
+            await RunIngestCoreAsync(jsonFile, progressLabel, isBackground: true, forceFull: false);
             await ReloadAsync();
         }
         finally
@@ -947,7 +993,9 @@ public sealed class NodelistViewModel : ViewModelBase
     /// 2. 拉 host/token(从 SQLite source config 或 fallback 到 Host/Token)
     /// 3. await IngestAsync(后台 worker 不会跨线程 dispatch UI)
     /// </summary>
-    private async Task RunIngestCoreAsync(string jsonFile, string progressLabel, bool isBackground)
+    /// <param name="forceFull">传给 IngestAsync:下载 + 入库路径用 true 强制 refresh + 拉 GitHub;
+    /// 后台增量路径用 false 保留 T43h 设计。</param>
+    private async Task RunIngestCoreAsync(string jsonFile, string progressLabel, bool isBackground, bool forceFull)
     {
         try
         {
@@ -1015,7 +1063,7 @@ public sealed class NodelistViewModel : ViewModelBase
             // VM lambda 已写「── 完成 — ...」行 + 设 IsLogPanelVisible=false + 更新 StatusText。
             // 这里不再二次处理 result(避免重复);保留 var 让后续调试可用。
             var result = await _ingestor.IngestAsync(
-                jsonFile, host, token, forceFull: false, progress: progress);
+                jsonFile, host, token, forceFull: forceFull, progress: progress);
             _ = result;
         }
         catch (Exception ex)
@@ -1169,7 +1217,13 @@ public sealed class NodelistViewModel : ViewModelBase
             return;
         }
         var env = envs.First(e => e.Id == picked.Id);
-        var repoUrl = $"https://github.com/{entry.Author}/{entry.RepoName}.git";
+        // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:优先用 DB 中存的
+        // files[0] 解析后的 git_url(raw JSON 维护方钦定的 clone URL,可能跟 reference URL
+        // 不一致 —— reference 偶有 typo,author 字段可能是 display name)。fallback 拼
+        // https://github.com/{Author}/{RepoName}.git(老 DB NULL / 异常值防御)。
+        var repoUrl = !string.IsNullOrWhiteSpace(entry.GitUrl)
+            ? entry.GitUrl
+            : $"https://github.com/{entry.Author}/{entry.RepoName}.git";
         // 默认装最新版本;若用户选了某个 version,把它当 targetTag 传给 git checkout。
         // DetailRow.Version 可能是 repoName(未拉详情)或 git tag/sha — 仅当形态像 tag 才传,避免假 commit。
         var rawVersion = SelectedDetails.FirstOrDefault()?.Version;
@@ -1313,7 +1367,11 @@ public sealed class NodelistViewModel : ViewModelBase
             StatusText = "未配置本地节点目录(Settings.LocalNodeDirectory),请先在 Settings 填写";
             return;
         }
-        var repoUrl = $"https://github.com/{entry.Author}/{entry.RepoName}.git";
+        // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:同上(InstallNodeAsync
+        // 注释),优先用 DB 中存的 git_url,fallback 拼 https://github.com/{Author}/{RepoName}.git。
+        var repoUrl = !string.IsNullOrWhiteSpace(entry.GitUrl)
+            ? entry.GitUrl
+            : $"https://github.com/{entry.Author}/{entry.RepoName}.git";
 
         IsBusy = true;
         try

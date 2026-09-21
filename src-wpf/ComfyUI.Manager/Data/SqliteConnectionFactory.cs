@@ -244,6 +244,11 @@ public sealed class SqliteConnectionFactory
                 category TEXT,                 -- 类别(少数条目)
                 tags_json TEXT,                -- JSON array,raw tags(跟 GitHub API topics 不同源)
                 js_path TEXT,                  -- JS 路径(部分条目才有)
+                -- v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:
+                -- raw JSON `files[0]`(节点作者钦定的 git clone URL)。Ingestor.ParseEntry 解析时填,
+                -- 老 DB backfill 后新列为 NULL,下次入库时被刷新。NodelistViewModel 装/下载优先用,
+                -- fallback 拼 https://github.com/{author}/{repo}.git。
+                git_url TEXT,
                 PRIMARY KEY (author, repo_name)
             );
             CREATE INDEX IF NOT EXISTS ix_nodelist_entries_repo
@@ -341,6 +346,15 @@ public sealed class SqliteConnectionFactory
         EnsureColumn(conn, "nodelist_entries", "category", "TEXT");
         EnsureColumn(conn, "nodelist_entries", "tags_json", "TEXT");
         EnsureColumn(conn, "nodelist_entries", "js_path", "TEXT");
+        // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:
+        // raw JSON custom-node-list.json 每个 entry 顶层有 files: ["https://github.com/foo/bar.git", ...],
+        // 这是节点作者实际部署的 git clone URL(权威串解析后)。之前 UI 安装/下载走 entry.Author + entry.RepoName
+        // 拼成 https://github.com/{author}/{repo}.git —— 但 11% entry 的 author 字段 != reference URL 的
+        // GitHub owner(节点作者字段可能是 display name),且 raw reference URL 自身偶有拼错(typo);
+        // files[0] 是 ComfyUI-Manager 维护方钦定的 git clone URL,跟实际 clone 行为匹配。
+        // 新列存 files[0],NodelistViewModel 装/下载优先用 DB 值,fallback 拼 https://github.com/{author}/{repo}.git。
+        // 老 DB backfill:列加 NULL,下次入库时被刷新(增量 / 完整入库都走 UpsertEntry)。
+        EnsureColumn(conn, "nodelist_entries", "git_url", "TEXT");
 
         // v1.0.0.x (2026-09-16) T43i.2.1-fix+user「raw_stars/raw_license 列 0% 覆盖率,删掉」:
         // 老 DB 已经 ship 过(staging release),必须 ALTER TABLE DROP COLUMN 清掉。

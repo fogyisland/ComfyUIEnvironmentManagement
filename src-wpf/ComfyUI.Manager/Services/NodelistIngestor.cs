@@ -310,7 +310,10 @@ public sealed class NodelistIngestor
                     nodenamePattern: parsed.NodenamePattern,
                     category: parsed.Category,
                     tagsJson: parsed.TagsJson,
-                    jsPath: parsed.JsPath);
+                    jsPath: parsed.JsPath,
+                    // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:
+                    // parsed.GitUrl 由 ParseEntry(ExtractGitUrl)填充,VM 装/下载优先用它。
+                    gitUrl: parsed.GitUrl);
                 localNew = 1;
             }
             catch (Exception ex)
@@ -429,7 +432,10 @@ public sealed class NodelistIngestor
                     nodenamePattern: parsed.NodenamePattern,
                     category: parsed.Category,
                     tagsJson: parsed.TagsJson,
-                    jsPath: parsed.JsPath);
+                    jsPath: parsed.JsPath,
+                    // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:
+                    // UpdateOnlyAsync 走老 entry 字段 refresh,跟 ProcessOneAsync 同样要传 gitUrl。
+                    gitUrl: parsed.GitUrl);
                 // v1.0.0.x (2026-09-16) T43i+user fix:UpdateOnlyAsync 处理「已存在」entry 字段刷新,
                 // **不算 NewCount**(EntriesNew metric 只统计真正新增的 entry,用户看 StatusText
                 // 时区分「新写的」vs「已存在更新的」)。EntriesSkipped metric 走 line 442 公式
@@ -545,7 +551,12 @@ public sealed class NodelistIngestor
         string? NodenamePattern,
         string? Category,
         string? TagsJson,
-        string? JsPath);
+        string? JsPath,
+        // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:
+        // 从 raw JSON `files[0]` 抽出的 git clone URL,跟 FilesJson(JSON 字符串)区别在于
+        // 这里只取第 0 个 + sanitize(必须是 http(s)),UI 装/下载优先用它。
+        // 缺失/非 http(s) → null,VM fallback 拼 https://github.com/{Author}/{RepoName}.git。
+        string? GitUrl);
 
     /// <summary>
     /// 解析单条 entry — 提取所有 distinct raw JSON 字段。
@@ -575,7 +586,42 @@ public sealed class NodelistIngestor
             NodenamePattern: TryGetString(entry, "nodename_pattern"),
             Category: TryGetString(entry, "category"),
             TagsJson: JsonArrayToString(entry, "tags"),
-            JsPath: TryGetString(entry, "js_path"));
+            JsPath: TryGetString(entry, "js_path"),
+            // v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:
+            // 从 raw `files` 数组第 0 个元素抽出,经 sanitize(trim + 必须 http(s) scheme + 非空)。
+            // 不合法 → null,VM fallback 拼 https://github.com/{Author}/{RepoName}.git。
+            GitUrl: ExtractGitUrl(entry, "files"));
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-09-21) user「将 files 第一个作为项目 git 仓库地址」:从 raw JSON 数组字段
+    /// 第 0 个元素抽出 git clone URL。
+    ///
+    /// 规则:
+    /// - 字段不存在 / 不是数组 / 数组为空 → null
+    /// - 第 0 个元素不是 string / 空字符串 → null
+    /// - 第 0 个元素不以 http:// 或 https:// 开头 → null(防御 SSH / 本地路径 / 异常脏数据)
+    /// - trim 空白
+    ///
+    /// 不做更激进的 normalize(重复 scheme / 大小写规范化)——
+    /// raw JSON 来自 ComfyUI-Manager 维护方,按经验都是干净字符串。
+    /// 入库后 NodelistViewModel 装/下载直接拿,git 客户端自身能容忍 .git 后缀缺失 / 大小写差异。
+    /// </summary>
+    private static string? ExtractGitUrl(JsonElement obj, string field)
+    {
+        if (!obj.TryGetProperty(field, out var v) || v.ValueKind != JsonValueKind.Array)
+            return null;
+        var enumerator = v.EnumerateArray();
+        if (!enumerator.MoveNext()) return null;
+        var first = enumerator.Current;
+        if (first.ValueKind != JsonValueKind.String) return null;
+        var s = first.GetString();
+        if (string.IsNullOrWhiteSpace(s)) return null;
+        s = s.Trim();
+        if (!s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !s.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return s;
     }
 
     private static string? TryGetString(JsonElement obj, string field)
