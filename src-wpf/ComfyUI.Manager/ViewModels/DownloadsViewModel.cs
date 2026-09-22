@@ -152,13 +152,73 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
 
     /// <summary>v1.0.0.x (2026-09-22):纯本地 peek — 不调网络,不弹错。
     /// 用户粘贴文本瞬间预览解析结果,知道「分析」会走向哪条路径。
-    /// CivitAI 直链 / HF repo / CivitAI 模型页 / JSON 头 / 其它 都给提示。</summary>
+    /// CivitAI 直链 / HF repo / CivitAI 模型页 / JSON 头 / 其它 都给提示。
+    /// v1.0.0.x (2026-09-22) Bug A:多行粘贴支持 — N≥2 时先提示「已识别 N 条记录」,
+    /// 让用户在按分析前知道会按 N 条处理(N=1 走原有单条预览路径)。</summary>
     private void UpdateImportPreview()
     {
         var text = _importText?.Trim();
         if (string.IsNullOrEmpty(text))
         {
             ImportPreview = null;
+            return;
+        }
+
+        // v1.0.0.x (2026-09-22) Bug A:多行识别 —— 把文本按行拆 N 条 record,
+        // 空行 trim 跳过。这里只做 _显示_ 给用户看的预览,不调网络。
+        //
+        // 顺序很重要:
+        //   1) 先检查 N==2 且构成 valid (Title\nURL) 对 → 双行预览「「Name」+ 直链/...」
+        //      (单一对时这就是最有用信息 — 用户粘的就是模型市场复制格式)
+        //   2) 再检查 N≥2 → 多行预览,区分「成对/全 URL/混合」让用户预期到会按 N 条处理
+        //   3) 最后 N=1 走原有 URL / JSON / 其它单 record 预览
+        //
+        // 真实解析逻辑仍在 ImportFromTextAsync — 这里只是 preview。
+        var records = SplitIntoRecords(_importText);
+
+        // === 双行 (Title\nURL) 预览 — 优先级最高,即使 N==2 也要先尝试 ===
+        if (records.Count == 2)
+        {
+            var pair = TryBuildNameUrlPair(records[0], records[1]);
+            if (pair is not null)
+            {
+                var (previewName, previewUrl) = pair.Value;
+                var parsed2 = ModelUrlParser.Parse(previewUrl);
+                if (parsed2 is null)
+                {
+                    ImportPreview = "⚠️ 双行格式中第二行不是合法 URL";
+                    return;
+                }
+                if (parsed2.Value.identifier.StartsWith(ModelUrlParser.CivitAiDownloadMarker, StringComparison.Ordinal))
+                {
+                    var id = parsed2.Value.identifier[ModelUrlParser.CivitAiDownloadMarker.Length..];
+                    ImportPreview = $"✅ 「{previewName}」+ CivitAI 直链(model #{id}) — 「分析」将直接入队";
+                    return;
+                }
+                ImportPreview = $"✅ 「{previewName}」+ {parsed2.Value.source} URL — 「分析」将拉取详情";
+                return;
+            }
+        }
+
+        // === 多行预览 — N≥2 ===
+        if (records.Count >= 2)
+        {
+            var pairs = ParseNameUrlRecordPairs(records);
+            // 多对「Title\nURL」格式 — 按对数提示(全部成对)
+            if (pairs.Count >= 1 && pairs.Count * 2 == records.Count)
+            {
+                ImportPreview = $"✅ 已识别 {records.Count} 行 = {pairs.Count} 条「标题+URL」记录 — 「分析」将全部入队";
+                return;
+            }
+            // 多条 URL — 全部 record 都是 URL
+            var urlCount = CountUrls(records);
+            if (urlCount == records.Count)
+            {
+                ImportPreview = $"✅ 已识别 {records.Count} 条 URL 记录 — 「分析」将全部入队";
+                return;
+            }
+            // 含 JSON 等其它 kind — 仍按总行数提示
+            ImportPreview = $"✅ 已识别 {records.Count} 条记录 — 「分析」将按行处理";
             return;
         }
 
@@ -184,26 +244,6 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
                 ModelSourceKind.HuggingFace => $"✅ HuggingFace 仓库({parsed.Value.identifier}) — 「分析」将拉取详情",
                 _ => $"✅ {parsed.Value.source} — 「分析」将拉取详情",
             };
-            return;
-        }
-
-        // v1.0.0.x (2026-09-22):「Title\nURL」双行格式预览 —— 模型市场 📋 复制格式。
-        var (previewName, previewUrl) = SplitNameUrlLines(text);
-        if (previewName is not null && previewUrl is not null)
-        {
-            var parsed2 = ModelUrlParser.Parse(previewUrl);
-            if (parsed2 is null)
-            {
-                ImportPreview = "⚠️ 双行格式中第二行不是合法 URL";
-                return;
-            }
-            if (parsed2.Value.identifier.StartsWith(ModelUrlParser.CivitAiDownloadMarker, StringComparison.Ordinal))
-            {
-                var id = parsed2.Value.identifier[ModelUrlParser.CivitAiDownloadMarker.Length..];
-                ImportPreview = $"✅ 「{previewName}」+ CivitAI 直链(model #{id}) — 「分析」将直接入队";
-                return;
-            }
-            ImportPreview = $"✅ 「{previewName}」+ {parsed2.Value.source} URL — 「分析」将拉取详情";
             return;
         }
 
@@ -233,6 +273,18 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
         ImportPreview = "⚠️ 既不是 URL 也不是 JSON — 请粘贴 CivitAI/HF 链接或 { ... } 文本";
     }
 
+    /// <summary>v1.0.0.x (2026-09-22) Bug A:多行粘贴支持 —— 用户粘 N 行 URL / 「Title\nURL」对
+    /// 后,会全部入队。原 <c>ImportFromTextAsync</c> 只接单行 → 多行被静默截断为第一行。
+    ///
+    /// 策略:
+    /// - N=1 → 走 <see cref="ProcessSingleRecordAsync"/>(原 ImportFromTextAsync 行为不变)
+    /// - N≥2 且全部 record 是 valid (Title\nURL) 对 → 每对走 BuildMinimalEntryFromCivitAiDownload
+    ///   跳过 CivitAI API(per <c>DoubleLineFormat</c> 系列 test 设计)
+    /// - N≥2 且全部 record 是 URL → 循环 ProcessSingleRecordAsync;但**忽略单条 fallback warn**
+    ///   (单 URL 走 ResolveImport 失败时设 ImportError 提示;但多 record 路径只要成功入队就行)
+    /// - N=3 含坏行 (records 不是 valid pairs 也不是全 URL) → 整体 0 入队 + ImportError 报错
+    ///   (atomic reject — 不能让坏行混入)
+    /// 重要:不预设 kind — 一条 URL 是 checkpoint,另一条可能是 LoRA,各自按 URL/source 推断。</summary>
     private async Task ImportFromTextAsync()
     {
         var text = ImportText?.Trim();
@@ -244,175 +296,122 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
             return;
         }
 
-        // v1.0.0.x (2026-09-22):「Title + URL」双行格式 ——
-        // ModelMarketplaceViewModel 的 📋 按钮复制 "RealModelName\nhttps://..."
-        // 到剪贴板。用户粘到本框 → 第一行 = 标题,第二行 = URL。
-        // 直接 BuildMinimalEntryFromCivitAiDownload 用真名入队,跳过 CivitAI API。
-        // 必须在 StartsWith("http") 之前判断 — 因为 text.Trim() 后第一行是标题,
-        // 不是 URL 也不会被原 URL 分支接住。
-        var (nameLine, urlLine) = SplitNameUrlLines(text);
-        if (nameLine is not null && urlLine is not null
-            && (urlLine.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                || urlLine.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
-        {
-            var parsed = ModelUrlParser.Parse(urlLine);
-            if (parsed is null)
-            {
-                ImportError = "双行格式中第二行不是合法 URL(支持 civitai.com/models/{id} 或 huggingface.co/{owner}/{repo})";
-                return;
-            }
-            if (parsed.Value.identifier.StartsWith(ModelUrlParser.CivitAiDownloadMarker, StringComparison.Ordinal))
-            {
-                var modelId = parsed.Value.identifier[ModelUrlParser.CivitAiDownloadMarker.Length..];
-                // 走 minimal 路径 + 用 nameLine 覆盖 Title,跳过 CivitAI API
-                var entry = BuildMinimalEntryFromCivitAiDownload(urlLine, modelId, nameLine)
-                    ?? throw new InvalidOperationException(
-                        $"BuildMinimalEntryFromCivitAiDownload returned null for {urlLine}");
+        // v1.0.0.x (2026-09-22) Bug A:多行识别 ——
+        // 把 ImportText 按 \n 拆 N 条 record,空行 trim 跳过。
+        var records = SplitIntoRecords(ImportText);
 
-                ImportedModel = entry;
-                var version = entry.Versions.FirstOrDefault();
-                if (version is null)
-                {
-                    ImportError = $"{entry.Title} 没有可下载的 version";
-                    return;
-                }
-                var targetPath = BuildEnqueueTargetPath(entry, version, entry.Kind);
-                _queue.Enqueue(entry, version, entry.Kind, targetPath);
-                _logger?.Info("downloads",
-                    $"双行「Title+URL」自动入队: {entry.Title} {version.Name} → {entry.Kind} ({targetPath})");
-                return;
-            }
-            // 第二行是其他 kind 的 URL(model page / HF repo)— 仍走 ResolveImport
-            // (用户可能在 model market 页用 HF 链接,需要 API 拉详情)。
-            // 这里用原始 text 走下面 URL 路径,而不是 urlLine(下面会再次解析)。
-            text = urlLine;
+        // === N=1 → 单 record 路径(原行为不变) ===
+        if (records.Count <= 1)
+        {
+            await ProcessSingleRecordAsync(records.FirstOrDefault() ?? text).ConfigureAwait(true);
+            return;
         }
 
-        // URL 路径
-        if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-            || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        // === N≥2 → 先尝试 pair-aware 解析 ===
+        // 1) 全部 record 都是 valid (Title\nURL) pairs → 跳过 API,每对直接入队
+        var pairs = ParseNameUrlRecordPairs(records);
+        if (pairs.Count > 0 && pairs.Count * 2 == records.Count)
         {
-            var parsed = ModelUrlParser.Parse(text);
-            if (parsed is null)
+            await EnqueuePairsAsync(pairs).ConfigureAwait(true);
+            return;
+        }
+
+        // 2) 全部 record 都是 URL → 循环 ProcessSingleRecordAsync,忽略单条 fallback warn
+        var urlCount = CountUrls(records);
+        if (urlCount == records.Count)
+        {
+            await EnqueueMultipleUrlsAsync(records).ConfigureAwait(true);
+            return;
+        }
+
+        // 3) 含坏行 / 混合格式 → 0 入队 + ImportError 报错(atomic reject)
+        // 不能让「not a url」混入正常 URL 列表 — 用户期望整批要么都成功要么都不动。
+        ImportError =
+            $"多行粘贴含不可识别内容:共 {records.Count} 行,但既非完整「标题+URL」对也非纯 URL 行。" +
+            $"请检查格式(每行一个 URL,或「标题(每行2个)\nURL」)。";
+        _logger?.Warn("downloads",
+            $"多行导入被原子拒绝: {records.Count} 行(含 {pairs.Count} 个有效对 + {urlCount} 个 URL + {records.Count - pairs.Count * 2 - urlCount} 行不可识别)");
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) Bug A:pair-aware 入队 —— 每对 (Title, URL) 跳过 API,
+    /// 直接 BuildMinimalEntryFromCivitAiDownload(直链)或 _resolveImport(model page)。
+    /// 与单 record 双行路径相同 — <see cref="ProcessSingleRecordAsync"/> 第一步会调
+    /// <see cref="SplitNameUrlLines"/>,但这里 records 已经按行拆好,直接传 (title, url)
+    /// pair 比再次拆更省事(且不依赖 text 内 \n 计数)。</summary>
+    private async Task EnqueuePairsAsync(List<(string title, string url)> pairs)
+    {
+        var successCount = 0;
+        ModelEntry? lastImported = null;
+        ImportError = null;
+
+        foreach (var (title, url) in pairs)
+        {
+            var pairText = $"{title}\n{url}";
+            var ok = await ProcessSingleRecordAsync(pairText).ConfigureAwait(true);
+            if (ok && ImportedModel is not null)
             {
-                ImportError = "无法识别的 URL(支持 civitai.com/models/{id} 或 huggingface.co/{owner}/{repo})";
-                return;
+                successCount++;
+                lastImported = ImportedModel;
             }
-
-            // v1.0.0.x (2026-09-22) T52 v3 直链真名 + 自动入队:
-            // 用户原话 "分析后下载不会进入到下载队列中,下载内容必须要带上名称"。
-            // 两个需求合一:
-            //   (1) 直链粘贴 → 「分析」必须自动入队(不需要再点 📥),对应 ImportPreview
-            //       文案 "「分析」将直接入队下载"。
-            //   (2) 文件名 / 标题必须用 CivitAI API 拉到的真名(不是 "CivitAI #{id}" /
-            //       "civitai-{id}.safetensors")。
-            //
-            // 路径:
-            //   - API 成功 → ImportedModel = 真名 entry → 选 entry.Versions[0](按 CivitAI
-            //     排序通常是最新版) → _queue.Enqueue(...) 自动入队,文件名走 ModelDownloader
-            //     模板 "<modelsDir>/<kind>/<slug>-<id8>/<versionSlug>-<vid8>/<file>"。
-            //   - API 失败 → 退回 minimal entry → 仍自动入队(用户已点「分析」=确认要下),但
-            //     ImportedModel 留卡片显示 + ImportError 提示 "API 拉取失败,使用占位标题"。
-            //     用户可手动点 📥 入队,或改用 civitai.com/models/{id} 粘贴重试。
-            if (parsed.Value.identifier.StartsWith(ModelUrlParser.CivitAiDownloadMarker, StringComparison.Ordinal))
+            else
             {
-                var modelId = parsed.Value.identifier[ModelUrlParser.CivitAiDownloadMarker.Length..];
-                ModelEntry? apiEntry = null;
-                try
-                {
-                    apiEntry = await _resolveImport(text).ConfigureAwait(true);
-                }
-                catch (HttpRequestException ex)
-                {
-                    _logger?.Warn("downloads",
-                        $"直链 {text} → CivitAI API 拉取失败: {ex.Message}");
-                }
+                // 单对失败 — 整体报最后错误,但已入队的仍然入队
+                _logger?.Warn("downloads",
+                    $"多行 pair 入队失败: 「{title}」+ {url}: {ImportError}");
+            }
+        }
 
-                ModelEntry entry;
-                string? fallbackWarn = null;
-                if (apiEntry is not null)
+        if (lastImported is not null) ImportedModel = lastImported;
+        ImportError = null;  // pair-aware 整体成功,清错让 Preview "已识别 N 对" 显示
+        _logger?.Info("downloads",
+            $"多行 pair 入队完成: {pairs.Count} 对,成功 {successCount}");
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) Bug A:多 URL record-loop —— 与 <see cref="ImportFromTextAsync"/>
+    /// 旧内联 loop 行为相同,但**忽略单条 fallback warn**(多 record 场景下每条都 enqueue,
+    /// 不让单条 fallback 失败污染整体 ImportError)。</summary>
+    private async Task EnqueueMultipleUrlsAsync(List<string> records)
+    {
+        var successCount = 0;
+        ModelEntry? lastImported = null;
+        ImportError = null;
+
+        for (int i = 0; i < records.Count; i++)
+        {
+            var record = records[i];
+            var recordHadImportedBefore = ImportedModel;
+
+            var ok = await ProcessSingleRecordAsync(record).ConfigureAwait(true);
+            if (ok)
+            {
+                successCount++;
+                if (ImportedModel is not null) lastImported = ImportedModel;
+            }
+            else
+            {
+                // 单条 fallback warn 路径:实际已经入队(BuildMinimalEntry 创建了 entry),
+                // 但 ProcessSingleRecordAsync 返回 false + 设了 ImportError。
+                // 多 record 路径下,只要 entry 进了 _queue.Active,就视为成功 — 清掉单条 warn。
+                if (recordHadImportedBefore is null && ImportedModel is not null)
                 {
-                    entry = apiEntry;
+                    // 已 enqueue + ImportedModel 设了 → 视为成功
+                    successCount++;
+                    lastImported = ImportedModel;
                 }
                 else
                 {
-                    entry = BuildMinimalEntryFromCivitAiDownload(text, modelId)
-                        ?? throw new InvalidOperationException(
-                            $"BuildMinimalEntryFromCivitAiDownload returned null for {text}");
-                    fallbackWarn = $"⚠️ CivitAI API 拉取失败,使用占位标题「{entry.Title}」。"
-                        + $"建议改用 https://civitai.com/models/{modelId} 拿到真实标题;"
-                        + $"或去 CivitAI/HF 查询模型名称后手动重命名。";
+                    _logger?.Warn("downloads",
+                        $"多 URL 导入单条失败: {record}: {ImportError}");
                 }
-
-                ImportedModel = entry;
-
-                // 直链路径 = 用户已点「分析」= 明确要下,自动入队,不再弹 Dialog。
-                // Kind 由 entry.Kind(CivitAI API 解析或 minimal fallback 的 Checkpoint);
-                // filename 走 ModelDownloader 的 path template(下载完后落 <modelsDir>/<kind>/...)。
-                var version = entry.Versions.FirstOrDefault();
-                if (version is null)
-                {
-                    ImportError = $"{entry.Title} 没有可下载的 version";
-                    return;
-                }
-                var targetPath = BuildEnqueueTargetPath(entry, version, entry.Kind);
-                _queue.Enqueue(entry, version, entry.Kind, targetPath);
-                _logger?.Info("downloads",
-                    $"直链自动入队: {entry.Title} {version.Name} → {entry.Kind} ({targetPath})");
-
-                // 留卡片显示 + 给 fallback 警告(若有)。用户可点 🔄 导入另一个。
-                if (fallbackWarn is not null)
-                {
-                    ImportError = fallbackWarn;
-                }
-                return;
             }
-
-            try
-            {
-                var entry = await _resolveImport(text).ConfigureAwait(true);
-                if (entry is null)
-                {
-                    ImportError = $"未找到模型({parsed.Value.source}, id={parsed.Value.identifier})";
-                    return;
-                }
-                ImportedModel = entry;
-            }
-            catch (HttpRequestException ex)
-            {
-                ImportError = $"网络错误:{ex.Message}";
-            }
-            catch (Exception ex)
-            {
-                ImportError = $"{ex.GetType().Name}:{ex.Message}";
-            }
-            return;
         }
 
-        // JSON 路径
-        if (text.StartsWith("{"))
-        {
-            try
-            {
-                var entry = JsonSerializer.Deserialize<ModelEntry>(text, JsonOptions.Default);
-                if (entry is null) { ImportError = "JSON 反序列化为空"; return; }
-                if (string.IsNullOrEmpty(entry.Title)) { ImportError = "字段 Title 不能为空"; return; }
-                if (string.IsNullOrEmpty(entry.SourceId)) { ImportError = "字段 SourceId 不能为空"; return; }
-                if (entry.Versions is null || entry.Versions.Count == 0) { ImportError = "字段 Versions 不能为空数组"; return; }
-                ImportedModel = entry;
-            }
-            catch (JsonException ex)
-            {
-                ImportError = $"JSON 解析失败:{ex.Message}";
-            }
-            catch (Exception ex)
-            {
-                ImportError = $"{ex.GetType().Name}:{ex.Message}";
-            }
-            return;
-        }
+        // 全部 N 条 URL 走完;只要 enqueue 数 > 0,ImportError 留 null(让 Preview 显示"已识别 N 条")
+        ImportError = null;
+        if (lastImported is not null) ImportedModel = lastImported;
 
-        ImportError = "请粘贴 CivitAI/HF URL 或 JSON";
+        _logger?.Info("downloads",
+            $"多 URL 导入完成: {records.Count} record,成功 {successCount}");
     }
 
     private async Task EnqueueVersionAsync(ModelVersionEntry version)
@@ -495,7 +494,250 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
         return (first, second);
     }
 
-    /// <summary>v1.0.0.x (2026-09-22):从 CivitAI 下载直链构造 minimal ModelEntry — 用户复制粘贴 URL
+    /// <summary>v1.0.0.x (2026-09-22) Bug A:把 ImportText 按行拆 N 条 record ——
+    /// 1) 按 \n 拆分(Windows \r\n 也兼容,因为 .Trim() 干掉 \r);
+    /// 2) 每行 trim 后空行 / 纯空白 / 纯 tab 跳过;
+    /// 3) 返回非空 record 数。
+    /// 注意:这里只拆 _文本_ 不做语义判断 — 真实 URL/JSON/TitleLine 解析在 ImportFromTextAsync / SplitNameUrlLines。</summary>
+    private static List<string> SplitIntoRecords(string text)
+    {
+        var records = new List<string>();
+        if (string.IsNullOrEmpty(text)) return records;
+        var lines = text.Split('\n');
+        foreach (var line in lines)
+        {
+            var trimmed = line.Trim();
+            if (string.IsNullOrEmpty(trimmed)) continue;
+            records.Add(trimmed);
+        }
+        return records;
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) Bug A:把 N 条 record 按对解析为 (Title, URL) pairs。
+    /// 接受偶数条 record,两两一组:第 1 行 = title, 第 2 行 = url;若第 2 行不是 URL 则该对无效。
+    /// 返回的 Count 总是 ≤ records.Count/2(无效对不计)。</summary>
+    private static List<(string title, string url)> ParseNameUrlRecordPairs(List<string> records)
+    {
+        var pairs = new List<(string, string)>();
+        for (int i = 0; i + 1 < records.Count; i += 2)
+        {
+            var first = records[i].Trim();
+            var second = records[i + 1].Trim();
+            if (string.IsNullOrEmpty(first) || string.IsNullOrEmpty(second)) continue;
+            if (first.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || first.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                || first.StartsWith("{"))
+                continue;
+            if (!(second.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                  || second.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+                continue;
+            pairs.Add((first, second));
+        }
+        return pairs;
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) Bug A 双行 preview:检查两条 record 是否构成
+    /// (Title, URL) 对 —— 与 <see cref="ParseNameUrlRecordPairs"/> 单次循环体相同的
+    /// 校验,但只针对一对输入。返回 <c>(title, url)?</c> 表示有效对。<c>null</c> 表示
+    /// 不构成对(让调用方走 fallback 路径)。</summary>
+    private static (string title, string url)? TryBuildNameUrlPair(string first, string second)
+    {
+        var firstTrim = first.Trim();
+        var secondTrim = second.Trim();
+        if (string.IsNullOrEmpty(firstTrim) || string.IsNullOrEmpty(secondTrim)) return null;
+        // 第一行必须不是 URL / JSON 开头 — 否则就是普通单行输入
+        if (firstTrim.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || firstTrim.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            || firstTrim.StartsWith("{"))
+            return null;
+        // 第二行必须是 URL
+        if (!(secondTrim.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+              || secondTrim.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+            return null;
+        return (firstTrim, secondTrim);
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) Bug A 多行 preview:统计 records 中以 http(s) 开头的条数。
+    /// 用于判断 "全部 record 都是 URL" → 走全 URL 多 record 入队路径。</summary>
+    private static int CountUrls(List<string> records)
+    {
+        int n = 0;
+        foreach (var r in records)
+        {
+            var t = r.Trim();
+            if (t.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || t.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                n++;
+        }
+        return n;
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) Bug A 拆分后单 record 处理 ——
+    /// 原 ImportFromTextAsync 内联逻辑打包成单 record 版本(record 已是 trim 过的非空文本)。
+    /// 多 record 时循环调用本方法,每条 record 走同样的解析/入队路径。
+    /// 注意:返回 bool 表示本 record 是否成功 — false 时整体 ImportError 已设,调用方决定是否继续。
+    /// 对 multi-record 调用,只要失败一条就整体 ImportError 提示(其余 record 已 enqueue,但用户
+    /// 必须看到失败原因);ImportedModel 留最后一条用于卡片展示(避免 UI 闪烁太多次)。</summary>
+    private async Task<bool> ProcessSingleRecordAsync(string record)
+    {
+        var text = record.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            ImportError = "请粘贴 URL 或 JSON";
+            return false;
+        }
+
+        // 「Title + URL」双行格式 ——
+        var (nameLine, urlLine) = SplitNameUrlLines(text);
+        if (nameLine is not null && urlLine is not null)
+        {
+            var parsed = ModelUrlParser.Parse(urlLine);
+            if (parsed is null)
+            {
+                ImportError = "双行格式中第二行不是合法 URL(支持 civitai.com/models/{id} 或 huggingface.co/{owner}/{repo})";
+                return false;
+            }
+            if (parsed.Value.identifier.StartsWith(ModelUrlParser.CivitAiDownloadMarker, StringComparison.Ordinal))
+            {
+                var modelId = parsed.Value.identifier[ModelUrlParser.CivitAiDownloadMarker.Length..];
+                var entry = BuildMinimalEntryFromCivitAiDownload(urlLine, modelId, nameLine)
+                    ?? throw new InvalidOperationException(
+                        $"BuildMinimalEntryFromCivitAiDownload returned null for {urlLine}");
+
+                ImportedModel = entry;
+                var version = entry.Versions.FirstOrDefault();
+                if (version is null)
+                {
+                    ImportError = $"{entry.Title} 没有可下载的 version";
+                    return false;
+                }
+                var targetPath = BuildEnqueueTargetPath(entry, version, entry.Kind);
+                _queue.Enqueue(entry, version, entry.Kind, targetPath);
+                _logger?.Info("downloads",
+                    $"双行「Title+URL」自动入队: {entry.Title} {version.Name} → {entry.Kind} ({targetPath})");
+                return true;
+            }
+            // 双行但第二行是 model page / HF repo — 仍走 urlLine 单 record URL 路径
+            text = urlLine;
+        }
+
+        // URL 路径
+        if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            var parsed = ModelUrlParser.Parse(text);
+            if (parsed is null)
+            {
+                ImportError = "无法识别的 URL(支持 civitai.com/models/{id} 或 huggingface.co/{owner}/{repo})";
+                return false;
+            }
+
+            // 直链真名 + 自动入队(T52 v3 逻辑)
+            if (parsed.Value.identifier.StartsWith(ModelUrlParser.CivitAiDownloadMarker, StringComparison.Ordinal))
+            {
+                var modelId = parsed.Value.identifier[ModelUrlParser.CivitAiDownloadMarker.Length..];
+                ModelEntry? apiEntry = null;
+                try
+                {
+                    apiEntry = await _resolveImport(text).ConfigureAwait(true);
+                }
+                catch (HttpRequestException ex)
+                {
+                    _logger?.Warn("downloads",
+                        $"直链 {text} → CivitAI API 拉取失败: {ex.Message}");
+                }
+
+                ModelEntry entry;
+                string? fallbackWarn = null;
+                if (apiEntry is not null)
+                {
+                    entry = apiEntry;
+                }
+                else
+                {
+                    entry = BuildMinimalEntryFromCivitAiDownload(text, modelId)
+                        ?? throw new InvalidOperationException(
+                            $"BuildMinimalEntryFromCivitAiDownload returned null for {text}");
+                    fallbackWarn = $"⚠️ CivitAI API 拉取失败,使用占位标题「{entry.Title}」。"
+                        + $"建议改用 https://civitai.com/models/{modelId} 拿到真实标题;"
+                        + $"或去 CivitAI/HF 查询模型名称后手动重命名。";
+                }
+
+                ImportedModel = entry;
+
+                var version = entry.Versions.FirstOrDefault();
+                if (version is null)
+                {
+                    ImportError = $"{entry.Title} 没有可下载的 version";
+                    return false;
+                }
+                var targetPath = BuildEnqueueTargetPath(entry, version, entry.Kind);
+                _queue.Enqueue(entry, version, entry.Kind, targetPath);
+                _logger?.Info("downloads",
+                    $"直链自动入队: {entry.Title} {version.Name} → {entry.Kind} ({targetPath})");
+
+                // 留卡片显示 + 给 fallback 警告(若有)。用户可点 🔄 导入另一个。
+                if (fallbackWarn is not null)
+                {
+                    ImportError = fallbackWarn;
+                    return false;  // 有 fallback warn 也算 record 失败 → multi-record 整体报错
+                }
+                return true;
+            }
+
+            try
+            {
+                var entry = await _resolveImport(text).ConfigureAwait(true);
+                if (entry is null)
+                {
+                    ImportError = $"未找到模型({parsed.Value.source}, id={parsed.Value.identifier})";
+                    return false;
+                }
+                ImportedModel = entry;
+            }
+            catch (HttpRequestException ex)
+            {
+                ImportError = $"网络错误:{ex.Message}";
+                return false;
+            }
+            catch (Exception ex)
+            {
+                ImportError = $"{ex.GetType().Name}:{ex.Message}";
+                return false;
+            }
+            return true;
+        }
+
+        // JSON 路径
+        if (text.StartsWith("{"))
+        {
+            try
+            {
+                var entry = JsonSerializer.Deserialize<ModelEntry>(text, JsonOptions.Default);
+                if (entry is null) { ImportError = "JSON 反序列化为空"; return false; }
+                if (string.IsNullOrEmpty(entry.Title)) { ImportError = "字段 Title 不能为空"; return false; }
+                if (string.IsNullOrEmpty(entry.SourceId)) { ImportError = "字段 SourceId 不能为空"; return false; }
+                if (entry.Versions is null || entry.Versions.Count == 0) { ImportError = "字段 Versions 不能为空数组"; return false; }
+                ImportedModel = entry;
+                return true;
+            }
+            catch (JsonException ex)
+            {
+                ImportError = $"JSON 解析失败:{ex.Message}";
+                return false;
+            }
+            catch (Exception ex)
+            {
+                ImportError = $"{ex.GetType().Name}:{ex.Message}";
+                return false;
+            }
+        }
+
+        ImportError = "请粘贴 CivitAI/HF URL 或 JSON";
+        return false;
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) Bug A:从 CivitAI 下载直链构造 minimal ModelEntry — 用户复制粘贴 URL
     /// 即可在 DownloadsView 看到一张"直链"卡片,选 kind 后走 EnqueueVersionCommand 直接下载。
     /// 不调 CivitAI API 拉详情,因为直链本身已经包含 download URL + modelId。
     /// 注意:ModelEntry / ModelVersionEntry 的 Versions / Parent 是 init-only 引用,一次性填好

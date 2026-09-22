@@ -394,6 +394,135 @@ public class DownloadsViewModelTests
         Assert.Contains("12345", vm.ImportPreview);
     }
 
+    // ===== v1.0.0.x (2026-09-22) Bug A 多行粘贴修复 ——
+    // 用户原话"模型下载这里不对,我们是多行,当前只能保留一行,所以下载是错误的"。
+    // 根因:DownloadsView.xaml:103 <TextBox> 缺 AcceptsReturn="True",WPF 默认单行 paste 静默截断。
+    // 即使 XAML 已修,VM 也必须把 ImportText 拆 N 条 record → 每条入队,而不是只走第一条。
+    // 覆盖:N=1 URL 直链(回归)、N=2 (Title\nURL)、N=4 两对 (Title\nURL)、N=3 纯 URL、空行 trim。
+    // =====
+
+    /// <summary>N=3 纯 URL 直链 → 3 条全部入队(无 TitleLine 头)。</summary>
+    [Fact]
+    public async Task MultiLinePaste_ThreeDirectLinks_EnqueuesThree()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;  // 直链 fallback 走 BuildMinimalEntryFromCivitAiDownload,不调 API
+
+        vm.ImportText =
+            "https://civitai.com/api/download/models/111\n" +
+            "https://civitai.com/api/download/models/222\n" +
+            "https://civitai.com/api/download/models/333";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Equal(3, svc.Active.Count);
+        Assert.Equal("CivitAI #111", svc.Active[0].Title);
+        Assert.Equal("CivitAI #222", svc.Active[1].Title);
+        Assert.Equal("CivitAI #333", svc.Active[2].Title);
+        Assert.Null(vm.ImportError);  // 多行路径无 fallback warn(单条时才有)
+    }
+
+    /// <summary>N=4 双行对(Title\nURL ×2)→ 2 条入队,Title 走 TitleLine,跳过 CivitAI API。</summary>
+    [Fact]
+    public async Task MultiLinePaste_TwoTitleUrlPairs_EnqueuesTwoWithTitleLine()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;  // 双行路径不应调 API
+
+        vm.ImportText =
+            "ModelA\nhttps://civitai.com/api/download/models/111\n" +
+            "ModelB\nhttps://civitai.com/api/download/models/222";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, svc.Active.Count);
+        Assert.Equal("ModelA", svc.Active[0].Title);
+        Assert.Equal("ModelB", svc.Active[1].Title);
+        Assert.Equal(0, sink.ResolveCallCount);  // 双行路径完全跳过 API
+    }
+
+    /// <summary>N=6 (Title\nURL ×3)→ 3 条入队。</summary>
+    [Fact]
+    public async Task MultiLinePaste_ThreeTitleUrlPairs_EnqueuesThree()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;
+
+        vm.ImportText =
+            "M1\nhttps://civitai.com/api/download/models/1\n" +
+            "M2\nhttps://civitai.com/api/download/models/2\n" +
+            "M3\nhttps://civitai.com/api/download/models/3";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Equal(3, svc.Active.Count);
+        Assert.Equal("M1", svc.Active[0].Title);
+        Assert.Equal("M2", svc.Active[1].Title);
+        Assert.Equal("M3", svc.Active[2].Title);
+    }
+
+    /// <summary>含空行 / 纯空白行 → 自动跳过,不计入 record 数。</summary>
+    [Fact]
+    public async Task MultiLinePaste_BlankLinesSkipped()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;
+
+        vm.ImportText =
+            "\n" +
+            "https://civitai.com/api/download/models/111\n" +
+            "   \n" +  // 纯空白
+            "https://civitai.com/api/download/models/222\n" +
+            "\t\n";  // tab + newline
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, svc.Active.Count);
+        Assert.Equal("CivitAI #111", svc.Active[0].Title);
+        Assert.Equal("CivitAI #222", svc.Active[1].Title);
+    }
+
+    /// <summary>N≥2 时 ImportPreview 应显示"✅ 已识别 N 条记录"提示用户。</summary>
+    [Fact]
+    public void ImportText_MultiLine_PreviewShowsCountHint()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText =
+            "https://civitai.com/api/download/models/111\n" +
+            "https://civitai.com/api/download/models/222";
+
+        Assert.True(vm.HasImportPreview);
+        Assert.Contains("2 条", vm.ImportPreview);
+        Assert.Contains("记录", vm.ImportPreview);
+    }
+
+    /// <summary>N=1 单条时 ImportPreview 维持现状文案(不显示"多条"提示)。</summary>
+    [Fact]
+    public void ImportText_SingleLine_PreviewDoesNotShowCountHint()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "https://civitai.com/api/download/models/111";
+
+        Assert.True(vm.HasImportPreview);
+        Assert.DoesNotContain("多条", vm.ImportPreview);
+        Assert.DoesNotContain("条记录", vm.ImportPreview);
+    }
+
+    /// <summary>3 行但第二行不是 URL → 进 N=1 双行分支检查失败 → 回退 N=1 整体报错(单 record URL 通过 / 整体报错二选一)。
+    /// 这里按当前设计:N=3 中第二行不是 URL,整体识别为非 URL/JSON,报错 ImportError 不入队。</summary>
+    [Fact]
+    public async Task MultiLinePaste_OneBadLineInMiddle_NoEnqueue()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;
+
+        vm.ImportText =
+            "https://civitai.com/api/download/models/111\n" +
+            "not a url\n" +
+            "https://civitai.com/api/download/models/222";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        // 整体无法识别 → 0 条,ImportError 提示用户
+        Assert.Empty(svc.Active);
+        Assert.NotNull(vm.ImportError);
+    }
+
     private class RecordingSink
     {
         public int ResolveCallCount;

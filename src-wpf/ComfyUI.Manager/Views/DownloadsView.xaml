@@ -100,7 +100,11 @@
                             Command="{Binding AnalyzeImportTextCommand}"
                             ToolTip="解析左侧文本:URL → 拉模型详情;JSON → 反序列化;直链 → 直接入队"
                             Style="{StaticResource MaterialButton}" Margin="8,0,0,0" />
-                    <TextBox Text="{Binding ImportText, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBox Text="{Binding ImportText, UpdateSourceTrigger=PropertyChanged}"
+                             AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto"
+                             MinHeight="60" MaxHeight="160"
+                             ToolTip="支持多行粘贴:每行一个 URL(或「标题+URL」双行)。空行会自动跳过。" />
                 </DockPanel>
                 <!-- v1.0.0.x (2026-09-22):解析预览条 — 用户粘贴瞬间显示「分析」会做什么,
                      让他们在按按钮前先看到路径。HasImportPreview 控制整条可见性。 -->
