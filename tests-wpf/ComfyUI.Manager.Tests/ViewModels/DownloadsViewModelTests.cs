@@ -730,6 +730,136 @@ public class DownloadsViewModelTests
         Assert.Equal("foo.safetensors", vm.ImportedModel.Versions[0].Files[0].Name);
     }
 
+    // ───────────── v1.0.0.x (2026-09-22) T52 v4:3 行粘贴格式(类型+名称+URL) ─────────────
+
+    /// <summary>用户「是否在复制的过程中 添加 类或者例如 lora 或者checkpoints 都放在
+    /// 复制的内容中,也就是三行,第一行类型 第二行名称 第三行就是下载的路径」。
+    /// 第 1 行类型(Lora)→ 第 2 行名称(MyLora)→ 第 3 行 URL → 0 次 API 调用,
+    /// Kind 直接用第 1 行(用户指定),入队后 svc.Active[0].Kind = LORA。</summary>
+    [Fact]
+    public async Task TripleLineFormat_LoraNameUrl_EnqueuesWithPreSetKind_NoApi()
+    {
+        var (svc, vm, sink) = Setup();
+        // 关键:3 行路径完全不走 API,Kind 由用户指定 → Sink.DialogResult 不应被用上,
+        // 但仍需避免 sink.ShowDialogAsync 抛 InvalidOperationException — 设置为 Enqueue 兜底。
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = "Lora\nMyLora\nhttps://huggingface.co/owner/repo/resolve/main/foo.safetensors";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, sink.ResolveCallCount);  // 3 行不调 API
+        Assert.Single(svc.Active);
+        Assert.Equal("MyLora", svc.Active[0].Title);
+        Assert.Equal(ModelKind.LORA, svc.Active[0].Kind);
+    }
+
+    /// <summary>3 行格式第 1 行大小写不敏感(用户写 "lora"/"LORA"/"Lora" 都应映射到 LORA)。</summary>
+    [Theory]
+    [InlineData("Lora", ModelKind.LORA)]
+    [InlineData("lora", ModelKind.LORA)]
+    [InlineData("LORA", ModelKind.LORA)]
+    [InlineData("Checkpoint", ModelKind.Checkpoint)]
+    [InlineData("checkpoint", ModelKind.Checkpoint)]
+    [InlineData("VAE", ModelKind.VAE)]
+    [InlineData("Controlnet", ModelKind.Controlnet)]
+    [InlineData("TextualInversion", ModelKind.TextualInversion)]
+    [InlineData("Upscaler", ModelKind.Upscaler)]
+    [InlineData("Hypernetwork", ModelKind.Hypernetwork)]
+    [InlineData("Diffusers", ModelKind.Diffusers)]
+    public async Task TripleLineFormat_TypeStringMapping_IsCaseInsensitive(string typeLine, ModelKind expected)
+    {
+        var (svc, vm, sink) = Setup();
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = $"{typeLine}\nName\nhttps://huggingface.co/owner/repo/resolve/main/foo.safetensors";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Single(svc.Active);
+        Assert.Equal(expected, svc.Active[0].Kind);
+    }
+
+    /// <summary>3 行格式 — KindToSubfolder 路径必须正确(影响下载文件存放位置)。
+    /// Lora → "loras",Checkpoint → "checkpoints"。</summary>
+    [Fact]
+    public async Task TripleLineFormat_KindDrivesSubfolder()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = "Lora\nMyLora\nhttps://huggingface.co/owner/repo/resolve/main/foo.safetensors";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Single(svc.Active);
+        // DownloadItem.TargetPath 形如 "<modelsDir>/loras/MyLora.safetensors"
+        Assert.NotNull(svc.Active[0].TargetPath);
+        Assert.Contains("loras", svc.Active[0].TargetPath!);
+        Assert.DoesNotContain("checkpoints", svc.Active[0].TargetPath!);
+    }
+
+    /// <summary>6 行 = 2 个 3-元组 — 都入队。</summary>
+    [Fact]
+    public async Task TripleLineFormat_TwoTriples_BothEnqueue()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = "Lora\nFirst\nhttps://huggingface.co/o1/r1/resolve/main/a.safetensors\n" +
+                        "Checkpoint\nSecond\nhttps://huggingface.co/o2/r2/resolve/main/b.safetensors";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, svc.Active.Count);
+        Assert.Equal("First", svc.Active[0].Title);
+        Assert.Equal(ModelKind.LORA, svc.Active[0].Kind);
+        Assert.Equal("Second", svc.Active[1].Title);
+        Assert.Equal(ModelKind.Checkpoint, svc.Active[1].Kind);
+    }
+
+    /// <summary>3 行格式 — 第 1 行是无效类型("Foo")→ 0 入队 + 设置 ImportError
+    /// (atomic-reject,不允许部分入队)。</summary>
+    [Fact]
+    public async Task TripleLineFormat_InvalidType_SetsImportError_NoEnqueue()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = "Foo\nName\nhttps://huggingface.co/o/r/resolve/main/foo.safetensors";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Empty(svc.Active);
+        Assert.NotNull(vm.ImportError);
+    }
+
+    /// <summary>3 行格式 — 第 3 行不是 URL(http 缺失)→ 不走 3 行路径,降级到其它分支
+    /// 或 ImportError(由 dispatcher 决定,但至少不应 silently 入队错位数据)。</summary>
+    [Fact]
+    public async Task TripleLineFormat_ThirdLineNotUrl_DoesNotEnqueue()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = "Lora\nMyName\nnot-a-url-just-text";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Empty(svc.Active);
+    }
+
+    /// <summary>Preview 对 3 行格式应显示 "✅ 已识别 3 行「类型+名称+URL」" + 各元组的解析摘要。
+    /// 让用户在按「分析」前先看到路径。</summary>
+    [Fact]
+    public void ImportText_TripleLineFormat_PreviewShowsFormatHint()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "Lora\nMyLora\nhttps://huggingface.co/o/r/resolve/main/foo.safetensors";
+
+        Assert.NotNull(vm.ImportPreview);
+        Assert.Contains("Lora", vm.ImportPreview!);
+        Assert.Contains("MyLora", vm.ImportPreview!);
+        // 含「3 行」或「类型」关键词
+        Assert.True(vm.ImportPreview!.Contains("3 行", System.StringComparison.Ordinal)
+                    || vm.ImportPreview.Contains("类型", System.StringComparison.Ordinal),
+                    $"Preview 应暗示 3 行格式,实际: {vm.ImportPreview}");
+    }
+
     /// <summary>ImportPreview 对单行 HF 直链应显示 "✅ HuggingFace 直链(...)" 文案,
     /// 与 HF repo 页面区分(后者走「拉取详情」)。</summary>
     [Fact]

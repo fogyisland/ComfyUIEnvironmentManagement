@@ -18,7 +18,8 @@
                     <ControlTemplate TargetType="TabItem">
                         <Border x:Name="Border" Background="{TemplateBinding Background}"
                                 BorderBrush="Transparent" BorderThickness="1" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" />
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              TextElement.Foreground="{TemplateBinding Foreground}" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsSelected" Value="True">
@@ -87,7 +88,7 @@
         <Border Grid.Row="0" Padding="12" Margin="0,0,0,16"
                 Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1" CornerRadius="6">
             <StackPanel>
-                <TextBlock Text="📥 粘贴 CivitAI / HuggingFace 模型 URL 或 Model JSON"
+                <TextBlock Text="📥 粘贴模型 URL / JSON / 类型+名称+URL 三行(每 3 行一条)"
                            FontWeight="Bold" Margin="0,0,0,8" />
                 <DockPanel>
                     <!-- v1.0.0.x (2026-09-22):拆分按钮 — 用户原话"右边是分析,或者是读入剪贴板"。
@@ -104,7 +105,7 @@
                              AcceptsReturn="True" TextWrapping="Wrap"
                              VerticalScrollBarVisibility="Auto"
                              MinHeight="60" MaxHeight="160"
-                             ToolTip="支持多行粘贴:每行一个 URL(或「标题+URL」双行)。空行会自动跳过。" />
+                             ToolTip="支持多行粘贴(每行一个 URL);也支持「类型+名称+URL」三行(每 3 行一条;类型:Lora / Checkpoint / VAE / Controlnet / TI / Upscaler / Hypernetwork);也支持「标题+URL」双行(每 2 行一条)。空行会自动跳过。" />
                 </DockPanel>
                 <!-- v1.0.0.x (2026-09-22):解析预览条 — 用户粘贴瞬间显示「分析」会做什么,
                      让他们在按按钮前先看到路径。HasImportPreview 控制整条可见性。 -->
@@ -161,13 +162,21 @@
                 </StackPanel>
             </Border>
 
-            <!-- Tab 队列 — v1.0.0.x (2026-09-22):(N) 计数从写死的 "(0)" 改为绑定
-                 ActiveCount/CompletedCount/FailedCount(CollectionChanged 已在 ctor 挂监听)。
-                 用 StringFormat= 直接生成字符串,保留 ControlTemplate 里
-                 ContentPresenter ContentSource=Header 的居中样式。 -->
+            <!-- Tab 队列 — v1.0.0.x (2026-09-22):每个 Tab 必须有显式 Label
+                 (中文"下载中/已完成/失败")+ 数字,空状态也不让用户误以为"counter 坏了"。
+                 0 → 隐藏括号数字;>0 → "下载中 (3)"。
+                 User feedback「必须要有标签 Label」+「三个 0 看不明白」。 -->
             <TabControl Grid.Row="1">
-                <TabItem Header="{Binding ActiveCount, StringFormat='📥 当前下载 ({0})', Mode=OneWay}"
-                         Style="{StaticResource DownloadsTabItemStyle}">
+                <TabItem Style="{StaticResource DownloadsTabItemStyle}">
+                    <TabItem.Header>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="📥 下载中" />
+                            <TextBlock Margin="4,0,0,0"
+                                       Visibility="{Binding ActiveCount, Converter={StaticResource ZeroCountToVisibility}, ConverterParameter=invert}">
+                                <Run Text="(" /><Run Text="{Binding ActiveCount, Mode=OneWay}" /><Run Text=")" />
+                            </TextBlock>
+                        </StackPanel>
+                    </TabItem.Header>
                     <Grid>
                         <TextBlock Text="无正在进行的下载" HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Visibility="{Binding ActiveCount, Converter={StaticResource ZeroCountToVisibility}, ConverterParameter=invert}" />
@@ -175,8 +184,16 @@
                                       Visibility="{Binding ActiveCount, Converter={StaticResource ZeroCountToVisibility}}" />
                     </Grid>
                 </TabItem>
-                <TabItem Header="{Binding CompletedCount, StringFormat='✅ 已完成 ({0})', Mode=OneWay}"
-                         Style="{StaticResource DownloadsTabItemStyle}">
+                <TabItem Style="{StaticResource DownloadsTabItemStyle}">
+                    <TabItem.Header>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="✅ 已完成" />
+                            <TextBlock Margin="4,0,0,0"
+                                       Visibility="{Binding CompletedCount, Converter={StaticResource ZeroCountToVisibility}, ConverterParameter=invert}">
+                                <Run Text="(" /><Run Text="{Binding CompletedCount, Mode=OneWay}" /><Run Text=")" />
+                            </TextBlock>
+                        </StackPanel>
+                    </TabItem.Header>
                     <Grid>
                         <TextBlock Text="暂无已完成下载" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         <ItemsControl ItemsSource="{Binding Completed}">
@@ -201,8 +218,16 @@
                         </ItemsControl>
                     </Grid>
                 </TabItem>
-                <TabItem Header="{Binding FailedCount, StringFormat='❌ 失败 ({0})', Mode=OneWay}"
-                         Style="{StaticResource DownloadsTabItemStyle}">
+                <TabItem Style="{StaticResource DownloadsTabItemStyle}">
+                    <TabItem.Header>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="❌ 失败" />
+                            <TextBlock Margin="4,0,0,0"
+                                       Visibility="{Binding FailedCount, Converter={StaticResource ZeroCountToVisibility}, ConverterParameter=invert}">
+                                <Run Text="(" /><Run Text="{Binding FailedCount, Mode=OneWay}" /><Run Text=")" />
+                            </TextBlock>
+                        </StackPanel>
+                    </TabItem.Header>
                     <Grid>
                         <TextBlock Text="暂无失败下载" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         <ItemsControl ItemsSource="{Binding Failed}">

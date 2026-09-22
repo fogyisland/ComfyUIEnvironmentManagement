@@ -176,6 +176,32 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
         // 真实解析逻辑仍在 ImportFromTextAsync — 这里只是 preview。
         var records = SplitIntoRecords(_importText);
 
+        // === 3 行(类型+名称+URL)预览 ——
+        // v1.0.0.x (2026-09-22):用户原话「是否在复制的过程中 添加 类或者例如 lora 或者
+        // checkpoints 都放在复制的内容中,也就是三行,第一行类型 第二行名称 第三行就是下载的路径」。
+        // 优先级:_必须_先于 2-pair 分支,因为 6 行 = 2 个 3-元组,优先级不抢先会误走 pair 路径。
+        // 1) N==3 单 3-元组,或 2) N%3==0 且全部 valid triples → 显示摘要
+        if (records.Count == 3 || (records.Count >= 3 && records.Count % 3 == 0))
+        {
+            var triples = ParseTypeNameUrlRecordTriples(records);
+            if (triples.Count * 3 == records.Count && triples.Count > 0)
+            {
+                var first = triples[0];
+                var firstKindName = MapKindToUserFriendlyName(first.kind);
+                if (triples.Count == 1)
+                {
+                    ImportPreview = $"✅ 已识别 3 行「类型+名称+URL」 — 类型「{firstKindName}」/名称「{first.name}」/URL「{first.url}」 — 「分析」将直接入队";
+                }
+                else
+                {
+                    ImportPreview = $"✅ 已识别 {records.Count} 行 = {triples.Count} 条「类型+名称+URL」记录(共 {triples.Count} 种类型) — 「分析」将全部入队";
+                }
+                return;
+            }
+            // 形似 3-元组但有无效行(line1 不是有效类型/line3 不是 URL)→ 落到下层 2-pair / multi-line 判断
+            // (避免误吞,atomic-reject 由 ImportFromTextAsync 兜底)
+        }
+
         // === 双行 (Title\nURL) 预览 — 优先级最高,即使 N==2 也要先尝试 ===
         if (records.Count == 2)
         {
@@ -318,6 +344,24 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
             return;
         }
 
+        // === N≥3 且 N%3 == 0 → 3-元组(类型+名称+URL) 解析 ——
+        // v1.0.0.x (2026-09-22) T52 v4:用户「是否在复制的过程中 添加 类或者例如 lora
+        // 或者checkpoints 都放在复制的内容中,也就是三行,第一行类型 第二行名称 第三行就是
+        // 下载的路径」。必须 _先于_ pair-aware 分支,因为 6 行 = 2 个 3-元组(也会被 pair-aware
+        // 误识别成 3 个「标题+URL」对)。
+        // atomic reject:形似 3-元组但中间有一行非法 → 0 入队,让用户知道哪行错了。
+        if (records.Count >= 3 && records.Count % 3 == 0)
+        {
+            var triples = ParseTypeNameUrlRecordTriples(records);
+            if (triples.Count * 3 == records.Count && triples.Count > 0)
+            {
+                EnqueueTypeNameUrlGroupsAsync(triples);
+                return;
+            }
+            // 形似 3-元组(行数整除 3)但有空行 / 无效行 → 不落到 pair / multi-URL 分支,
+            // 直接报 atomic reject。后续 pair/multi-URL 分支在非整除 3 时再尝试。
+        }
+
         // === N≥2 → 先尝试 pair-aware 解析 ===
         // 1) 全部 record 都是 valid (Title\nURL) pairs → 跳过 API,每对直接入队
         var pairs = ParseNameUrlRecordPairs(records);
@@ -338,8 +382,9 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
         // 3) 含坏行 / 混合格式 → 0 入队 + ImportError 报错(atomic reject)
         // 不能让「not a url」混入正常 URL 列表 — 用户期望整批要么都成功要么都不动。
         ImportError =
-            $"多行粘贴含不可识别内容:共 {records.Count} 行,但既非完整「标题+URL」对也非纯 URL 行。" +
-            $"请检查格式(每行一个 URL,或「标题(每行2个)\nURL」)。";
+            $"多行粘贴含不可识别内容:共 {records.Count} 行,但既非完整「类型+名称+URL」三元组(每 3 行)," +
+            $"也非「标题+URL」对(每 2 行),也非纯 URL 行。" +
+            $"请检查格式。";
         _logger?.Warn("downloads",
             $"多行导入被原子拒绝: {records.Count} 行(含 {pairs.Count} 个有效对 + {urlCount} 个 URL + {records.Count - pairs.Count * 2 - urlCount} 行不可识别)");
     }
@@ -423,6 +468,121 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
 
         _logger?.Info("downloads",
             $"多 URL 导入完成: {records.Count} record,成功 {successCount}");
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) T52 v4:3 元组(类型+名称+URL) 入队循环 ——
+    /// 用户在粘贴文本里已经指定 <see cref="ModelKind"/>,无需走 Dialog(default 已是
+    /// user-selected)。直接按 (kind, name, url) 三元组构造 entry + 入队。
+    /// 解析优先级:
+    ///   1) HF resolve/blob/tree 直链 → <see cref="ModelUrlParser.ParseHuggingFaceDownload"/> →
+    ///      <see cref="BuildMinimalEntryFromHuggingFaceFile"/> 用 kindHint=用户 Kind
+    ///   2) CivitAI /api/download/models/{id} 直链 → <see cref="BuildMinimalEntryFromCivitAiDownload"/>
+    ///      用 kindHint=用户 Kind + overrideTitle=name
+    ///   3) 其它 URL → 跳过(single record 路径会单独走 — 3 元组场景罕见有 HF page URL,
+    ///      用户应先确认 type 再走)
+    /// 失败单条 → 记录 logger 但不中断 batch(其它三元组仍入队)。
+    /// 与 <see cref="EnqueuePairsAsync"/>/<see cref="EnqueueMultipleUrlsAsync"/> 不同:
+    /// 3 元组 _不_ 弹 Dialog,因为 user-selected Kind 已是 intent。
+    /// </summary>
+    private void EnqueueTypeNameUrlGroupsAsync(List<(ModelKind kind, string name, string url)> triples)
+    {
+        var successCount = 0;
+        ModelEntry? lastImported = null;
+        ImportError = null;
+
+        foreach (var (kind, name, url) in triples)
+        {
+            try
+            {
+                ModelEntry? entry = null;
+                ModelVersionEntry? version = null;
+
+                // 1) HF resolve/blob/tree 直链
+                var hfDl = ModelUrlParser.ParseHuggingFaceDownload(url);
+                if (hfDl is not null)
+                {
+                    entry = BuildMinimalEntryFromHuggingFaceFile(
+                        url, hfDl.RepoId, hfDl.FilePath,
+                        overrideTitle: name, kindHint: kind);
+                    if (entry is null)
+                    {
+                        _logger?.Warn("downloads", $"3 元组 HF 直链解析失败: {url}");
+                        continue;
+                    }
+                    version = entry.Versions.FirstOrDefault();
+                }
+                else
+                {
+                    // 2) CivitAI /api/download/models/{id} 直链
+                    var parsed = ModelUrlParser.Parse(url);
+                    if (parsed is null)
+                    {
+                        _logger?.Warn("downloads", $"3 元组 URL 不被识别: {url}");
+                        continue;
+                    }
+                    if (parsed.Value.identifier.StartsWith(
+                            ModelUrlParser.CivitAiDownloadMarker, StringComparison.Ordinal))
+                    {
+                        var modelId = parsed.Value.identifier[ModelUrlParser.CivitAiDownloadMarker.Length..];
+                        entry = BuildMinimalEntryFromCivitAiDownload(
+                            url, modelId,
+                            overrideTitle: name,
+                            kindHint: kind);
+                        if (entry is null)
+                        {
+                            _logger?.Warn("downloads", $"3 元组 CivitAI 直链构造失败: {url}");
+                            continue;
+                        }
+                        version = entry.Versions.FirstOrDefault();
+                    }
+                    else
+                    {
+                        // model page / HF repo → 需要 API 拉详情;3 元组场景通常不期望走这条,
+                        // logger warn 跳过(用户能用「Type + Name + HF直链URL」格式)
+                        _logger?.Warn("downloads",
+                            $"3 元组 URL 既不是 HF 直链也不是 CivitAI 直链,跳过: {url}");
+                        continue;
+                    }
+                }
+
+                if (entry is null || version is null)
+                {
+                    _logger?.Warn("downloads", $"3 元组无 entry/version: {name} {url}");
+                    continue;
+                }
+
+                ImportedModel = entry;
+                var targetPath = BuildEnqueueTargetPath(entry, version, kind);
+                _queue.Enqueue(entry, version, kind, targetPath);
+                successCount++;
+                lastImported = entry;
+                _logger?.Info("downloads",
+                    $"3 元组入队成功: type={kind} name=\"{name}\" → {targetPath}");
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn("downloads",
+                    $"3 元组入队失败: type={kind} name=\"{name}\" url={url}: {ex.Message}");
+            }
+        }
+
+        if (successCount == 0)
+        {
+            ImportError =
+                $"3 元组(类型+名称+URL)共 {triples.Count} 条,但全部入队失败。" +
+                $"请检查 URL 必须是 HuggingFace resolve/blob/tree 直链或 CivitAI /api/download/models/{{id}} 直链。";
+        }
+        else if (successCount < triples.Count)
+        {
+            // 部分成功 — 留 ImportedModel 让用户看到成功的最后一条;
+            // ImportError 仍清 null(只要有成功,UI 不阻塞)。
+            _logger?.Warn("downloads",
+                $"3 元组部分入队: 共 {triples.Count} 条,成功 {successCount}");
+        }
+        if (lastImported is not null) ImportedModel = lastImported;
+
+        _logger?.Info("downloads",
+            $"3 元组导入完成: 共 {triples.Count} 条,成功 {successCount}");
     }
 
     private async Task EnqueueVersionAsync(ModelVersionEntry version)
@@ -606,6 +766,82 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
                 n++;
         }
         return n;
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) T52 v4:用户原话「是否在复制的过程中 添加 类或者例如 lora 或者
+    /// checkpoints 都放在复制的内容中,也就是三行,第一行类型 第二行名称 第三行就是下载的路径」。
+    /// 把粘贴文本第一行(类型) 映射到 <see cref="ModelKind"/>。大小写不敏感、空白 trim。
+    /// 常见复数 / 别名都接受(如 "loras"/"checkpoints"/"model"/"embedding"/"ti")。
+    /// 返回 <c>null</c> 表示该字符串不是合法类型名 — 上层走 fallback 路径。</summary>
+    private static ModelKind? MapTypeStringToKind(string? typeStr)
+    {
+        if (string.IsNullOrWhiteSpace(typeStr)) return null;
+        var t = typeStr.Trim().ToLowerInvariant();
+        return t switch
+        {
+            "lora" or "loras" => ModelKind.LORA,
+            "checkpoint" or "checkpoints" or "model" or "models" => ModelKind.Checkpoint,
+            "vae" => ModelKind.VAE,
+            "controlnet" or "control_net" or "control" => ModelKind.Controlnet,
+            "textualinversion" or "ti" or "embedding" or "embeddings" => ModelKind.TextualInversion,
+            "upscaler" or "upscale" or "upscale_models" => ModelKind.Upscaler,
+            "hypernetwork" or "hypernetworks" => ModelKind.Hypernetwork,
+            "diffusers" => ModelKind.Diffusers,
+            _ => null,
+        };
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) T52 v4:把 ModelKind 翻译成用户友好中文标签用于 ImportPreview
+    /// (「Lora」「Checkpoint」等)。避免直接显示 "LORA"/"VAE" 等 enum 名让用户看不懂。</summary>
+    private static string MapKindToUserFriendlyName(ModelKind kind) => kind switch
+    {
+        ModelKind.LORA => "Lora",
+        ModelKind.Checkpoint => "Checkpoint",
+        ModelKind.VAE => "VAE",
+        ModelKind.Controlnet => "Controlnet",
+        ModelKind.TextualInversion => "TextualInversion",
+        ModelKind.Upscaler => "Upscaler",
+        ModelKind.Hypernetwork => "Hypernetwork",
+        ModelKind.Diffusers => "Diffusers",
+        _ => kind.ToString(),
+    };
+
+    /// <summary>v1.0.0.x (2026-09-22) T52 v4:解析一行 (类型 + 名称 + URL) 三元组 ——
+    /// 1) 第一行必须能映射到 <see cref="ModelKind"/>(<see cref="MapTypeStringToKind"/> 返非 null)
+    /// 2) 第二行 trim 后非空
+    /// 3) 第三行必须以 http(s):// 开头
+    /// 全部满足返回 <c>(kind, name, url)</c>;任意一条不满足返回 <c>null</c>。
+    /// 用于 <see cref="ParseTypeNameUrlRecordTriples"/> 单组校验。</summary>
+    private static (ModelKind kind, string name, string url)? TryBuildTypeNameUrlTriple(
+        string first, string second, string third)
+    {
+        var kind = MapTypeStringToKind(first);
+        if (kind is null) return null;
+        var name = second.Trim();
+        var url = third.Trim();
+        if (string.IsNullOrEmpty(name)) return null;
+        if (!(url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+              || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+            return null;
+        return (kind.Value, name, url);
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) T52 v4:把 N 条 record 按 3 元组解析为
+    /// <c>(kind, name, url)</c> 列表 —— N 必须能被 3 整除且每组都通过
+    /// <see cref="TryBuildTypeNameUrlTriple"/> 校验。<b>Atomic reject 策略</b>:任意一组校验失败
+    /// → 返回空列表(而不是 partial list),让 ImportFromTextAsync 整体报错。避免「坏行混入」
+    /// 让用户漏看失败。</summary>
+    private static List<(ModelKind kind, string name, string url)> ParseTypeNameUrlRecordTriples(List<string> records)
+    {
+        var triples = new List<(ModelKind, string, string)>();
+        if (records.Count == 0 || records.Count % 3 != 0) return triples;
+        for (int i = 0; i + 2 < records.Count; i += 3)
+        {
+            var triple = TryBuildTypeNameUrlTriple(records[i], records[i + 1], records[i + 2]);
+            if (triple is null) return new List<(ModelKind, string, string)>(); // atomic reject
+            triples.Add(triple.Value);
+        }
+        return triples;
     }
 
     /// <summary>v1.0.0.x (2026-09-22) Bug A 拆分后单 record 处理 ——
@@ -949,7 +1185,8 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
     /// 推断 Kind,文件名取 URL 末段 basename(避免整个 filepath 被当作文件名)。
     /// 注意:跟 CivitAI 直链一样,Versions / Parent 是 init-only 引用,需反射回填 Parent。</summary>
     private static ModelEntry? BuildMinimalEntryFromHuggingFaceFile(
-        string url, string repoId, string filePath, string? overrideTitle = null)
+        string url, string repoId, string filePath, string? overrideTitle = null,
+        ModelKind? kindHint = null)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out _)) return null;
         // 文件名取 URL 末段 basename(lora/foo.safetensors → foo.safetensors)
@@ -958,7 +1195,11 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
         var fileName = segs.Length > 0 ? segs[^1] : filePath;
 
         var versionId = $"huggingface-download:{repoId}:{filePath}";
-        var kind = ModelUrlParser.InferKindFromFileName(fileName);
+        // v1.0.0.x (2026-09-22) T52 v4:3 元组路径用户已在粘贴文本里指定 Kind,优先级最高
+        // (覆盖 InferKindFromFileName 启发式,避免 lora.safetensors 推断错)。
+        // 其它路径(HF 直链 / 双行 + HF 直链)不传 kindHint → 走原有 InferKindFromFileName,
+        // 老行为零变化(Ruling 5 immutability 兼容)。
+        var kind = kindHint ?? ModelUrlParser.InferKindFromFileName(fileName);
 
         var entry = new ModelEntry
         {
