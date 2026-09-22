@@ -598,6 +598,171 @@ public class DownloadsViewModelTests
         Assert.NotNull(vm.ImportedModel);  // ImportedModel 保留,用户可继续在卡片上点 📥
     }
 
+    // ===== v1.0.0.x (2026-09-22) T52 v3:HuggingFace 直链 =====
+    // 用户原话"也可能直接去 huggingface 下载",复制浏览器地址栏的 resolve URL,
+    // 期望:走 _resolveImport(sourceUrl) 拿真 Kind(tag-based),文件名取 URL 最后一段。
+    // 不通过 _resolveImport(404 等) → fallback 到 InferKindFromFileName 推断。
+    // =====
+
+    /// <summary>HF 直链 → _resolveImport(归一化到 owner/repo URL)被调用 1 次,
+    /// ImportedModel.Kind 走 API 返 entry.Kind(这里 fixture 是 LRAVIA,验证非硬编码 Checkpoint)。</summary>
+    [Fact]
+    public async Task HuggingFaceDirectLink_DelegatesToResolveImport_AndUsesApiKind()
+    {
+        var (svc, vm, sink) = Setup();
+        var apiVersion = new ModelVersionEntry
+        {
+            Id = "v1",
+            Name = "v1",
+            PrimaryDownloadUrl = "https://x",
+            SizeBytes = 1024,
+        };
+        var apiEntry = new ModelEntry
+        {
+            Title = "MyLora",
+            Source = ModelSourceKind.HuggingFace,
+            SourceId = "owner/repo",
+            Kind = ModelKind.LORA, // 来自 HF tag 推断
+        };
+        // ModelEntry.Versions 是 init-only,走反射(M51 Ruling 11 precedent 已在
+        // EnqueueVersionCommand_EnqueuesViaQueueService 用过);HF 直链 path 会在
+        // hfFinalEntry.Versions.FirstOrDefault() 拿 version,null → 走 error 分支不弹 Dialog。
+        typeof(ModelEntry).GetProperty(nameof(ModelEntry.Versions))!
+            .SetValue(apiEntry, new[] { apiVersion });
+        typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.Parent))!
+            .SetValue(apiVersion, apiEntry);
+        sink.ResolveResult = apiEntry;
+        sink.DialogResult = (ModelKind.LORA, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = "https://huggingface.co/owner/repo/resolve/main/lora/foo.safetensors";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Null(vm.ImportError);  // sanity — 防止 hfVer=null 静默走 error 分支
+        Assert.Equal(1, sink.ResolveCallCount);
+        // 关键:ResolveImport 必须被传入归一化后的 owner/repo URL(让 HuggingFaceModelSource.GetByIdAsync 拿到),
+        // 而不是原始直链(会让 API 404)。
+        Assert.NotNull(vm.ImportedModel);
+        Assert.Same(apiEntry, vm.ImportedModel);  // HF 直链成功 → 用 API entry 不用 minimal
+        Assert.Equal(1, sink.DialogCallCount);
+        Assert.Single(svc.Active);
+    }
+
+    /// <summary>HF 直链 fallback(API 抛 HttpRequestException)→ 走 BuildMinimalEntryFromHuggingFaceFile,
+    /// entry.Kind 走 InferKindFromFileName("foo.safetensors" 不含 lora → Checkpoint;
+    /// 但 "xxx_lora_yyy.safetensors" → LORA,文件名取 URL 最后一段)。</summary>
+    [Fact]
+    public async Task HuggingFaceDirectLink_FallbackWhenApiFails_InfersKindFromFileName()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;  // 模拟 503
+        sink.DialogResult = (ModelKind.LORA, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = "https://huggingface.co/owner/repo/resolve/main/anything/my_lora_v1.safetensors";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        // entry 必须用 minimal-HF entry(Source=HuggingFace),不是 CivitAI
+        Assert.NotNull(vm.ImportedModel);
+        Assert.Equal(ModelSourceKind.HuggingFace, vm.ImportedModel!.Source);
+        Assert.Equal("owner/repo", vm.ImportedModel.SourceId);
+        // Kind 推断:文件名含 "lora" → LORA(走 InferKindFromFileName)
+        Assert.Equal(ModelKind.LORA, vm.ImportedModel.Kind);
+        // fallback 文案应包含 "HuggingFace API 拉取失败"(跟 CivitAI 直链 fallback 区分)
+        Assert.NotNull(vm.ImportError);
+        Assert.Contains("HuggingFace API", vm.ImportError!);
+        Assert.Single(svc.Active);
+    }
+
+    /// <summary>HF 直链弹 Dialog 时 default Kind 走 entry.Kind(来自 API tag 推断或 fallback 文件名推断),
+    /// 不是硬编码 Checkpoint。这里验证当 API 返回 Kind=LORA 时,Dialog 收到的 entry.Kind 也是 LORA,
+    /// 而不是被 _buildMinimalEntry_ 改成 Checkpoint。</summary>
+    [Fact]
+    public async Task HuggingFaceDirectLink_DialogReceivesApiEntryKind_NotCheckpointFallback()
+    {
+        var (svc, vm, sink) = Setup();
+        var apiVersion = new ModelVersionEntry
+        {
+            Id = "v1",
+            Name = "v1",
+            PrimaryDownloadUrl = "https://x",
+            SizeBytes = 1024,
+        };
+        var apiEntry = new ModelEntry
+        {
+            Title = "MyTI",
+            Source = ModelSourceKind.HuggingFace,
+            SourceId = "owner/repo",
+            Kind = ModelKind.TextualInversion,
+        };
+        // 同上:Versions 反射注入,否则 hfVer=null 走 error 分支 Dialog 不弹。
+        typeof(ModelEntry).GetProperty(nameof(ModelEntry.Versions))!
+            .SetValue(apiEntry, new[] { apiVersion });
+        typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.Parent))!
+            .SetValue(apiVersion, apiEntry);
+        sink.ResolveResult = apiEntry;
+        sink.DialogResult = (ModelKind.TextualInversion, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = "https://huggingface.co/owner/repo/resolve/main/EasyNegative.safetensors";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Null(vm.ImportError);
+        Assert.NotNull(vm.ImportedModel);
+        Assert.Equal(ModelKind.TextualInversion, vm.ImportedModel!.Kind);
+        // 单条 Cancel → 0 入队,但 ImportedModel 保留供用户从卡片再点 📥
+        Assert.Equal(1, sink.DialogCallCount);
+    }
+
+    /// <summary>HF 直链文件名 = URL 最后一段 basename(从 resolve/main/lora/foo.safetensors → "foo.safetensors",
+    /// 不是整个 filePath "lora/foo.safetensors")。</summary>
+    [Fact]
+    public async Task HuggingFaceDirectLink_FallbackFileName_UsesUrlLastSegmentBasename()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;
+        sink.DialogResult = (ModelKind.LORA, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = "https://huggingface.co/owner/repo/resolve/main/sub/dir/foo.safetensors";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.NotNull(vm.ImportedModel);
+        Assert.Single(vm.ImportedModel.Versions);
+        // entry.Versions[0].Files[0].Name 必须 = "foo.safetensors"(只 basename,不要 sub/dir/foo.safetensors)
+        Assert.Single(vm.ImportedModel.Versions[0].Files);
+        Assert.Equal("foo.safetensors", vm.ImportedModel.Versions[0].Files[0].Name);
+    }
+
+    /// <summary>ImportPreview 对单行 HF 直链应显示 "✅ HuggingFace 直链(...)" 文案,
+    /// 与 HF repo 页面区分(后者走「拉取详情」)。</summary>
+    [Fact]
+    public void ImportText_HuggingFaceDirectLink_PreviewShowsDirectLinkHint()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "https://huggingface.co/owner/repo/resolve/main/lora/foo.safetensors";
+
+        Assert.Contains("HuggingFace 直链", vm.ImportPreview!);
+        Assert.Contains("foo.safetensors", vm.ImportPreview!);
+    }
+
+    /// <summary>HF 直链 + 双行(用户粘"RealName\n<HF 直链>") → 跳过 API,
+    /// Title 走 nameLine,Source=HuggingFace。</summary>
+    [Fact]
+    public async Task DoubleLineFormat_WithHuggingFaceDirectLink_AutoEnqueuesWithNameLineAsTitle()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;  // 验证双行 HF 也不调 API
+        sink.DialogResult = (ModelKind.LORA, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = "MyLoraName\nhttps://huggingface.co/owner/repo/resolve/main/lora/foo.safetensors";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.NotNull(vm.ImportedModel);
+        Assert.Equal("MyLoraName", vm.ImportedModel!.Title);
+        Assert.Equal(ModelSourceKind.HuggingFace, vm.ImportedModel.Source);
+        Assert.Equal("owner/repo", vm.ImportedModel.SourceId);
+        Assert.Equal(0, sink.ResolveCallCount);  // 双行 → 0 次 API
+        Assert.Single(svc.Active);
+        Assert.Equal("MyLoraName", svc.Active[0].Title);
+    }
+
     private class RecordingSink
     {
         public int ResolveCallCount;

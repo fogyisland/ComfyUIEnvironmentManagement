@@ -226,6 +226,17 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
         if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
             || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
+            // v1.0.0.x (2026-09-22) T52 v3:HuggingFace 直链先识别 → 预览「✅ HF 直链(repo → filepath)」。
+            var hfDlPreview = ModelUrlParser.ParseHuggingFaceDownload(text);
+            if (hfDlPreview is not null)
+            {
+                var fileNameForPreview = hfDlPreview.FilePath;
+                var lastIdx = fileNameForPreview.LastIndexOf('/');
+                if (lastIdx >= 0 && lastIdx < fileNameForPreview.Length - 1)
+                    fileNameForPreview = fileNameForPreview[(lastIdx + 1)..];
+                ImportPreview = $"✅ HuggingFace 直链({hfDlPreview.RepoId} → {fileNameForPreview}) — 「分析」将拉取详情 / 自动入队";
+                return;
+            }
             var parsed = ModelUrlParser.Parse(text);
             if (parsed is null)
             {
@@ -616,6 +627,29 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
         var (nameLine, urlLine) = SplitNameUrlLines(text);
         if (nameLine is not null && urlLine is not null)
         {
+            // v1.0.0.x (2026-09-22) T52 v3:双行 + HF 直链 → 跳过 API,
+            // 直接 BuildMinimalEntryFromHuggingFaceFile(Kind 走 InferKindFromFileName)。
+            var hfDownload = ModelUrlParser.ParseHuggingFaceDownload(urlLine);
+            if (hfDownload is not null)
+            {
+                var hfEntry = BuildMinimalEntryFromHuggingFaceFile(
+                                  urlLine, hfDownload.RepoId, hfDownload.FilePath, nameLine)
+                              ?? throw new InvalidOperationException(
+                                  $"BuildMinimalEntryFromHuggingFaceFile returned null for {urlLine}");
+                ImportedModel = hfEntry;
+                var hfVersionForQueue = hfEntry.Versions.FirstOrDefault();
+                if (hfVersionForQueue is null)
+                {
+                    ImportError = $"{hfEntry.Title} 没有可下载的 version";
+                    return false;
+                }
+                // 双行 + HF 直链:kind 推断来自文件名(title 来自 nameLine,Source 来自 repoId),
+                // 弹 Dialog 让用户确认/覆盖(避免硬编码 LORA 让用户被迫改)。
+                return await ResolveKindAndEnqueueAsync(hfEntry, hfVersionForQueue,
+                    allowMultiRecordSuccess: true,
+                    logTag: "双行「Title+HF直链」自动入队").ConfigureAwait(true);
+            }
+
             var parsed = ModelUrlParser.Parse(urlLine);
             if (parsed is null)
             {
@@ -650,6 +684,58 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
         if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
             || text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
+            // v1.0.0.x (2026-09-22) T52 v3:HuggingFace 直链(/{owner}/{repo}/resolve/{ref}/{filepath})
+            // 必须先识别,再走通用 Parse —— 走通用 Parse 会把 owner/repo 当 identifier,
+            // 走 _resolveImport(归一化 URL)也只到 owner/repo 而不是文件级,丢失 filePath 信息。
+            var hfDl = ModelUrlParser.ParseHuggingFaceDownload(text);
+            if (hfDl is not null)
+            {
+                ModelEntry? hfApiEntry = null;
+                try
+                {
+                    // 传入归一化 sourceUrl(owner/repo 页),让 HuggingFaceModelSource.GetByIdAsync 拿到。
+                    // 直链 URL 本身会让 API 404 / 拿不到 tag-based Kind 推断。
+                    hfApiEntry = await _resolveImport(hfDl.SourceUrl).ConfigureAwait(true);
+                }
+                catch (HttpRequestException ex)
+                {
+                    _logger?.Warn("downloads",
+                        $"HF 直链 {text} → HuggingFace API 拉取失败: {ex.Message}");
+                }
+
+                ModelEntry hfFinalEntry;
+                string? hfFallbackWarn = null;
+                if (hfApiEntry is not null)
+                {
+                    hfFinalEntry = hfApiEntry;
+                }
+                else
+                {
+                    hfFinalEntry = BuildMinimalEntryFromHuggingFaceFile(
+                                       text, hfDl.RepoId, hfDl.FilePath)
+                                   ?? throw new InvalidOperationException(
+                                       $"BuildMinimalEntryFromHuggingFaceFile returned null for {text}");
+                    hfFallbackWarn = $"⚠️ HuggingFace API 拉取失败,使用占位标题「{hfFinalEntry.Title}」。"
+                        + $"建议改用 https://huggingface.co/{hfDl.RepoId} 拿到真实标题;"
+                        + $"或去 HF 查询模型名称后手动重命名。";
+                }
+
+                ImportedModel = hfFinalEntry;
+                if (hfFallbackWarn is not null) ImportError = hfFallbackWarn;
+
+                var hfVer = hfFinalEntry.Versions.FirstOrDefault();
+                if (hfVer is null)
+                {
+                    ImportError = $"{hfFinalEntry.Title} 没有可下载的 version";
+                    return false;
+                }
+                // v1.0.0.x (2026-09-22):HF 直链同样弹 Dialog,default kind = entry.Kind(来自 API 或文件名推断,
+                // 不是硬编码 Checkpoint)。
+                return await ResolveKindAndEnqueueAsync(hfFinalEntry, hfVer,
+                    allowMultiRecordSuccess: true,
+                    logTag: "HF 直链自动入队").ConfigureAwait(true);
+            }
+
             var parsed = ModelUrlParser.Parse(text);
             if (parsed is null)
             {
@@ -777,8 +863,14 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
     /// 即可在 DownloadsView 看到一张"直链"卡片,选 kind 后走 EnqueueVersionCommand 直接下载。
     /// 不调 CivitAI API 拉详情,因为直链本身已经包含 download URL + modelId。
     /// 注意:ModelEntry / ModelVersionEntry 的 Versions / Parent 是 init-only 引用,一次性填好
-    /// 后不可改。所以 entry 必须先建空壳,在 lambda 里把 entry 自身当作 Parent 写进 version。</summary>
-    private static ModelEntry? BuildMinimalEntryFromCivitAiDownload(string url, string modelId, string? overrideTitle = null)
+    /// 后不可改。所以 entry 必须先建空壳,在 lambda 里把 entry 自身当作 Parent 写进 version。
+    /// v1.0.0.x (2026-09-22) T52 v3:加可选 <paramref name="kindHint"/> + <paramref name="filenameHint"/>
+    /// —— 给 HF 直链 fallback 复用本 helper(那里需要文件名为 URL basename 而非 civitai-{id}{ext},
+    /// Kind 也走 InferKindFromFileName 推断而非硬编码 Checkpoint)。其他 CivitAI 直链调用方不传
+    /// → 老行为零变化(Ruling 5 immutability 兼容)。</summary>
+    private static ModelEntry? BuildMinimalEntryFromCivitAiDownload(
+        string url, string modelId, string? overrideTitle = null,
+        ModelKind? kindHint = null, string? filenameHint = null)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return null;
         // 文件名后缀从 ?format=SafeTensor / ?format=PickleTensor / ?format=Other 推断
@@ -801,7 +893,7 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
             }
         }
 
-        var fileName = $"civitai-{modelId}{ext}";
+        var fileName = filenameHint ?? $"civitai-{modelId}{ext}";
         var versionId = $"civitai-download-{modelId}";
 
         // 占位 entry,Versions 在 entry 创建后用 'with' / 反射都不可(init-only),所以直接一次性构造,
@@ -812,7 +904,7 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
             SourceId = modelId,
             SourceUrl = $"https://civitai.com/models/{modelId}",
             Title = string.IsNullOrWhiteSpace(overrideTitle) ? $"CivitAI #{modelId}" : overrideTitle,
-            Kind = ModelKind.Checkpoint, // 用户可在 Dialog 覆盖
+            Kind = kindHint ?? ModelKind.Checkpoint, // HF fallback 时用 InferKindFromFileName 推断
             Versions = new[]
             {
                 new ModelVersionEntry
@@ -842,6 +934,65 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
         // 回填 Parent 循环引用 — ModelDownloader 用 version.Parent.Kind / Title / SourceId。
         // Parent 是 init-only 字段,System.Text.Json 反序列化时不读 (Parent 在 JSON 中也不存在),
         // 所以构造函数或 setter 都不行; PropertyInfo.SetValue 是唯一可靠办法。
+        var version = entry.Versions[0];
+        var parentProp = typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.Parent));
+        if (parentProp is null || !parentProp.CanWrite)
+            throw new InvalidOperationException("ModelVersionEntry.Parent 必须可写(init-only 反序列化兼容回填)");
+        parentProp.SetValue(version, entry);
+        return entry;
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) T52 v3:从 HuggingFace 下载直链构造 minimal ModelEntry ——
+    /// 用户原话"也可能直接去 huggingface 下载",复制浏览器地址栏的 resolve URL
+    /// (huggingface.co/{owner}/{repo}/resolve/{ref}/{filepath})即可走本路径。
+    /// 优先调用 _resolveImport(sourceUrl) 拿真 Kind + 文件清单;失败时用 InferKindFromFileName
+    /// 推断 Kind,文件名取 URL 末段 basename(避免整个 filepath 被当作文件名)。
+    /// 注意:跟 CivitAI 直链一样,Versions / Parent 是 init-only 引用,需反射回填 Parent。</summary>
+    private static ModelEntry? BuildMinimalEntryFromHuggingFaceFile(
+        string url, string repoId, string filePath, string? overrideTitle = null)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out _)) return null;
+        // 文件名取 URL 末段 basename(lora/foo.safetensors → foo.safetensors)
+        // 落盘文件名由 ModelDownloader 用 primary.Name → 改这里等于改磁盘文件名
+        var segs = filePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var fileName = segs.Length > 0 ? segs[^1] : filePath;
+
+        var versionId = $"huggingface-download:{repoId}:{filePath}";
+        var kind = ModelUrlParser.InferKindFromFileName(fileName);
+
+        var entry = new ModelEntry
+        {
+            Source = ModelSourceKind.HuggingFace,
+            SourceId = repoId,
+            SourceUrl = $"https://huggingface.co/{repoId}",
+            Title = string.IsNullOrWhiteSpace(overrideTitle) ? $"HF {repoId}" : overrideTitle,
+            Kind = kind,
+            Versions = new[]
+            {
+                new ModelVersionEntry
+                {
+                    Id = $"HuggingFace:download:{repoId}",
+                    Parent = null!, // 占位,稍后 SetValue
+                    SourceVersionId = versionId,
+                    Name = $"download ({fileName})",
+                    BaseModel = null,
+                    SizeBytes = 0,
+                    PrimaryDownloadUrl = url,
+                    Files = new[]
+                    {
+                        new ModelFile
+                        {
+                            Name = fileName,
+                            Format = "Safe Tensor",
+                            SizeBytes = 0,
+                            DownloadUrl = url,
+                            IsPrimary = true,
+                        },
+                    },
+                },
+            },
+        };
+
         var version = entry.Versions[0];
         var parentProp = typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.Parent));
         if (parentProp is null || !parentProp.CanWrite)
