@@ -430,6 +430,31 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
         _queue.Enqueue(ImportedModel, version, kind, targetPath);
     }
 
+    /// <summary>v1.0.0.x (2026-09-22) Bug 直链+双行自动入队 Kind 选择 ——
+    /// 用户原话"当前我明显的选择的是 Lora 但是下载的依然没有将 Lora 类型带过来"。
+    /// 根因:直链 fallback 走 BuildMinimalEntryFromCivitAiDownload 硬编码 Kind=Checkpoint,
+    /// 即使用户在手动路径(EnqueueVersionCommand)选 Lora 也只在「点 📥 按钮」时生效,
+    /// 而粘直链 auto-enqueue 直接静默走 Checkpoint → DisplayTitle 不带 "LORA-" 前缀。
+    /// 修法:直链+双行 auto-enqueue 路径也弹 Dialog 拿 user-selected kind,与 EnqueueVersionCommand 共用路径。
+    /// <paramref name="allowMultiRecordSuccess"/>:true 让 multi-record 整体不报错
+    /// (用户对单条 Cancel 不算整体失败);false 让 fallback warn 路径按 record-level error 上报。</summary>
+    private async Task<bool> ResolveKindAndEnqueueAsync(ModelEntry entry, ModelVersionEntry version, bool allowMultiRecordSuccess, string logTag)
+    {
+        ImportedModel = entry;
+        var (kind, mode) = await _showDialog(entry, version).ConfigureAwait(true);
+        if (mode == DownloadToModelsDialogViewModel.DownloadMode.Cancel)
+        {
+            // Cancel:不在队,但 ImportedModel 保留卡片,用户可继续点 📥。
+            // allowMultiRecordSuccess=true 让多 record 模式不误报整体 ImportError。
+            return allowMultiRecordSuccess;
+        }
+        var targetPath = BuildEnqueueTargetPath(entry, version, kind);
+        _queue.Enqueue(entry, version, kind, targetPath);
+        _logger?.Info("downloads",
+            $"{logTag}: {entry.Title} {version.Name} → {kind} ({targetPath})");
+        return true;
+    }
+
     /// <summary>v1.0.0.x (2026-09-22) T52 v3 直链自动入队:与 <see cref="EnqueueVersionAsync"/>
     /// 共用路径模板。ModelDownloader 落盘用的是 <c>targetPath</c> 作为文件最终位置 — 由
     /// <c>DefaultModelsDirectory / KindToSubfolder(kind) / &lt;Title&gt;-&lt;VersionName&gt;.safetensors</c>
@@ -611,11 +636,11 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
                     ImportError = $"{entry.Title} 没有可下载的 version";
                     return false;
                 }
-                var targetPath = BuildEnqueueTargetPath(entry, version, entry.Kind);
-                _queue.Enqueue(entry, version, entry.Kind, targetPath);
-                _logger?.Info("downloads",
-                    $"双行「Title+URL」自动入队: {entry.Title} {version.Name} → {entry.Kind} ({targetPath})");
-                return true;
+                // v1.0.0.x (2026-09-22):双行也要弹 Dialog 拿 user-selected kind,
+                // 避免 BuildMinimalEntryFromCivitAiDownload 硬编码 Checkpoint 静默丢失用户意图。
+                // 双行 multi-record 模式:单条 Cancel 视作整体成功(用户主动取消,不报错)。
+                return await ResolveKindAndEnqueueAsync(entry, version, allowMultiRecordSuccess: true,
+                    logTag: "双行「Title+URL」自动入队").ConfigureAwait(true);
             }
             // 双行但第二行是 model page / HF repo — 仍走 urlLine 单 record URL 路径
             text = urlLine;
@@ -671,11 +696,22 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
                     ImportError = $"{entry.Title} 没有可下载的 version";
                     return false;
                 }
-                var targetPath = BuildEnqueueTargetPath(entry, version, entry.Kind);
-                _queue.Enqueue(entry, version, entry.Kind, targetPath);
-                _logger?.Info("downloads",
-                    $"直链自动入队: {entry.Title} {version.Name} → {entry.Kind} ({targetPath})");
-
+                // v1.0.0.x (2026-09-22):直链同样弹 Dialog 拿 user-selected kind。
+                // 有 fallback warn 时按原语义:warn + enqueue=true → record-level 仍报错(用户可改 model page URL)。
+                // user Cancel:不报错(Dialog 默认就是用户主动取消,不应触发 ImportError)。
+                var enqueued = await ResolveKindAndEnqueueAsync(entry, version, allowMultiRecordSuccess: false,
+                    logTag: "直链自动入队").ConfigureAwait(true);
+                if (!enqueued)
+                {
+                    // 用户在 Dialog 选 Cancel:不入队,但 ImportedModel 卡片保留(用户已粘贴)。
+                    // 若有 fallback warn 仍按原语义报错;否则返回 true 让 multi-record 不误报。
+                    if (fallbackWarn is not null)
+                    {
+                        ImportError = fallbackWarn;
+                        return false;
+                    }
+                    return true;
+                }
                 // 留卡片显示 + 给 fallback 警告(若有)。用户可点 🔄 导入另一个。
                 if (fallbackWarn is not null)
                 {

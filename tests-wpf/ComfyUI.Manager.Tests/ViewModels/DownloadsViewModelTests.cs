@@ -262,6 +262,9 @@ public class DownloadsViewModelTests
         };
         typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.Parent))!.SetValue(realEntry.Versions[0], realEntry);
         sink.ResolveResult = realEntry;
+        // v1.0.0.x (2026-09-22):auto-enqueue 路径现在弹 Dialog 让用户选 kind,
+        // fixture 默认 (Checkpoint, Cancel) → 入队会被取消。显式选 Enqueue 才能入队。
+        sink.DialogResult = (ModelKind.LORA, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
 
         vm.ImportText = "https://civitai.com/api/download/models/12345?type=Model&format=SafeTensor";
         await vm.ImportFromTextCommand.ExecuteAsync(null);
@@ -272,6 +275,7 @@ public class DownloadsViewModelTests
         Assert.Equal(1, sink.ResolveCallCount);        // 解析直链 = 1 次 API
         Assert.Single(svc.Active);                    // 自动入队 = 1 项
         Assert.Equal("RealModelName", svc.Active[0].Title);
+        Assert.Equal(ModelKind.LORA, svc.Active[0].Kind); // v1.0.0.x (2026-09-22):用 user-selected kind
     }
 
     /// <summary>直链 + API 抛 HttpRequestException → 退回 minimal entry + 仍自动入队 + ImportError 提示 fallback。</summary>
@@ -280,6 +284,8 @@ public class DownloadsViewModelTests
     {
         var (svc, vm, sink) = Setup();
         sink.ThrowHttpOnResolve = true;
+        // v1.0.0.x (2026-09-22):auto-enqueue 路径弹 Dialog 选 kind;fixture 默认 Cancel → 0 入队。显式 Enqueue。
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
 
         vm.ImportText = "https://civitai.com/api/download/models/12345";
         await vm.ImportFromTextCommand.ExecuteAsync(null);
@@ -298,6 +304,8 @@ public class DownloadsViewModelTests
     {
         var (svc, vm, sink) = Setup();
         sink.ResolveResult = null;
+        // v1.0.0.x (2026-09-22):auto-enqueue 弹 Dialog;fixture 默认 Cancel → 0 入队。显式 Enqueue。
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
 
         vm.ImportText = "https://civitai.com/api/download/models/12345";
         await vm.ImportFromTextCommand.ExecuteAsync(null);
@@ -336,6 +344,7 @@ public class DownloadsViewModelTests
     {
         var (svc, vm, sink) = Setup();
         sink.ThrowHttpOnResolve = true;  // 验证双行路径不调 API(即使 API 会抛也不该走)
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
 
         vm.ImportText = "RealModelName\nhttps://civitai.com/api/download/models/12345?type=Model&format=SafeTensor";
         await vm.ImportFromTextCommand.ExecuteAsync(null);
@@ -407,6 +416,8 @@ public class DownloadsViewModelTests
     {
         var (svc, vm, sink) = Setup();
         sink.ThrowHttpOnResolve = true;  // 直链 fallback 走 BuildMinimalEntryFromCivitAiDownload,不调 API
+        // v1.0.0.x (2026-09-22):auto-enqueue 路径弹 Dialog 选 kind,fixture 默认 Cancel → 0 入队。显式选 Enqueue。
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
 
         vm.ImportText =
             "https://civitai.com/api/download/models/111\n" +
@@ -427,6 +438,7 @@ public class DownloadsViewModelTests
     {
         var (svc, vm, sink) = Setup();
         sink.ThrowHttpOnResolve = true;  // 双行路径不应调 API
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
 
         vm.ImportText =
             "ModelA\nhttps://civitai.com/api/download/models/111\n" +
@@ -445,6 +457,7 @@ public class DownloadsViewModelTests
     {
         var (svc, vm, sink) = Setup();
         sink.ThrowHttpOnResolve = true;
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
 
         vm.ImportText =
             "M1\nhttps://civitai.com/api/download/models/1\n" +
@@ -464,6 +477,7 @@ public class DownloadsViewModelTests
     {
         var (svc, vm, sink) = Setup();
         sink.ThrowHttpOnResolve = true;
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
 
         vm.ImportText =
             "\n" +
@@ -523,12 +537,75 @@ public class DownloadsViewModelTests
         Assert.NotNull(vm.ImportError);
     }
 
+    // ===== v1.0.0.x (2026-09-22) Bug 双行+直链自动入队 Kind 选择 ——
+    // 用户原话"当前我明显的选择的是 Lora 但是下载的依然没有将 Lora 类型带过来"。
+    // 根因:DownloadsViewModel 双行 (Title\nURL) 与直链两个分支直接 _queue.Enqueue(entry, ..., entry.Kind, ...)
+    // 用了 BuildMinimalEntryFromCivitAiDownload 硬编码的 Checkpoint;EnqueueVersionAsync 路径才弹 Dialog。
+    // 这里固化:双行 / 直链自动入队必须先弹 Dialog 拿 user-selected kind,不再静默走 Checkpoint。
+    // 覆盖:(1) 直链路径 Dialog 弹出且选 LORA → Kind=LORA + DisplayTitle="LORA-...";
+    //       (2) 双行 (Title\nURL) 直链路径 Dialog 弹出且选 LORA → 同上;
+    //       (3) 用户在 Dialog 选 Cancel → 0 入队,ImportedModel 保留卡片可见(用户已粘了,继续点 📥 就行)。
+    // =====
+
+    /// <summary>直链自动入队路径必须弹 Dialog 让用户选 kind — 选 LORA → Kind=LORA + DisplayTitle 带 LORA- 前缀。</summary>
+    [Fact]
+    public async Task DirectLink_AutoEnqueue_RespectsUserSelectedKindFromDialog()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;  // 走 fallback BuildMinimalEntryFromCivitAiDownload
+        sink.DialogResult = (ModelKind.LORA, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = "https://civitai.com/api/download/models/12345";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, sink.DialogCallCount);         // Dialog 必须弹过
+        Assert.Single(svc.Active);
+        Assert.Equal(ModelKind.LORA, svc.Active[0].Kind);
+        Assert.StartsWith("LORA-", svc.Active[0].DisplayTitle);
+    }
+
+    /// <summary>双行「Title\nURL」直链自动入队路径也必须弹 Dialog 选 kind — 同样要走 user-selected kind。</summary>
+    [Fact]
+    public async Task DoubleLineFormat_AutoEnqueue_RespectsUserSelectedKindFromDialog()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;
+        sink.DialogResult = (ModelKind.LORA, DownloadToModelsDialogViewModel.DownloadMode.Enqueue);
+
+        vm.ImportText = "MyLora\nhttps://civitai.com/api/download/models/12345";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, sink.DialogCallCount);
+        Assert.Single(svc.Active);
+        Assert.Equal("MyLora", svc.Active[0].Title);
+        Assert.Equal(ModelKind.LORA, svc.Active[0].Kind);
+        Assert.StartsWith("LORA-", svc.Active[0].DisplayTitle);
+    }
+
+    /// <summary>用户在 Dialog 选 Cancel → 0 入队,但 ImportedModel 仍保留(用户已粘贴,可继续点 📥)。</summary>
+    [Fact]
+    public async Task DirectLink_AutoEnqueue_DialogCancel_DoesNotEnqueue()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;
+        sink.DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Cancel);
+
+        vm.ImportText = "https://civitai.com/api/download/models/12345";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, sink.DialogCallCount);
+        Assert.Empty(svc.Active);
+        Assert.NotNull(vm.ImportedModel);  // ImportedModel 保留,用户可继续在卡片上点 📥
+    }
+
     private class RecordingSink
     {
         public int ResolveCallCount;
         public ModelEntry? ResolveResult;
         public bool ThrowHttpOnResolve; // v1.0.0.x (2026-09-22):模拟 CivitAI API 网络失败
         public (ModelKind, DownloadToModelsDialogViewModel.DownloadMode) DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Cancel);
+        // v1.0.0.x (2026-09-22):新增 — 用于断言 Dialog 是否被调用过 / 调用次数。
+        public int DialogCallCount;
 
         public Task<ModelEntry?> ResolveImportAsync(string text)
         {
@@ -539,6 +616,9 @@ public class DownloadsViewModelTests
         }
 
         public Task<(ModelKind, DownloadToModelsDialogViewModel.DownloadMode)> ShowDialogAsync(ModelEntry m, ModelVersionEntry v)
-            => Task.FromResult(DialogResult);
+        {
+            DialogCallCount++;
+            return Task.FromResult(DialogResult);
+        }
     }
 }
