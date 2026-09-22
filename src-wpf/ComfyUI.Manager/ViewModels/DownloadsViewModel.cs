@@ -340,7 +340,8 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
                         ?? throw new InvalidOperationException(
                             $"BuildMinimalEntryFromCivitAiDownload returned null for {text}");
                     fallbackWarn = $"⚠️ CivitAI API 拉取失败,使用占位标题「{entry.Title}」。"
-                        + $"建议改用 https://civitai.com/models/{modelId} 拿到真实标题。";
+                        + $"建议改用 https://civitai.com/models/{modelId} 拿到真实标题;"
+                        + $"或去 CivitAI/HF 查询模型名称后手动重命名。";
                 }
 
                 ImportedModel = entry;

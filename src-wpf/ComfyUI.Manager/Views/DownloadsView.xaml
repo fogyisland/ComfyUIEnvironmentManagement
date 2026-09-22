@@ -48,7 +48,7 @@
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Title, Mode=OneWay}" FontWeight="Bold" />
+                        <TextBlock Text="{Binding DisplayTitle, Mode=OneWay}" FontWeight="Bold" />
                         <TextBlock Text="{Binding VersionName, Mode=OneWay}" Opacity="0.7" FontSize="11" />
                         <ProgressBar Value="{Binding ProgressPercent, Mode=OneWay}" Maximum="100" Height="6" Margin="0,4,0,0" />
                         <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
@@ -185,7 +185,7 @@
                                                     Visibility="{Binding CanOpenFolder, Converter={StaticResource BoolToVisibility}}"
                                                     Style="{StaticResource MaterialButton}" />
                                             <StackPanel>
-                                                <TextBlock Text="{Binding Title, Mode=OneWay}" FontWeight="Bold" />
+                                                <TextBlock Text="{Binding DisplayTitle, Mode=OneWay}" FontWeight="Bold" />
                                                 <TextBlock Text="{Binding SizeDisplay, Mode=OneWay}" FontSize="11" Opacity="0.7" />
                                                 <TextBlock Text="{Binding CompletedAtUtc, Converter={StaticResource IsoDateTimeConverter}, Mode=OneWay}"
                                                            FontSize="11" Opacity="0.5" />
@@ -210,7 +210,7 @@
                                                     Command="{Binding RetryCommand}"
                                                     Style="{StaticResource MaterialButton}" />
                                             <StackPanel>
-                                                <TextBlock Text="{Binding Title, Mode=OneWay}" FontWeight="Bold" />
+                                                <TextBlock Text="{Binding DisplayTitle, Mode=OneWay}" FontWeight="Bold" />
                                                 <TextBlock Text="{Binding ErrorMessage, Mode=OneWay}" Foreground="{DynamicResource ErrorBrush}"
                                                            FontSize="11" TextWrapping="Wrap" MaxHeight="40" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>

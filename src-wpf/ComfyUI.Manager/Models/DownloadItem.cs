@@ -32,6 +32,7 @@ public partial class DownloadItem : INotifyPropertyChanged
     }
     public string TargetPath { get; init; } = "";
     public ModelKind Kind { get; init; }
+    public string? BaseModel { get; init; }                              // v1.0.0.x (2026-09-22):per-version baseModel;null 时 DisplayTitle 用 "(?)" 占位
     public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;
 
     // Mutable runtime fields — INPC
@@ -82,6 +83,28 @@ public partial class DownloadItem : INotifyPropertyChanged
     public string ProgressText => $"{BytesDownloaded * 100.0 / Math.Max(TotalBytes, 1):F1}%";
     public string SpeedDisplay => FormatSpeed(SpeedBps);
     public string SizeDisplay => FormatBytes(TotalBytes);
+
+    /// <summary>
+    /// v1.0.0.x (2026-09-22) 用户原话"Lora 类型-名称-模型":
+    /// LORA/ControlNet/TextualInversion/Hypernetwork 这 4 种 small-model 拼接 [Kind]-[Title]-[BaseModel];
+    /// Checkpoint/VAE/Upscaler/Diffusers/Other 保持 Title 单独(用户明确小模型才需要底模标注)。
+    /// BaseModel 缺失时 small-model 显示 "(?)" 占位 — 直链 fallback minimal entry 走这条,
+    /// 提醒用户去 CivitAI/HF 上查模型名称后手动重命名。
+    /// </summary>
+    public string DisplayTitle => BuildDisplayTitle(Title, Kind, BaseModel);
+
+    internal static string BuildDisplayTitle(string title, ModelKind kind, string? baseModel)
+    {
+        if (!IsSmallModel(kind)) return title;
+        var third = string.IsNullOrWhiteSpace(baseModel) ? "(?)" : baseModel.Trim();
+        return $"{kind}-{title}-{third}";
+    }
+
+    internal static bool IsSmallModel(ModelKind kind) =>
+        kind is ModelKind.LORA
+            or ModelKind.Controlnet
+            or ModelKind.TextualInversion
+            or ModelKind.Hypernetwork;
 
     public TimeSpan? Eta
     {

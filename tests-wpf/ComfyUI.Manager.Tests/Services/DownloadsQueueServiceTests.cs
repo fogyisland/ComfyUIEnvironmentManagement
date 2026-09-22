@@ -303,6 +303,57 @@ public class DownloadsQueueServiceTests : IDisposable
         // The test instance's IDisposable.Dispose also calls _svc.Dispose — guard against double-dispose.
     }
 
+    // v1.0.0.x (2026-09-22):BaseModel 三条路径 — version 优先 → model 兜底 → 都 null。
+    // 用 kind=LORA 让 DisplayTitle 真实走 small-model 拼接路径,顺带验证 end-to-end。
+    [Fact]
+    public void Enqueue_VersionBaseModel_PopulatesDownloadItemBaseModel()
+    {
+        var (m, v) = MakeModel();   // version.BaseModel = "SDXL 1.0"
+        var item = _svc.Enqueue(m, v, ModelKind.LORA, Path.Combine(_tempDir, "x.safetensors"));
+        Assert.Equal("SDXL 1.0", item.BaseModel);
+        Assert.Equal("LORA-Test-SDXL 1.0", item.DisplayTitle);
+    }
+
+    [Fact]
+    public void Enqueue_VersionBaseModelBlank_FallsBackToModelBaseModel()
+    {
+        var (m, v) = MakeModel();
+        v = new ModelVersionEntry
+        {
+            Id = v.Id, Parent = m, SourceVersionId = v.SourceVersionId,
+            Name = v.Name, BaseModel = "   ", // 视为缺失
+            SizeBytes = v.SizeBytes, PrimaryDownloadUrl = v.PrimaryDownloadUrl,
+        };
+        m = new ModelEntry
+        {
+            Source = m.Source, SourceId = m.SourceId, Title = m.Title,
+            Kind = m.Kind, BaseModel = "SD 1.5",
+        };
+        var item = _svc.Enqueue(m, v, ModelKind.LORA, Path.Combine(_tempDir, "x.safetensors"));
+        Assert.Equal("SD 1.5", item.BaseModel);
+        Assert.Equal("LORA-Test-SD 1.5", item.DisplayTitle);
+    }
+
+    [Fact]
+    public void Enqueue_BothBaseModelsNull_LeavesBaseModelNullAndUsesPlaceholder()
+    {
+        var (m, v) = MakeModel();
+        v = new ModelVersionEntry
+        {
+            Id = v.Id, Parent = m, SourceVersionId = v.SourceVersionId,
+            Name = v.Name, BaseModel = null,
+            SizeBytes = v.SizeBytes, PrimaryDownloadUrl = v.PrimaryDownloadUrl,
+        };
+        m = new ModelEntry
+        {
+            Source = m.Source, SourceId = m.SourceId, Title = m.Title,
+            Kind = m.Kind, BaseModel = null,
+        };
+        var item = _svc.Enqueue(m, v, ModelKind.LORA, Path.Combine(_tempDir, "x.safetensors"));
+        Assert.Null(item.BaseModel);
+        Assert.Equal("LORA-Test-(?)", item.DisplayTitle);
+    }
+
     private static async Task WaitFor(Func<bool> predicate, int timeoutMs)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);

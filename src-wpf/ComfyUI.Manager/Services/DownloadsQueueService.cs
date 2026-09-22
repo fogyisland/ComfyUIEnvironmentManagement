@@ -132,6 +132,11 @@ public sealed class DownloadsQueueService : IDisposable
             TotalBytes = version.SizeBytes,
             TargetPath = targetPath,
             Kind = kind,
+            // v1.0.0.x (2026-09-22):per-version BaseModel 优先;fallback 到 model.BaseModel;
+            // 仍为 null 时(直链 minimal entry)DownloadItem.DisplayTitle 用 "(?)" 占位。
+            BaseModel = !string.IsNullOrWhiteSpace(version.BaseModel)
+                ? version.BaseModel
+                : (string.IsNullOrWhiteSpace(model.BaseModel) ? null : model.BaseModel),
             Status = DownloadStatus.Queued,
             Version = version,  // T52 v2: pass to RunOneAsync via partial class
         };
