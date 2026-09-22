@@ -276,31 +276,31 @@
                                         <StackPanel Margin="8">
                                             <!-- 标量字段 -->
                                             <TextBlock FontSize="11" Margin="0,2">
-                                                <Run Text="ID:" FontWeight="SemiBold"/>
+                                                <Run Text="编号:" FontWeight="SemiBold"/>
                                                 <Run Text="{Binding SelectedEntry.Id, Mode=OneWay}"/>
                                             </TextBlock>
                                             <TextBlock FontSize="11" Margin="0,2">
-                                                <Run Text="Install Type:" FontWeight="SemiBold"/>
+                                                <Run Text="安装类型:" FontWeight="SemiBold"/>
                                                 <Run Text="{Binding SelectedEntry.InstallType, Mode=OneWay}"/>
                                             </TextBlock>
                                             <TextBlock FontSize="11" Margin="0,2" TextWrapping="Wrap">
-                                                <Run Text="Reference:" FontWeight="SemiBold"/>
+                                                <Run Text="引用地址:" FontWeight="SemiBold"/>
                                                 <Run Text="{Binding SelectedEntry.Reference, Mode=OneWay}"/>
                                             </TextBlock>
                                             <TextBlock FontSize="11" Margin="0,2" TextWrapping="Wrap">
-                                                <Run Text="Reference2:" FontWeight="SemiBold"/>
+                                                <Run Text="引用地址 2:" FontWeight="SemiBold"/>
                                                 <Run Text="{Binding SelectedEntry.Reference2, Mode=OneWay}"/>
                                             </TextBlock>
                                             <TextBlock FontSize="11" Margin="0,2">
-                                                <Run Text="Category:" FontWeight="SemiBold"/>
+                                                <Run Text="分类:" FontWeight="SemiBold"/>
                                                 <Run Text="{Binding SelectedEntry.Category, Mode=OneWay}"/>
                                             </TextBlock>
                                             <TextBlock FontSize="11" Margin="0,2">
-                                                <Run Text="JS Path:" FontWeight="SemiBold"/>
+                                                <Run Text="JS 路径:" FontWeight="SemiBold"/>
                                                 <Run Text="{Binding SelectedEntry.JsPath, Mode=OneWay}"/>
                                             </TextBlock>
                                             <TextBlock FontSize="11" Margin="0,2">
-                                                <Run Text="Nodename Pattern:" FontWeight="SemiBold"/>
+                                                <Run Text="节点命名规则:" FontWeight="SemiBold"/>
                                                 <Run Text="{Binding SelectedEntry.NodenamePattern, Mode=OneWay}"/>
                                             </TextBlock>
 
@@ -320,7 +320,7 @@
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
 
-                                            <TextBlock FontSize="11" Margin="0,6,0,0" FontWeight="SemiBold" Text="Raw Tags:"/>
+                                            <TextBlock FontSize="11" Margin="0,6,0,0" FontWeight="SemiBold" Text="原始标签:"/>
                                             <ItemsControl ItemsSource="{Binding SelectedEntry.TagsList}" Margin="0,2,0,0">
                                                 <ItemsControl.ItemsPanel>
                                                     <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
@@ -394,70 +394,79 @@
                                                                    Margin="0,4,0,0" FontSize="11" TextWrapping="Wrap"
                                                                    Foreground="{DynamicResource OnSurfaceVariantBrush}"/>
 
-                                                        <!-- 统计行:Stars / Watchers / Forks / Language / OpenIssues / License / DefaultBranch -->
-                                                        <WrapPanel Margin="0,6,0,0">
-                                                            <TextBlock Margin="0,0,12,0" FontSize="11">
+                                                        <!-- v1.0.0.x user「整张卡片字段挤在一起」+ 修复:
+                                                             9 个统计项从 WrapPanel (横排挤 badge) 改为 UniformGrid 2 列竖排。
+                                                             时间行从 Horizontal StackPanel 改为竖排每行一个,清楚可读。
+                                                             Topics pill WrapPanel → StackPanel Vertical (跟 Branches 一致)。
+                                                             label 中文化:Language→主语言 / License→许可证 / Branch→默认分支 /
+                                                             Latest→最新版本 / Releases→发布次数(数据值保持 GitHub API 原文)。 -->
+                                                        <UniformGrid Margin="0,6,0,0" Columns="2">
+                                                            <TextBlock Margin="0,0,8,3" FontSize="11">
                                                                 <Run Text="⭐ Stars:"/>
                                                                 <Run Text="{Binding Stars, Mode=OneWay}" FontWeight="SemiBold"/>
                                                             </TextBlock>
-                                                            <TextBlock Margin="0,0,12,0" FontSize="11">
+                                                            <TextBlock Margin="0,0,0,3" FontSize="11">
                                                                 <Run Text="👁 Watchers:"/>
                                                                 <Run Text="{Binding Watchers, Mode=OneWay}"/>
                                                             </TextBlock>
-                                                            <TextBlock Margin="0,0,12,0" FontSize="11">
+                                                            <TextBlock Margin="0,0,8,3" FontSize="11">
                                                                 <Run Text="🍴 Forks:"/>
                                                                 <Run Text="{Binding Forks, Mode=OneWay}"/>
                                                             </TextBlock>
-                                                            <TextBlock Margin="0,0,12,0" FontSize="11">
-                                                                <Run Text="📜 License:"/>
-                                                                <Run Text="{Binding License, Mode=OneWay}"/>
-                                                            </TextBlock>
-                                                            <TextBlock Margin="0,0,12,0" FontSize="11">
-                                                                <Run Text="💻 Language:"/>
-                                                                <Run Text="{Binding Language, Mode=OneWay}"/>
-                                                            </TextBlock>
-                                                            <TextBlock Margin="0,0,12,0" FontSize="11">
+                                                            <TextBlock Margin="0,0,0,3" FontSize="11">
                                                                 <Run Text="🐞 OpenIssues:"/>
                                                                 <Run Text="{Binding OpenIssues, Mode=OneWay}"/>
                                                             </TextBlock>
-                                                            <TextBlock Margin="0,0,12,0" FontSize="11">
-                                                                <Run Text="🌿 Branch:"/>
+                                                            <TextBlock Margin="0,0,8,3" FontSize="11">
+                                                                <Run Text="💻 主语言:"/>
+                                                                <Run Text="{Binding Language, Mode=OneWay}"/>
+                                                            </TextBlock>
+                                                            <TextBlock Margin="0,0,0,3" FontSize="11">
+                                                                <Run Text="📜 许可证:"/>
+                                                                <Run Text="{Binding License, Mode=OneWay}"/>
+                                                            </TextBlock>
+                                                            <TextBlock Margin="0,0,8,3" FontSize="11">
+                                                                <Run Text="🌿 默认分支:"/>
                                                                 <Run Text="{Binding DefaultBranch, Mode=OneWay}"/>
                                                             </TextBlock>
-                                                            <TextBlock Margin="0,0,12,0" FontSize="11">
-                                                                <Run Text="🏷 Latest:"/>
+                                                            <TextBlock Margin="0,0,0,3" FontSize="11">
+                                                                <Run Text="🏷 最新版本:"/>
                                                                 <Run Text="{Binding LatestReleaseTag, Mode=OneWay}" FontWeight="SemiBold"/>
                                                             </TextBlock>
-                                                            <TextBlock Margin="0,0,12,0" FontSize="11">
-                                                                <Run Text="📦 Releases:"/>
+                                                            <TextBlock Margin="0,0,8,3" FontSize="11">
+                                                                <Run Text="📦 发布次数:"/>
                                                                 <Run Text="{Binding ReleaseCount, Mode=OneWay}"/>
                                                             </TextBlock>
-                                                        </WrapPanel>
+                                                        </UniformGrid>
 
-                                                        <!-- 时间:Updated At / Pushed At -->
-                                                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                                            <TextBlock FontSize="11" Margin="0,0,16,0">
+                                                        <!-- 时间:Updated At / Pushed At — 改竖排,每行单独一个 -->
+                                                        <StackPanel Orientation="Vertical" Margin="0,2,0,0">
+                                                            <TextBlock FontSize="11" Margin="0,0,0,2">
                                                                 <Run Text="📅 Updated:"/>
                                                                 <Run Text="{Binding UpdatedAt, Mode=OneWay, Converter={StaticResource IsoDateTimeConverter}}"/>
                                                             </TextBlock>
-                                                            <TextBlock FontSize="11">
+                                                            <TextBlock FontSize="11" Margin="0,0,0,2">
                                                                 <Run Text="📅 Pushed:"/>
                                                                 <Run Text="{Binding PushedAt, Mode=OneWay, Converter={StaticResource IsoDateTimeConverter}}"/>
                                                             </TextBlock>
                                                         </StackPanel>
 
-                                                        <!-- Topics tag pills — ItemsControl 套 TagPillBorder style -->
-                                                        <ItemsControl ItemsSource="{Binding TopicTags}" Margin="0,6,0,0">
+                                                        <!-- Topics tag pills — 改竖排 StackPanel,跟 Branches 一致 -->
+                                                        <TextBlock FontSize="11" Margin="0,6,0,0" FontWeight="SemiBold"
+                                                                   Text="🏷 标签:"/>
+                                                        <ItemsControl ItemsSource="{Binding TopicTags}" Margin="0,2,0,0">
                                                             <ItemsControl.ItemsPanel>
-                                                                <ItemsPanelTemplate>
-                                                                    <WrapPanel/>
-                                                                </ItemsPanelTemplate>
+                                                                <ItemsPanelTemplate><StackPanel Orientation="Vertical"/></ItemsPanelTemplate>
                                                             </ItemsControl.ItemsPanel>
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate>
-                                                                    <Border Style="{StaticResource TagPillBorder}">
-                                                                        <TextBlock Text="{Binding}" FontSize="10"
-                                                                                   Foreground="{DynamicResource OnSurfaceBrush}"/>
+                                                                    <Border Style="{StaticResource TagPillBorder}"
+                                                                            HorizontalAlignment="Stretch"
+                                                                            Margin="0,0,0,3"
+                                                                            Padding="8,4">
+                                                                        <TextBlock Text="{Binding}" FontSize="11"
+                                                                                   Foreground="{DynamicResource OnSurfaceBrush}"
+                                                                                   TextTrimming="CharacterEllipsis"/>
                                                                     </Border>
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>
@@ -465,19 +474,24 @@
 
                                                         <!-- v1.0.0.x user「云端其实是有这个功能」+ B 方案:
                                                              raw_json 解析的 branches/recentReleases 给 UI 显示。
-                                                             跟 Topics pills 同样 ItemsControl + TagPillBorder 模式。
+                                                             Branches 改竖排 StackPanel + 全宽 pill (用户反馈「挤在一起」,
+                                                             WrapPanel 行内挤 badge 不可读; v1.0.0.x 改为每行一枚 full-width pill)。
                                                              Release tag 比 branch 名更突出,绿色背景(branches 用灰)。 -->
                                                         <TextBlock FontSize="11" Margin="0,6,0,0" FontWeight="SemiBold"
                                                                    Text="🌿 分支:"/>
                                                         <ItemsControl ItemsSource="{Binding BranchNames}" Margin="0,2,0,0">
                                                             <ItemsControl.ItemsPanel>
-                                                                <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                                                <ItemsPanelTemplate><StackPanel Orientation="Vertical"/></ItemsPanelTemplate>
                                                             </ItemsControl.ItemsPanel>
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate>
-                                                                    <Border Style="{StaticResource TagPillBorder}">
-                                                                        <TextBlock Text="{Binding}" FontSize="10"
-                                                                                   Foreground="{DynamicResource OnSurfaceBrush}"/>
+                                                                    <Border Style="{StaticResource TagPillBorder}"
+                                                                            HorizontalAlignment="Stretch"
+                                                                            Margin="0,0,0,3"
+                                                                            Padding="8,4">
+                                                                        <TextBlock Text="{Binding}" FontSize="11"
+                                                                                   Foreground="{DynamicResource OnSurfaceBrush}"
+                                                                                   TextTrimming="CharacterEllipsis"/>
                                                                     </Border>
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>

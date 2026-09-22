@@ -397,6 +397,129 @@ public class ModelMarketplaceViewModelTests
         Assert.False(marketplace.LastIncludeNsfw);
     }
 
+    // ============== v1.0.0.x (2026-09-22):📋 CopyDownloadUrlCommand ==============
+
+    /// <summary>v1.0.0.x (2026-09-22):用户反馈"复制下载地址也是 { 不对" ——
+    /// T52 task 8 commit ef2a1986f 把按钮偷换成了 CopyModelJsonCommand(整张 JSON)。
+    /// 这里固化语义:📋 应复制 PrimaryDownloadUrl(或 Files[0].DownloadUrl fallback),
+    /// 而不是 ModelEntry JSON。
+    /// 注:CopyDownloadUrlCommand 在 source line 224-228 调用
+    /// <c>System.Windows.Clipboard.SetText</c>,该 API 在 STA 之外的 thread
+    /// (xUnit 默认 MTA)抛 COMException 并被 catch 吃掉,不会走 AppendConsole。
+    /// 因此"成功路径"测试不稳定,只测"无 URL 走 no-op 警告" + "非 version 参数
+    /// 静默"两条纯逻辑分支。手动跑 app 验证剪贴板行为。</summary>
+
+    /// <summary>v1.0.0.x (2026-09-22):参数不是 ModelVersionEntry 时静默 no-op ——
+    /// CopyDownloadUrlCommand 只接受行级对象,不接受 ModelEntry(老 bug 是接受 ModelEntry
+    /// 后错误地序列化了整张 JSON)。这是 source line 215 `if (p is not ModelVersionEntry v) return;`
+    /// 的行为固化。</summary>
+    [Fact]
+    public async Task CopyDownloadUrlCommand_IgnoresNonVersionParameter()
+    {
+        var marketplace = new MockModelMarketplaceService();
+        var vm = new ModelMarketplaceViewModel(marketplace, null!, null!, null!, null);
+        // Mock 无 entries → RefreshAsync 后 ConsoleLog 也是 0(不触发 progress)。
+        // 传 ModelEntry(整张卡片)应该被忽略,ConsoleLog 也不动。
+        vm.CopyDownloadUrlCommand.Execute(vm);  // vm 不是 ModelVersionEntry
+        Assert.Empty(vm.ConsoleLog);
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22):PrimaryDownloadUrl 和 Files[0].DownloadUrl 都为空时
+    /// 走 source line 219-223 的"无下载链接,跳过"分支 ——
+    /// 该分支在 Clipboard 调用之前,无论 STA/MTA 都稳定触发。</summary>
+    [Fact]
+    public async Task CopyDownloadUrlCommand_NoUrlAvailable_SkipsWithWarning()
+    {
+        var marketplace = new MockModelMarketplaceService(
+            MakeModel(3, ModelKind.Checkpoint, ("v1", "1.0")));
+        var vm = new ModelMarketplaceViewModel(marketplace, null!, null!, null!, null);
+        await vm.RefreshAsync();
+        var version = vm.Models[0].Versions[0];
+        typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.PrimaryDownloadUrl))!
+            .SetValue(version, "");
+        typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.Files))!
+            .SetValue(version, new List<ModelFile>().AsReadOnly());  // 空 list
+        var logCountBefore = vm.ConsoleLog.Count;
+        vm.CopyDownloadUrlCommand.Execute(version);
+        Assert.True(vm.ConsoleLog.Count > logCountBefore);
+        var latest = vm.ConsoleLog[0];
+        Assert.Contains("无下载链接", latest);
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22):PrimaryDownloadUrl 非空时,逻辑走
+    /// <c>PrimaryDownloadUrl ?? Files[0].DownloadUrl</c> 路径并尝试 Clipboard.SetText。
+    /// 在 STA thread 下 SetText 成功,ConsoleLog 新增一行带 "下载链接已复制 (N 字符)"。
+    /// 本测试在 MTA 跑会失败(Skip 标注),仅供 STA 环境(如 [STAThread] 测试套)启用。
+    /// 实际开发期手动验证:dev app 启动 → 模型市场 → 📋 按钮 → 剪贴板有 URL。</summary>
+    [Fact(Skip = "Clipboard.SetText requires STA thread; xUnit default collection is MTA. Enable after wiring STA fixture.")]
+    public async Task CopyDownloadUrlCommand_CopiesPrimaryDownloadUrl_StaOnly()
+    {
+        var marketplace = new MockModelMarketplaceService(
+            MakeModel(1, ModelKind.Checkpoint, ("v1", "1.0")));
+        var vm = new ModelMarketplaceViewModel(marketplace, null!, null!, null!, null);
+        await vm.RefreshAsync();
+        var version = vm.Models[0].Versions[0];
+        Assert.True(vm.CopyDownloadUrlCommand.CanExecute(version));  // 无 canExecute predicate 默认 true
+        var logCountBefore = vm.ConsoleLog.Count;
+        vm.CopyDownloadUrlCommand.Execute(version);
+        Assert.True(vm.ConsoleLog.Count > logCountBefore);
+        var latest = vm.ConsoleLog[0];
+        Assert.Contains("下载链接已复制", latest);
+        Assert.Contains(version.PrimaryDownloadUrl.Length.ToString(), latest);
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22):PrimaryDownloadUrl 为空 + Files[0].DownloadUrl 非空时
+    /// 走 fallback 路径。同 StaOnly 测试依赖,STA-only。</summary>
+    [Fact(Skip = "Clipboard.SetText requires STA thread; enable after wiring STA fixture.")]
+    public async Task CopyDownloadUrlCommand_FallsBackToFilesFirstUrl_StaOnly()
+    {
+        var marketplace = new MockModelMarketplaceService(
+            MakeModel(2, ModelKind.Checkpoint, ("v1", "1.0")));
+        var vm = new ModelMarketplaceViewModel(marketplace, null!, null!, null!, null);
+        await vm.RefreshAsync();
+        var version = vm.Models[0].Versions[0];
+        typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.PrimaryDownloadUrl))!
+            .SetValue(version, "");
+        typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.Files))!
+            .SetValue(version, new List<ModelFile>
+            {
+                new() { Name = "x.gguf", SizeBytes = 1, IsPrimary = true,
+                        DownloadUrl = "https://huggingface.co/owner/repo/resolve/main/x.gguf" },
+            }.AsReadOnly());
+        var logCountBefore = vm.ConsoleLog.Count;
+        vm.CopyDownloadUrlCommand.Execute(version);
+        Assert.True(vm.ConsoleLog.Count > logCountBefore);
+        var latest = vm.ConsoleLog[0];
+        Assert.Contains("下载链接已复制", latest);
+        Assert.Contains("56", latest);
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22):CopyDownloadUrlCommand 现在复制 "Title\nURL" 双行格式
+    /// (用户原话 "复制时带上模型名和下载地址")。
+    /// ConsoleLog 文案走 "[复制] {VersionName} 已复制 ({len} 字符),含标题「{Title}」"。
+    /// 同样 STA-only,因为依赖 Clipboard.SetText 写实际剪贴板内容(本测试不读剪贴板,
+    /// 只断言 ConsoleLog 含标题前缀 — 即使 STA-only skip,逻辑可读)。</summary>
+    [Fact(Skip = "Clipboard.SetText requires STA thread; enable after wiring STA fixture.")]
+    public async Task CopyDownloadUrlCommand_WithParent_CopiesTitleAndUrlDoubleLine()
+    {
+        var (model, version) = MakeLinkedModel();  // model.Title = "Test Model"
+        var marketplace = new MockModelMarketplaceService(model);
+        var vm = new ModelMarketplaceViewModel(marketplace, null!, null!, null, null);
+        await vm.RefreshAsync();
+        var vmVersion = vm.Models[0].Versions[0];
+
+        var logCountBefore = vm.ConsoleLog.Count;
+        vm.CopyDownloadUrlCommand.Execute(vmVersion);
+        Assert.True(vm.ConsoleLog.Count > logCountBefore);
+        var latest = vm.ConsoleLog[0];
+        // 文案应包含版本名 + "含标题「Test Model」" 后缀
+        Assert.Contains(vmVersion.Name, latest);
+        Assert.Contains("含标题「Test Model」", latest);
+        // 长度 = "Test Model".Length + 1 + PrimaryDownloadUrl.Length
+        var expectedLen = "Test Model".Length + 1 + vmVersion.PrimaryDownloadUrl!.Length;
+        Assert.Contains(expectedLen.ToString(), latest);
+    }
+
     /// <summary>v0.6.22+:NSFW 切换是 fire-and-forget 触发 refresh — 等待 mock 收到新 includeNsfw 才断言。</summary>
     private static async Task marketplacetempToggle(ModelMarketplaceViewModel vm, MockModelMarketplaceService mock, bool includeNsfw = false)
     {

@@ -73,6 +73,21 @@ public partial class App : Application
             var msg = $"[DispatcherUnhandled {DateTime.Now:O}] {ex}\n";
             try { File.AppendAllText(startupLogPath, msg); } catch { }
             System.Diagnostics.Debug.WriteLine(msg);
+
+            // v1.0.0.x (2026-09-22):DataBindEngine 抛的 binding 异常(read-only TwoWay、
+            // missing source 等)默认会让 WPF swallow + Shutdown — 把整个 app kill 掉。
+            // 这类 exception 来自单个 binding 表达式,swallow 后 UI 仍能继续运行
+            // (问题 binding 显示 fallback 值)。其它真 fatal 异常仍让 WPF 默认行为终止。
+            // WPF binding engine 没有专门的 BindingExpressionException 类型 — 用 stack
+            // 顶层是否来自 MS.Internal.Data 命名空间判断。
+            var isBindingEngineError =
+                ex is System.InvalidOperationException
+                && !string.IsNullOrEmpty(ex.StackTrace)
+                && ex.StackTrace.Contains("MS.Internal.Data", StringComparison.Ordinal);
+            if (isBindingEngineError)
+            {
+                args.Handled = true;
+            }
         };
         AppDomain.CurrentDomain.UnhandledException += (s, args) =>
         {

@@ -856,12 +856,49 @@ public class MainViewModel : ViewModelBase
         CurrentSection = MainSection.Downloads;
         if (_downloadsViewModel is null)
         {
-            // v1.0.0.x (2026-09-19) T52 v2:ShowDownloads wiring — resolveImport helper 暂返 null
-            // (URL → resolve → GetByIdAsync 完整链路在 Task 12 由 MainViewModel 提供,实现包装 IModelSource.TryResolveAsync)。
-            // showDialog 走 T9 ShowDownloadToModelsDialogAndEnqueueAsync(返 (kind, mode))。
+            // v1.0.0.x (2026-09-22) T52 v3 直链真名修复:resolveImport 改成真实 resolver —
+            // 复制 ShowModels 的 ModelSourceFactory + per-source HttpClient 模式,让粘贴 URL
+            // (civitai.com/models/{id} / huggingface.co/{owner}/{repo}) 走 IModelSource.GetByIdAsync
+            // 拉真实 ModelEntry;直链路径(/api/download/models/{id})复用同套 source 拉详情后
+            // 自动入队,标题用 CivitAI 真名而不是 "CivitAI #{modelId}"。
+            var http = _http
+                ?? throw new InvalidOperationException(
+                    "HttpClient not wired — App.xaml.cs 未在 MainViewModel ctor 传 HttpClient");
+            var builder = _httpBuilder ?? (_ => http);
+            var sources = ModelSourceFactory.CreateAll(_settings, builder, logger: _logger);
+            var logger = _logger;
+            var settings = _settings;
+            async Task<ModelEntry?> ResolveImportAsync(string url)
+            {
+                var parsed = ModelUrlParser.Parse(url);
+                if (parsed is null) return null;
+                // 直链 /api/download/models/{id} 也走同套 source — 复用 GetByIdAsync 拉真实 title/kind/versions,
+                // caller 拿到 entry 后走 EnqueueVersionCommand(Dialog 默认 kind=entry.Kind,文件名
+                // 走 ModelDownloader 路径模板 "<modelsDir>/<kind>/<modelSlug>-<id8>/<versionSlug>-<vid8>/<file>")。
+                var src = sources.FirstOrDefault(s => s.SourceKind == parsed.Value.source);
+                if (src is null)
+                {
+                    logger?.Warn("downloads-resolver",
+                        $"source {parsed.Value.source} 未启用或被禁用,identifier={parsed.Value.identifier}");
+                    return null;
+                }
+                var id = parsed.Value.identifier.StartsWith(ModelUrlParser.CivitAiDownloadMarker, StringComparison.Ordinal)
+                    ? parsed.Value.identifier[ModelUrlParser.CivitAiDownloadMarker.Length..]
+                    : parsed.Value.identifier;
+                try
+                {
+                    return await src.GetByIdAsync(id, CancellationToken.None).ConfigureAwait(true);
+                }
+                catch (HttpRequestException ex)
+                {
+                    logger?.Warn("downloads-resolver",
+                        $"GET {parsed.Value.source}/{id} 失败: {ex.Message}");
+                    return null;
+                }
+            }
             _downloadsViewModel = new DownloadsViewModel(
                 queue: _downloadsQueueService!,
-                resolveImport: _ => Task.FromResult<ModelEntry?>(null),
+                resolveImport: ResolveImportAsync,
                 showDialog: (m, v) => ShowDownloadToModelsDialogAndEnqueueAsync(m, v),
                 settings: _settings);
             _downloadsView = DownloadsViewFactory is null

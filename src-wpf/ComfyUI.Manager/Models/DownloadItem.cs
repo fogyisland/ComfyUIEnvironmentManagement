@@ -21,7 +21,15 @@ public partial class DownloadItem : INotifyPropertyChanged
     public ModelSourceKind Source { get; init; }
     public string SourceId { get; init; } = "";
     public string VersionName { get; init; } = "";
-    public long TotalBytes { get; init; }
+    // v1.0.0.x (2026-09-22):TotalBytes 改为 mutable — Enqueue 时先用 version.SizeBytes 填,
+    // 真实下载完成后 WorkerLoop 用 result.SizeBytes 反写(CivitAI API size=0 或直链 fallback
+    // entry 都没 size,只有实际下载完才知道)。UI SizeDisplay 依赖此字段,必须 INPC。
+    private long _totalBytes;
+    public long TotalBytes
+    {
+        get => _totalBytes;
+        set { if (_totalBytes != value) { _totalBytes = value; OnPropertyChanged(); OnPropertyChanged(nameof(ProgressPercent)); OnPropertyChanged(nameof(ProgressText)); OnPropertyChanged(nameof(SizeDisplay)); OnPropertyChanged(nameof(Eta)); OnPropertyChanged(nameof(EtaDisplay)); } }
+    }
     public string TargetPath { get; init; } = "";
     public ModelKind Kind { get; init; }
     public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;

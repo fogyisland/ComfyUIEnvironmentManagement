@@ -388,11 +388,11 @@
                         <StackPanel Grid.Column="0" Orientation="Horizontal">
                           <Border CornerRadius="4" Padding="6,2" Margin="0,0,4,0"
                                   Background="{Binding Kind, Converter={StaticResource ModelKindBadgeBrush}}">
-                            <TextBlock Text="{Binding Kind}" Foreground="White" FontSize="11" />
+                            <TextBlock Text="{Binding Kind, Mode=OneWay}" Foreground="White" FontSize="11" />
                           </Border>
                           <Border CornerRadius="4" Padding="6,2"
                                   Background="{Binding NsfwKind, Converter={StaticResource ModelNsfwBadgeBrush}}">
-                            <TextBlock Text="{Binding NsfwKind, Converter={StaticResource ModelNsfwBadgeText}}"
+                            <TextBlock Text="{Binding NsfwKind, Converter={StaticResource ModelNsfwBadgeText}, Mode=OneWay}"
                                        Foreground="White" FontSize="11" />
                           </Border>
                         </StackPanel>
@@ -403,7 +403,7 @@
                         </TextBlock>
                       </Grid>
                       <!-- 标题 — FontSize 15 bold,MaxHeight=36(2 行),CharacterEllipsis 截断 -->
-                      <TextBlock Text="{Binding Title}" FontWeight="Bold" FontSize="15"
+                      <TextBlock Text="{Binding Title, Mode=OneWay}" FontWeight="Bold" FontSize="15"
                                  TextWrapping="Wrap" MaxHeight="36"
                                  TextTrimming="CharacterEllipsis"
                                  Margin="0,6,0,0"
@@ -416,14 +416,13 @@
                         <Run Text=" · " />
                         <Run Text="{Binding BaseModel, Mode=OneWay, TargetNullValue=未指定}" />
                       </TextBlock>
-                      <!-- 简介 — FontSize 11,MaxHeight=30(2 行),过长 hover Border ToolTip 看完整 HTML -->
-                      <TextBlock Text="{Binding Description}"
-                                 FontSize="11" MaxHeight="30"
-                                 TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-                                 Margin="0,2,0,0"
-                                 Foreground="{DynamicResource OutlineBrush}" />
+                      <!-- v1.0.0.x (2026-09-22):用户反馈"干脆不要悬浮出来结果"——
+                           CivitAI description 是 HTML,即使 converter strip 后仍有
+                           `<`/`>`/`&` 残留让用户以为是 HTML 不干净;且 2 行高度 + 11 号字
+                           信息密度低,占空间。**直接隐藏 description preview 区域**,
+                           Title + Author·BaseModel 已经够用,完整 HTML 描述留给详情 Dialog。-->
                       <!-- 版本列表 — 紧凑单行 ☐ Name · Size + 📋 复制,无 border 包裹,占剩余 ~90px 高 -->
-                      <ItemsControl ItemsSource="{Binding Versions}" Margin="0,6,0,0">
+                      <ItemsControl ItemsSource="{Binding Versions, Mode=OneWay}" Margin="0,6,0,0">
                         <ItemsControl.ItemTemplate>
                           <DataTemplate DataType="{x:Type models:ModelVersionEntry}">
                             <Grid Margin="0,2">
@@ -432,7 +431,7 @@
                                 <ColumnDefinition Width="Auto" />
                               </Grid.ColumnDefinitions>
                               <StackPanel Grid.Column="0" Orientation="Horizontal">
-                                <CheckBox Content="{Binding Name}" FontSize="12"
+                                <CheckBox Content="{Binding Name, Mode=OneWay}" FontSize="12"
                                           Foreground="{DynamicResource OnSurfaceBrush}"
                                           VerticalAlignment="Center"
                                           Command="{Binding DataContext.ToggleVersionSelectionCommand,
@@ -446,19 +445,19 @@
                                   <Run Text="{Binding SizeDisplay, Mode=OneWay}" />
                                 </TextBlock>
                               </StackPanel>
-                              <!-- v1.0.0 T52:复制整张卡片 ModelEntry JSON 到剪贴板 — CommandParameter
-                                   必须绑 ModelEntry(整张卡片),不是 ModelVersionEntry(行)。
-                                   RelativeSource AncestorType=ItemsControl 拿外层 ItemsControl 的
-                                   DataContext(= 当前 ModelEntry),避 T51 R8 同款 DataContext inheritance 陷阱。 -->
+                              <!-- v1.0.0.x (2026-09-22):恢复 📋 按钮的"复制下载 URL"语义。
+                                   用户 2026-09-22 反馈"复制下载地址也是 { 不对"—— T52 task 8 把这按钮
+                                   偷偷换成了 CopyModelJsonCommand(整张 ModelEntry JSON)。
+                                   CommandParameter 绑 {Binding} 拿行级 ModelVersionEntry;
+                                   CopyDownloadUrlCommand 取 PrimaryDownloadUrl(或 Files[0].DownloadUrl fallback)。-->
                               <Button Grid.Column="1" Content="📋"
                                       Style="{StaticResource MaterialButton}"
                                       Padding="4,0" Margin="2,0,0,0"
                                       VerticalAlignment="Center"
-                                      ToolTip="复制 Model JSON 到剪贴板(用于「模型下载」菜单粘贴)"
-                                      Command="{Binding DataContext.CopyModelJsonCommand,
+                                      ToolTip="复制下载链接到剪贴板"
+                                      Command="{Binding DataContext.CopyDownloadUrlCommand,
                                                 RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                      CommandParameter="{Binding DataContext,
-                                                        RelativeSource={RelativeSource AncestorType=ItemsControl}}" />
+                                      CommandParameter="{Binding}" />
                             </Grid>
                           </DataTemplate>
                         </ItemsControl.ItemTemplate>

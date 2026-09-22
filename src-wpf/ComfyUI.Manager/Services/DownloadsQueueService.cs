@@ -286,8 +286,17 @@ public sealed class DownloadsQueueService : IDisposable
                 itemCts.Token).ConfigureAwait(false);
 
             if (itemCts.IsCancellationRequested) return;
+            // v1.0.0.x (2026-09-22):用真实下载字节数反写 TotalBytes,触发 SizeDisplay INPC。
+            // 此前 TotalBytes init-only,直链 fallback entry (SizeBytes=0) 或 API size 缺失的
+            // entry,Completed tab 永远显示 0b。
+            if (result.SizeBytes > 0)
+            {
+                item.TotalBytes = result.SizeBytes;
+            }
             item.Status = DownloadStatus.Completed;
             item.CompletedAtUtc = DateTime.UtcNow;
+            _logger?.Info("downloads",
+                $"Completed {item.Title} {item.VersionName} → {result.FilePath} ({FormatBytesForLog(item.TotalBytes)})");
             MoveTo(item, Active, Completed);
         }
         catch (OperationCanceledException) when (shutdownCt.IsCancellationRequested) { /* app 关闭,忽略 */ }
@@ -322,6 +331,16 @@ public sealed class DownloadsQueueService : IDisposable
         while (from.Remove(item)) { /* keep draining */ }
         // Only add to `to` if not already present (prevents duplicate entries from concurrent completion paths)
         if (!to.Contains(item)) to.Add(item);
+    }
+
+    // v1.0.0.x (2026-09-22):log 助手 — 不引 DownloadItem 的私有 formatter(它 private),
+    // 这里独立实现一份简单版。
+    private static string FormatBytesForLog(long bytes)
+    {
+        if (bytes <= 0) return "0 B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F2} KB";
+        if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024):F2} MB";
+        return $"{bytes / (1024.0 * 1024 * 1024):F2} GB";
     }
 
     public void Dispose()

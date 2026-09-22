@@ -107,6 +107,13 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
     // 失败(测试环境无 clipboard / STA 异常)catch 不抛 — UX 不强制成功。
     public ICommand CopyModelJsonCommand { get; }
 
+    // v1.0.0.x (2026-09-22):恢复 📋 按钮的"复制下载 URL"语义。
+    // 用户 2026-09-22 反馈"复制下载地址也是 { 不对"—— T52 task 8 commit ef2a1986f 把这个
+    // 按钮从 CopyDownloadUrlCommand 偷偷换成了 CopyModelJsonCommand(整张 ModelEntry JSON)。
+    // 这里还原:CommandParameter = ModelVersionEntry(行),取 PrimaryDownloadUrl 写剪贴板。
+    // PrimaryDownloadUrl 为空时 fallback 到 Files[0].DownloadUrl(两种 source 都覆盖)。
+    public ICommand CopyDownloadUrlCommand { get; }
+
     // v1.0.0.x (2026-09-18) T51:卡片版本行 📥 下载到 Models 按钮绑的命令。
     // CommandParameter = ModelVersionEntry(从 ItemsControl ItemTemplate 透传)。
     // 行为:弹 DownloadToModelsDialog,选 kind → 调 ModelDownloader.DownloadAsync。
@@ -197,6 +204,44 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
                 {
                     _logger?.Warn("model-marketplace", $"clipboard 写入失败: {ex.Message}");
                 }
+            }
+        });
+        // v1.0.0.x (2026-09-22):📋 按钮复制"模型名 + 下载链接"双行文本 ——
+        // 用户原话"复制时带上下载地址和模型名字"。
+        // 参数是 ModelVersionEntry(行级):Parent 拿 ModelEntry.Title,PrimaryDownloadUrl
+        // 为空时 fallback 到 Files[0].DownloadUrl(两种 source 都覆盖)。
+        // 剪贴板格式:第一行 = Title,第二行 = URL,中间换行。
+        // DownloadsViewModel.ImportFromTextAsync 识别这个格式 → 不调 CivitAI API,
+        // 直接用真名入队,filename 走 <Title>-<VersionName>.safetensors 而非 "civitai-{id}.safetensors"。
+        // URL 为空时静默 no-op + console 提示,避免误导用户剪贴板无内容。
+        CopyDownloadUrlCommand = new RelayCommand(p =>
+        {
+            if (p is not ModelVersionEntry v) return;
+            var url = !string.IsNullOrEmpty(v.PrimaryDownloadUrl)
+                ? v.PrimaryDownloadUrl
+                : v.Files?.FirstOrDefault()?.DownloadUrl ?? "";
+            if (string.IsNullOrEmpty(url))
+            {
+                AppendConsole($"[复制] 版本 {v.Name} 无下载链接,跳过");
+                return;
+            }
+            var title = v.Parent?.Title;
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                // 没拿到 Title(测试 stub 或 Parent 断链),fallback 到纯 URL 单行。
+                title = "";
+            }
+            var payload = string.IsNullOrEmpty(title) ? url : $"{title}\n{url}";
+            try
+            {
+                Clipboard.SetText(payload);
+                AppendConsole(
+                    $"[复制] {v.Name} 已复制 ({payload.Length} 字符)"
+                    + (string.IsNullOrEmpty(title) ? "" : $",含标题「{title}」"));
+            }
+            catch (Exception ex)
+            {
+                _logger?.Warn("model-marketplace", $"clipboard 写入失败: {ex.Message}");
             }
         });
 

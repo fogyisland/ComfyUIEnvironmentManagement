@@ -47,13 +47,13 @@
     <!-- 模型信息 -->
     <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="6" Padding="12" Margin="0,0,0,12">
       <StackPanel>
-        <TextBlock Text="{Binding ModelTitle}" FontWeight="Bold" FontSize="14" />
+        <TextBlock Text="{Binding ModelTitle, Mode=OneWay}" FontWeight="Bold" FontSize="14" />
         <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="{DynamicResource OutlineBrush}">
-          <Run Text="{Binding ModelKindDisplay}" />
+          <Run Text="{Binding ModelKindDisplay, Mode=OneWay}" />
           <Run Text=" · 来源: " />
-          <Run Text="{Binding ModelSource}" />
+          <Run Text="{Binding ModelSource, Mode=OneWay}" />
           <Run Text=" · ID: " />
-          <Run Text="{Binding ModelSourceId}" />
+          <Run Text="{Binding ModelSourceId, Mode=OneWay}" />
         </TextBlock>
       </StackPanel>
     </Border>
@@ -61,8 +61,8 @@
     <!-- 目标目录 -->
     <TextBlock Text="目标目录" FontWeight="Bold" FontSize="11"
                Foreground="{DynamicResource OutlineBrush}" />
-    <TextBlock Text="{Binding TargetDirectory}" FontFamily="Consolas" FontSize="11"
-               TextTrimming="CharacterEllipsis" ToolTip="{Binding TargetDirectory}"
+    <TextBlock Text="{Binding TargetDirectory, Mode=OneWay}" FontFamily="Consolas" FontSize="11"
+               TextTrimming="CharacterEllipsis" ToolTip="{Binding TargetDirectory, Mode=OneWay}"
                Margin="0,2,0,12" />
 
     <!-- Kind 选择 RadioButton 组(Ruling 8 fix) -->
@@ -83,16 +83,16 @@
     <!-- 最终路径预览 -->
     <TextBlock Text="将下载到" FontWeight="Bold" FontSize="11"
                Foreground="{DynamicResource OutlineBrush}" Margin="0,12,0,4" />
-    <TextBlock Text="{Binding FinalPathPreview}" FontFamily="Consolas" FontSize="10"
-               TextTrimming="CharacterEllipsis" ToolTip="{Binding FinalPathPreview}"
+    <TextBlock Text="{Binding FinalPathPreview, Mode=OneWay}" FontFamily="Consolas" FontSize="10"
+               TextTrimming="CharacterEllipsis" ToolTip="{Binding FinalPathPreview, Mode=OneWay}"
                Foreground="{DynamicResource PrimaryBrush}" />
 
     <!-- 进度区 -->
     <StackPanel Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVisibility}}"
                 Margin="0,12,0,0">
-      <ProgressBar Value="{Binding ProgressPercent}" Minimum="0" Maximum="100"
+      <ProgressBar Value="{Binding ProgressPercent, Mode=OneWay}" Minimum="0" Maximum="100"
                    Height="6" Margin="0,0,0,4" />
-      <TextBlock Text="{Binding ProgressText}" FontSize="11"
+      <TextBlock Text="{Binding ProgressText, Mode=OneWay}" FontSize="11"
                  Foreground="{DynamicResource OutlineBrush}" />
     </StackPanel>
 
@@ -102,8 +102,8 @@
             CornerRadius="4" Padding="12" Margin="0,12,0,0">
       <StackPanel>
         <TextBlock Text="✅ 下载完成" FontWeight="Bold" Foreground="White" />
-        <TextBlock Text="{Binding CompletedFilePath}" FontSize="11" Foreground="White"
-                   TextTrimming="CharacterEllipsis" ToolTip="{Binding CompletedFilePath}"
+        <TextBlock Text="{Binding CompletedFilePath, Mode=OneWay}" FontSize="11" Foreground="White"
+                   TextTrimming="CharacterEllipsis" ToolTip="{Binding CompletedFilePath, Mode=OneWay}"
                    Margin="0,4,0,0" />
       </StackPanel>
     </Border>
@@ -113,7 +113,7 @@
             Background="#FF6B6B" CornerRadius="4" Padding="12" Margin="0,12,0,0">
       <StackPanel>
         <TextBlock Text="❌ 下载失败" FontWeight="Bold" Foreground="White" />
-        <TextBlock Text="{Binding ErrorMessage}" Foreground="White"
+        <TextBlock Text="{Binding ErrorMessage, Mode=OneWay}" Foreground="White"
                    TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0" />
       </StackPanel>
     </Border>
@@ -140,16 +140,16 @@
       <!-- v1.0.0.x (2026-09-19) T52 v2:kind 选好后,用户选「下载」或「加入队列」
            默认「加入队列」(T52 v2 UX 决策 — queue-first 体验)。 -->
       <RadioButton x:Name="EnqueueRadio" GroupName="DownloadModeGroup"
-                   Content="加入队列" IsChecked="{Binding SelectedMode, Converter={StaticResource EnumEqualsConverter}, ConverterParameter=Enqueue}"
+                   Content="加入队列" IsChecked="{Binding SelectedMode, Mode=OneWay, Converter={StaticResource EnumEqualsConverter}, ConverterParameter=Enqueue}"
                    Click="OnModeRadioClicked" Tag="Enqueue"
                    VerticalAlignment="Center" Margin="8,0,8,0" />
       <RadioButton x:Name="DownloadRadio" GroupName="DownloadModeGroup"
-                   Content="立即下载" IsChecked="{Binding SelectedMode, Converter={StaticResource EnumEqualsConverter}, ConverterParameter=Download}"
+                   Content="立即下载" IsChecked="{Binding SelectedMode, Mode=OneWay, Converter={StaticResource EnumEqualsConverter}, ConverterParameter=Download}"
                    Click="OnModeRadioClicked" Tag="Download"
                    VerticalAlignment="Center" Margin="0,0,8,0" />
       <Button Content="确定"
               Command="{Binding ConfirmCommand}"
-              IsEnabled="{Binding CanConfirm}"
+              IsEnabled="{Binding CanConfirm, Mode=OneWay}"
               Style="{StaticResource MaterialButton}" />
     </StackPanel>
   </StackPanel>

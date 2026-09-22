@@ -449,6 +449,65 @@ public sealed class RelativeTimeConverter : IValueConverter
     }
 }
 
+/// <summary>v1.0.0.x (2026-09-22):模型市场 Description 渲染 —
+/// CivitAI 的 description 字段是 HTML(含 `<p>` `<br>` `<a>` `<strong>` `&amp;` `&#039;` 等),
+/// 直接 bind TextBlock 会显示原始 HTML tags + 实体字符,看起来"像网页源码"而非文字。
+/// 这里做最轻量的 HTML strip:把 tags 替换成空格 / 实体 `&xxx;` 还原 / 合并连续空白 + 200 字截断。
+/// 不做 Markdown 解析或样式渲染(避免引入新依赖)。
+/// null / 空字符串 → ""(UI TextBlock MaxHeight=30 自然空)。
+/// parameter 是可选 int 表示截断长度,默认 200。</summary>
+public sealed class DescriptionPreviewConverter : IValueConverter
+{
+    public static readonly DescriptionPreviewConverter Instance = new();
+
+    private static readonly System.Text.RegularExpressions.Regex TagsRegex =
+        new(@"<[^>]+>", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex EntitiesRegex =
+        new(@"&(nbsp|amp|lt|gt|quot|apos|#39|#x27);", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex WhitespaceRegex =
+        new(@"\s+", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public object Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
+    {
+        if (value is not string html || string.IsNullOrWhiteSpace(html)) return "";
+
+        // 1) strip HTML tags → 空格(避免 "abc<b>def" 拼成 "abcdef")
+        var text = TagsRegex.Replace(html, " ");
+        // 2) 解码常见 HTML 实体
+        text = EntitiesRegex.Replace(text, m => m.Value switch
+        {
+            "&nbsp;" => " ",
+            "&amp;" => "&",
+            "&lt;" => "<",
+            "&gt;" => ">",
+            "&quot;" => "\"",
+            "&apos;" => "'",
+            "&#39;" => "'",
+            "&#x27;" => "'",
+            _ => m.Value,
+        });
+        // 3) 合并连续空白
+        text = WhitespaceRegex.Replace(text, " ").Trim();
+
+        // v1.0.0.x (2026-09-22):用户反馈"干脆不要悬浮出来结果"——
+        // 即使 main textblock 走 converter 走干净了,某些边缘场景(超长 description
+        // 经 word-boundary 截断 + 后段溢出)仍会显示 HTML-like 残留。
+        // 直接 return 短固定预览:120 字 word-boundary + ellipsis,
+        // 绝不出 "<p>" "<br />" "&amp;" 之类的字符(截断发生在已 clean 的 text 上)。
+        var maxLen = 120;
+        if (parameter is string s && int.TryParse(s, out var n) && n > 0) maxLen = n;
+        else if (parameter is int i && i > 0) maxLen = i;
+        if (text.Length <= maxLen) return text;
+        var cut = text.Substring(0, maxLen);
+        var lastIdx = cut.LastIndexOf(' ');
+        if (lastIdx > maxLen / 2) cut = cut.Substring(0, lastIdx);
+        return cut.TrimEnd() + "…";
+    }
+
+    public object ConvertBack(object value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
+        => Binding.DoNothing;
+}
+
 /// <summary>v1.0.0 T11:LocalModelCard.Source(string) == ConverterParameter(string) → Visible,
 /// 不等 → Collapsed。EnumEqualsVisibilityConverter 跟 string 不匹配 — Source 是从
 /// scanner 来的字符串(Local / CivitAi / HuggingFace 等)不是 enum,需要专门的 string 版本。

@@ -44,18 +44,18 @@
                     <!-- Cover placeholder(64x64 圆形) -->
                     <Border Grid.Column="0" Width="64" Height="64" CornerRadius="32"
                             Background="{DynamicResource SurfaceVariantBrush}" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Title[0]}" FontSize="28" FontWeight="Bold"
+                        <TextBlock Text="{Binding Title[0], Mode=OneWay}" FontSize="28" FontWeight="Bold"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Title}" FontWeight="Bold" />
-                        <TextBlock Text="{Binding VersionName}" Opacity="0.7" FontSize="11" />
+                        <TextBlock Text="{Binding Title, Mode=OneWay}" FontWeight="Bold" />
+                        <TextBlock Text="{Binding VersionName, Mode=OneWay}" Opacity="0.7" FontSize="11" />
                         <ProgressBar Value="{Binding ProgressPercent, Mode=OneWay}" Maximum="100" Height="6" Margin="0,4,0,0" />
                         <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                            <TextBlock Text="{Binding ProgressText}" FontSize="11" Margin="0,0,12,0" />
-                            <TextBlock Text="{Binding SpeedDisplay}" FontSize="11" Margin="0,0,12,0" />
+                            <TextBlock Text="{Binding ProgressText, Mode=OneWay}" FontSize="11" Margin="0,0,12,0" />
+                            <TextBlock Text="{Binding SpeedDisplay, Mode=OneWay}" FontSize="11" Margin="0,0,12,0" />
                             <TextBlock Text="ETA " FontSize="11" />
-                            <TextBlock Text="{Binding EtaDisplay}" FontSize="11" />
+                            <TextBlock Text="{Binding EtaDisplay, Mode=OneWay}" FontSize="11" />
                         </StackPanel>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -90,19 +90,31 @@
                 <TextBlock Text="📥 粘贴 CivitAI / HuggingFace 模型 URL 或 Model JSON"
                            FontWeight="Bold" Margin="0,0,0,8" />
                 <DockPanel>
-                    <Button DockPanel.Dock="Right" Content="📋 从剪贴板粘贴"
+                    <!-- v1.0.0.x (2026-09-22):拆分按钮 — 用户原话"右边是分析,或者是读入剪贴板"。
+                         "读入剪贴板" 只填 TextBox 不解析;"分析" 才解析并写入 ImportedModel。 -->
+                    <Button DockPanel.Dock="Right" Content="📋 读入剪贴板"
                             Command="{Binding ImportFromClipboardCommand}"
+                            ToolTip="读取剪贴板内容到左侧文本框(不解析)"
                             Style="{StaticResource MaterialButton}" Margin="8,0,0,0" />
-                    <Button DockPanel.Dock="Right" Content="导入"
-                            Command="{Binding ImportFromTextCommand}"
+                    <Button DockPanel.Dock="Right" Content="🔍 分析"
+                            Command="{Binding AnalyzeImportTextCommand}"
+                            ToolTip="解析左侧文本:URL → 拉模型详情;JSON → 反序列化;直链 → 直接入队"
                             Style="{StaticResource MaterialButton}" Margin="8,0,0,0" />
                     <TextBox Text="{Binding ImportText, UpdateSourceTrigger=PropertyChanged}" />
                 </DockPanel>
+                <!-- v1.0.0.x (2026-09-22):解析预览条 — 用户粘贴瞬间显示「分析」会做什么,
+                     让他们在按按钮前先看到路径。HasImportPreview 控制整条可见性。 -->
+                <Border Padding="8,4" Margin="0,8,0,0" CornerRadius="4"
+                        Background="{DynamicResource SurfaceVariantBrush}"
+                        BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1"
+                        Visibility="{Binding HasImportPreview, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Text="{Binding ImportPreview, Mode=OneWay}" TextWrapping="Wrap" />
+                </Border>
                 <Border Padding="8,4" Margin="0,8,0,0" CornerRadius="4"
                         Background="{DynamicResource SurfaceBrush}"
                         BorderBrush="{DynamicResource ErrorBrush}" BorderThickness="1"
                         Visibility="{Binding HasError, Converter={StaticResource BoolToVisibility}}">
-                    <TextBlock Text="{Binding ImportError}" Foreground="{DynamicResource ErrorBrush}" />
+                    <TextBlock Text="{Binding ImportError, Mode=OneWay}" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" />
                 </Border>
             </StackPanel>
         </Border>
@@ -121,9 +133,9 @@
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Right" Text="🔄 导入另一个"
                                    MouseLeftButtonUp="OnResetClicked" Cursor="Hand" Margin="8,0,0,0" />
-                        <TextBlock Text="{Binding ImportedModel.Title}" FontWeight="Bold" FontSize="16" />
+                        <TextBlock Text="{Binding ImportedModel.Title, Mode=OneWay}" FontWeight="Bold" FontSize="16" />
                     </DockPanel>
-                    <ItemsControl ItemsSource="{Binding ImportedModel.Versions}" Margin="0,8,0,0">
+                    <ItemsControl ItemsSource="{Binding ImportedModel.Versions, Mode=OneWay}" Margin="0,8,0,0">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type models:ModelVersionEntry}">
                                 <Border Padding="8,4" Margin="0,2" CornerRadius="4"
@@ -134,8 +146,8 @@
                                                 CommandParameter="{Binding}"
                                                 Style="{StaticResource MaterialButton}" />
                                         <StackPanel>
-                                            <TextBlock Text="{Binding Name}" FontWeight="Bold" />
-                                            <TextBlock Text="{Binding SizeDisplay}" FontSize="11" Opacity="0.7" />
+                                            <TextBlock Text="{Binding Name, Mode=OneWay}" FontWeight="Bold" />
+                                            <TextBlock Text="{Binding SizeDisplay, Mode=OneWay}" FontSize="11" Opacity="0.7" />
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
@@ -145,9 +157,13 @@
                 </StackPanel>
             </Border>
 
-            <!-- Tab 队列 -->
+            <!-- Tab 队列 — v1.0.0.x (2026-09-22):(N) 计数从写死的 "(0)" 改为绑定
+                 ActiveCount/CompletedCount/FailedCount(CollectionChanged 已在 ctor 挂监听)。
+                 用 StringFormat= 直接生成字符串,保留 ControlTemplate 里
+                 ContentPresenter ContentSource=Header 的居中样式。 -->
             <TabControl Grid.Row="1">
-                <TabItem Header="📥 当前下载 (0)" Style="{StaticResource DownloadsTabItemStyle}">
+                <TabItem Header="{Binding ActiveCount, StringFormat='📥 当前下载 ({0})', Mode=OneWay}"
+                         Style="{StaticResource DownloadsTabItemStyle}">
                     <Grid>
                         <TextBlock Text="无正在进行的下载" HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Visibility="{Binding ActiveCount, Converter={StaticResource ZeroCountToVisibility}, ConverterParameter=invert}" />
@@ -155,7 +171,8 @@
                                       Visibility="{Binding ActiveCount, Converter={StaticResource ZeroCountToVisibility}}" />
                     </Grid>
                 </TabItem>
-                <TabItem Header="✅ 已完成 (0)" Style="{StaticResource DownloadsTabItemStyle}">
+                <TabItem Header="{Binding CompletedCount, StringFormat='✅ 已完成 ({0})', Mode=OneWay}"
+                         Style="{StaticResource DownloadsTabItemStyle}">
                     <Grid>
                         <TextBlock Text="暂无已完成下载" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         <ItemsControl ItemsSource="{Binding Completed}">
@@ -168,9 +185,9 @@
                                                     Visibility="{Binding CanOpenFolder, Converter={StaticResource BoolToVisibility}}"
                                                     Style="{StaticResource MaterialButton}" />
                                             <StackPanel>
-                                                <TextBlock Text="{Binding Title}" FontWeight="Bold" />
-                                                <TextBlock Text="{Binding SizeDisplay}" FontSize="11" Opacity="0.7" />
-                                                <TextBlock Text="{Binding CompletedAtUtc, Converter={StaticResource IsoDateTimeConverter}}"
+                                                <TextBlock Text="{Binding Title, Mode=OneWay}" FontWeight="Bold" />
+                                                <TextBlock Text="{Binding SizeDisplay, Mode=OneWay}" FontSize="11" Opacity="0.7" />
+                                                <TextBlock Text="{Binding CompletedAtUtc, Converter={StaticResource IsoDateTimeConverter}, Mode=OneWay}"
                                                            FontSize="11" Opacity="0.5" />
                                             </StackPanel>
                                         </DockPanel>
@@ -180,7 +197,8 @@
                         </ItemsControl>
                     </Grid>
                 </TabItem>
-                <TabItem Header="❌ 失败 (0)" Style="{StaticResource DownloadsTabItemStyle}">
+                <TabItem Header="{Binding FailedCount, StringFormat='❌ 失败 ({0})', Mode=OneWay}"
+                         Style="{StaticResource DownloadsTabItemStyle}">
                     <Grid>
                         <TextBlock Text="暂无失败下载" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         <ItemsControl ItemsSource="{Binding Failed}">
@@ -192,8 +210,8 @@
                                                     Command="{Binding RetryCommand}"
                                                     Style="{StaticResource MaterialButton}" />
                                             <StackPanel>
-                                                <TextBlock Text="{Binding Title}" FontWeight="Bold" />
-                                                <TextBlock Text="{Binding ErrorMessage}" Foreground="{DynamicResource ErrorBrush}"
+                                                <TextBlock Text="{Binding Title, Mode=OneWay}" FontWeight="Bold" />
+                                                <TextBlock Text="{Binding ErrorMessage, Mode=OneWay}" Foreground="{DynamicResource ErrorBrush}"
                                                            FontSize="11" TextWrapping="Wrap" MaxHeight="40" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                         </DockPanel>

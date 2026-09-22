@@ -1,5 +1,6 @@
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading.Tasks;
 using ComfyUI.Manager.Data;
 using ComfyUI.Manager.Models;
@@ -100,15 +101,311 @@ public class DownloadsViewModelTests
         Assert.Equal("", vm.ImportText);
     }
 
+    // ===== v1.0.0.x (2026-09-22) ImportPreview 测试 — 用户反馈"导入始终无法用"
+    // 重做 import zone 后,ImportText 改动应即时给预览。=====
+
+    [Fact]
+    public void ImportText_Empty_HasImportPreviewIsFalse()
+    {
+        var (_, vm, _) = Setup();
+        Assert.False(vm.HasImportPreview);
+        Assert.Null(vm.ImportPreview);
+    }
+
+    [Fact]
+    public void ImportText_CivitAiDownloadUrl_PreviewShowsDirectLink()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "https://civitai.com/api/download/models/12345?type=Model&format=SafeTensor";
+
+        Assert.True(vm.HasImportPreview);
+        Assert.Contains("CivitAI 下载直链", vm.ImportPreview);
+        Assert.Contains("12345", vm.ImportPreview);
+        Assert.DoesNotContain("拉取详情", vm.ImportPreview); // 直链不走 API
+    }
+
+    [Fact]
+    public void ImportText_CivitAiModelPage_PreviewShowsWillFetch()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "https://civitai.com/models/12345";
+
+        Assert.True(vm.HasImportPreview);
+        Assert.Contains("CivitAI 模型页", vm.ImportPreview);
+        Assert.Contains("拉取详情", vm.ImportPreview);
+    }
+
+    [Fact]
+    public void ImportText_HuggingFaceUrl_PreviewShowsRepo()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "https://huggingface.co/owner/repo";
+
+        Assert.True(vm.HasImportPreview);
+        Assert.Contains("HuggingFace", vm.ImportPreview);
+        Assert.Contains("owner/repo", vm.ImportPreview);
+    }
+
+    [Fact]
+    public void ImportText_ValidJson_PreviewShowsTitle()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "{\"source\":\"CivitAi\",\"source_id\":\"1\",\"title\":\"MyModel\",\"versions\":[{\"id\":\"v1\"}]}";
+
+        Assert.True(vm.HasImportPreview);
+        Assert.Contains("MyModel", vm.ImportPreview);
+    }
+
+    [Fact]
+    public void ImportText_BrokenJson_PreviewShowsJsonError()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "{ this is not json";
+
+        Assert.True(vm.HasImportPreview);
+        Assert.Contains("JSON", vm.ImportPreview);
+        // 不调用 ImportFromTextCommand 也能看到提示 — 用户在按分析前就知道会失败
+    }
+
+    [Fact]
+    public void ImportText_UnknownText_PreviewShowsHint()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "random text";
+
+        Assert.True(vm.HasImportPreview);
+        Assert.Contains("既不是 URL 也不是 JSON", vm.ImportPreview);
+    }
+
+    [Fact]
+    public void ImportText_UnknownUrl_PreviewShowsUrlError()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "https://example.com/something";
+
+        Assert.True(vm.HasImportPreview);
+        Assert.Contains("无法识别的 URL", vm.ImportPreview);
+    }
+
+    [Fact]
+    public void ImportText_Cleared_HasImportPreviewIsFalse()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "https://civitai.com/models/12345";
+        Assert.True(vm.HasImportPreview);
+
+        vm.ImportText = "";
+
+        Assert.False(vm.HasImportPreview);
+        Assert.Null(vm.ImportPreview);
+    }
+
+    [Fact]
+    public async Task AnalyzeImportTextCommand_WithUrl_RunsResolveImport()
+    {
+        var (_, vm, sink) = Setup();
+        var model = new ModelEntry { Title = "X", Source = ModelSourceKind.CivitAi, SourceId = "1" };
+        sink.ResolveResult = model;
+        vm.ImportText = "https://civitai.com/models/12345";
+
+        Assert.True(vm.AnalyzeImportTextCommand.CanExecute(null));
+        await vm.AnalyzeImportTextCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, sink.ResolveCallCount);
+        Assert.Same(model, vm.ImportedModel);
+    }
+
+    [Fact]
+    public void AnalyzeImportTextCommand_EmptyText_CannotExecute()
+    {
+        var (_, vm, _) = Setup();
+        Assert.False(vm.AnalyzeImportTextCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void AnalyzeImportTextCommand_WhitespaceText_CannotExecute()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "   \t  ";
+        Assert.False(vm.AnalyzeImportTextCommand.CanExecute(null));
+    }
+
+    // ===== v1.0.0.x (2026-09-22) T52 v3 直链真名 + 自动入队测试 — 用户原话
+    // "分析后下载不会进入到下载队列中,下载内容必须要带上名称"。两个需求合一:
+    // (1) 直链粘贴 → 「分析」必须自动入队,不再要求用户手动点 📥。
+    // (2) 文件名走 CivitAI API 拉到的真名(而非 "civitai-{id}.safetensors")。
+    // =====
+
+    /// <summary>CivitAI 直链 + API 拉到真名 → ImportedModel = 真名 entry + 队列 1 项 + 文件名带真名。</summary>
+    [Fact]
+    public async Task DirectLink_WithApiSuccess_AutoEnqueuesWithRealTitle()
+    {
+        var (svc, vm, sink) = Setup();
+        var realEntry = new ModelEntry
+        {
+            Title = "RealModelName",
+            Source = ModelSourceKind.CivitAi,
+            SourceId = "12345",
+            Kind = ModelKind.LORA,
+            Versions = new[]
+            {
+                new ModelVersionEntry
+                {
+                    Id = "CivitAi:12345:99",
+                    SourceVersionId = "99",
+                    Name = "v1.0",
+                    SizeBytes = 1024,
+                    PrimaryDownloadUrl = "https://civitai.com/api/download/models/12345?type=Model&format=SafeTensor",
+                    Files = new[] { new ModelFile { Name = "rmn.safetensors", Format = "Safe Tensor", SizeBytes = 1024, DownloadUrl = "https://civitai.com/api/download/models/12345?type=Model&format=SafeTensor", IsPrimary = true } },
+                },
+            },
+        };
+        typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.Parent))!.SetValue(realEntry.Versions[0], realEntry);
+        sink.ResolveResult = realEntry;
+
+        vm.ImportText = "https://civitai.com/api/download/models/12345?type=Model&format=SafeTensor";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Same(realEntry, vm.ImportedModel);
+        Assert.Equal("RealModelName", vm.ImportedModel!.Title);
+        Assert.Null(vm.ImportError);                  // API 成功无 fallback warn
+        Assert.Equal(1, sink.ResolveCallCount);        // 解析直链 = 1 次 API
+        Assert.Single(svc.Active);                    // 自动入队 = 1 项
+        Assert.Equal("RealModelName", svc.Active[0].Title);
+    }
+
+    /// <summary>直链 + API 抛 HttpRequestException → 退回 minimal entry + 仍自动入队 + ImportError 提示 fallback。</summary>
+    [Fact]
+    public async Task DirectLink_WithApiFailure_AutoEnqueuesMinimalWithFallbackWarn()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;
+
+        vm.ImportText = "https://civitai.com/api/download/models/12345";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.NotNull(vm.ImportedModel);              // 退回 minimal entry,仍显示卡片
+        Assert.Equal("CivitAI #12345", vm.ImportedModel!.Title); // 占位标题
+        Assert.Contains("CivitAI API 拉取失败", vm.ImportError);
+        Assert.Contains("建议改用 https://civitai.com/models/12345", vm.ImportError);
+        Assert.Single(svc.Active);                    // 即使 fallback 也自动入队 — 用户已点「分析」
+        Assert.Equal("CivitAI #12345", svc.Active[0].Title);
+    }
+
+    /// <summary>直链 + API 返 null(404 等) → 同样退回 minimal + 入队 + fallback warn。</summary>
+    [Fact]
+    public async Task DirectLink_WithApiReturningNull_AutoEnqueuesMinimalWithFallbackWarn()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ResolveResult = null;
+
+        vm.ImportText = "https://civitai.com/api/download/models/12345";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.NotNull(vm.ImportedModel);
+        Assert.Equal("CivitAI #12345", vm.ImportedModel!.Title);
+        Assert.Contains("CivitAI API 拉取失败", vm.ImportError);
+        Assert.Single(svc.Active);
+    }
+
+    /// <summary>model page URL(非直链) → 仍走 API → ImportedModel,但**不**入队,等用户点 📥。</summary>
+    [Fact]
+    public async Task ModelPageUrl_DoesNotAutoEnqueue_WaitsForUserClick()
+    {
+        var (svc, vm, sink) = Setup();
+        var model = new ModelEntry { Title = "Test", Source = ModelSourceKind.CivitAi, SourceId = "1" };
+        sink.ResolveResult = model;
+
+        vm.ImportText = "https://civitai.com/models/12345";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Same(model, vm.ImportedModel);
+        Assert.Null(vm.ImportError);
+        Assert.Empty(svc.Active);                     // model page 不自动入队
+    }
+
+    // ===== v1.0.0.x (2026-09-22)「Title\nURL」双行格式 ——
+    // ModelMarketplaceViewModel.CopyDownloadUrlCommand 复制 "RealModelName\nhttps://..."
+    // 到剪贴板;用户粘到下载框 → 第一行 = 标题,第二行 = URL。
+    // 这里固化:跳过 CivitAI API,直接 BuildMinimalEntryFromCivitAiDownload 用真名入队。
+    // =====
+
+    /// <summary>双行 + CivitAI 直链 → 跳过 API,Title 走 nameLine,自动入队带真名。</summary>
+    [Fact]
+    public async Task DoubleLineFormat_WithCivitAiDownloadLink_AutoEnqueuesWithNameLineAsTitle()
+    {
+        var (svc, vm, sink) = Setup();
+        sink.ThrowHttpOnResolve = true;  // 验证双行路径不调 API(即使 API 会抛也不该走)
+
+        vm.ImportText = "RealModelName\nhttps://civitai.com/api/download/models/12345?type=Model&format=SafeTensor";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        // Title 必须走 nameLine,不是占位 "CivitAI #12345"。
+        Assert.NotNull(vm.ImportedModel);
+        Assert.Equal("RealModelName", vm.ImportedModel!.Title);
+        Assert.Null(vm.ImportError);                  // 双行路径无 fallback warn
+        Assert.Equal(0, sink.ResolveCallCount);        // 双行 → 0 次 API(完全跳过)
+        Assert.Single(svc.Active);
+        Assert.Equal("RealModelName", svc.Active[0].Title);
+    }
+
+    /// <summary>双行 + 非直链(model page) → 走 urlLine 走 ResolveImport,Title 仍走 nameLine 解析结果或 nameLine 自己(由 ResolveImport 决定)。</summary>
+    [Fact]
+    public async Task DoubleLineFormat_WithModelPageUrl_DelegatesSecondLineToResolve()
+    {
+        var (svc, vm, sink) = Setup();
+        var model = new ModelEntry { Title = "FromApi", Source = ModelSourceKind.CivitAi, SourceId = "1" };
+        sink.ResolveResult = model;
+
+        vm.ImportText = "UserSuppliedName\nhttps://civitai.com/models/12345";
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        // 模型页走 ResolveImport(urlLine),nameLine 这条路只用第一行解析 nameLine
+        Assert.Equal(1, sink.ResolveCallCount);
+        Assert.Same(model, vm.ImportedModel);
+        Assert.Empty(svc.Active);                     // model page 不自动入队
+    }
+
+    /// <summary>第一行是空 / 第二行不是 URL → 不进双行分支,走原 random text → ImportError。</summary>
+    [Fact]
+    public async Task DoubleLineFormat_InvalidShape_FallsThroughToNormalError()
+    {
+        var (svc, vm, sink) = Setup();
+        vm.ImportText = "\nnot-a-url";
+
+        await vm.ImportFromTextCommand.ExecuteAsync(null);
+
+        Assert.Null(vm.ImportedModel);
+        Assert.NotNull(vm.ImportError);                // 既不是 URL 也不是 JSON → 报错
+        Assert.Empty(svc.Active);
+        Assert.Equal(0, sink.ResolveCallCount);
+    }
+
+    /// <summary>ImportPreview 对双行直链应显示 "✅ 「name」+ CivitAI 直链(model #id)" 文案。</summary>
+    [Fact]
+    public void ImportText_TitleUrlDoubleLine_PreviewShowsNameAndLink()
+    {
+        var (_, vm, _) = Setup();
+        vm.ImportText = "RealModelName\nhttps://civitai.com/api/download/models/12345?type=Model&format=SafeTensor";
+
+        Assert.True(vm.HasImportPreview);
+        Assert.Contains("RealModelName", vm.ImportPreview);
+        Assert.Contains("CivitAI 直链", vm.ImportPreview);
+        Assert.Contains("12345", vm.ImportPreview);
+    }
+
     private class RecordingSink
     {
         public int ResolveCallCount;
         public ModelEntry? ResolveResult;
+        public bool ThrowHttpOnResolve; // v1.0.0.x (2026-09-22):模拟 CivitAI API 网络失败
         public (ModelKind, DownloadToModelsDialogViewModel.DownloadMode) DialogResult = (ModelKind.Checkpoint, DownloadToModelsDialogViewModel.DownloadMode.Cancel);
 
         public Task<ModelEntry?> ResolveImportAsync(string text)
         {
             ResolveCallCount++;
+            if (ThrowHttpOnResolve)
+                throw new HttpRequestException("simulated 503");
             return Task.FromResult(ResolveResult);
         }
 
