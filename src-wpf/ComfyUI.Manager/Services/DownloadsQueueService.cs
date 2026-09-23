@@ -81,10 +81,18 @@ public sealed class DownloadsQueueService : IDisposable
     public async Task<IReadOnlyList<DownloadItem>> LoadFromDiskAsync(CancellationToken ct)
     {
         var items = await _repo.LoadAsync(ct).ConfigureAwait(false);
+        // v1.0.0.x (2026-09-23) T59:启动时 stale entry 扫描 + mark —
+        // 识别 status ∈ {completed, failed} && total_bytes == 0 && target_path 不存在
+        // 的墓碑记录 → mark status=stale。CleanupStaleEntries 内部 fire-and-forget SaveToDiskAsync
+        // 持久化(只在 marked > 0 时)。磁盘文件不删 (Ruling 6)。
+        CleanupStaleEntries(items);
         foreach (var item in items)
         {
             if (item.Status is DownloadStatus.Downloading or DownloadStatus.Paused)
                 item.Status = DownloadStatus.Queued;
+            // v1.0.0.x (2026-09-23) T59:stale 墓碑不入 UI 任何 tab。
+            // 区别于 cancelled (UI 显示,有完成时间戳) — stale 是 "自动识别不可用" 不该混。
+            if (item.Status == DownloadStatus.Stale) continue;
             _lookup[item.Id] = item;
             WireCommands(item);
             // ObservableCollection mutations on UI thread (WPF) — dispatcher mirror, like MoveTo.
@@ -124,6 +132,31 @@ public sealed class DownloadsQueueService : IDisposable
 
         var all = Active.Concat(Completed).Concat(Failed).Concat(Cancelled).ToList();
         await _repo.SaveAsync(all, ct).ConfigureAwait(false);
+    }
+
+    // v1.0.0.x (2026-09-23) T59:启动时 stale entry 扫描 + mark。
+    // 条件:status ∈ {completed, failed} AND total_bytes == 0 AND target_path 不存在。
+    // Rationale: 真 stale = 既没 size 也没真文件,只标 completed/failed 历史墓碑。
+    // UI hide (Ruling 3),磁盘文件不删 (Ruling 6),save 一次持久化 (Ruling 5)。
+    private void CleanupStaleEntries(List<DownloadItem> items)
+    {
+        int marked = 0;
+        foreach (var item in items)
+        {
+            if (item.Status is DownloadStatus.Completed or DownloadStatus.Failed
+                && item.TotalBytes == 0
+                && !string.IsNullOrEmpty(item.TargetPath)
+                && !System.IO.File.Exists(item.TargetPath))
+            {
+                item.Status = DownloadStatus.Stale;
+                marked++;
+            }
+        }
+        if (marked > 0)
+        {
+            _logger?.Info("downloads", $"Marked {marked} stale entries on startup (total_bytes=0 + target_path missing)");
+            _ = SaveToDiskAsync(CancellationToken.None);
+        }
     }
 
     public DownloadItem Enqueue(ModelEntry model, ModelVersionEntry version, ModelKind kind, string targetPath)
