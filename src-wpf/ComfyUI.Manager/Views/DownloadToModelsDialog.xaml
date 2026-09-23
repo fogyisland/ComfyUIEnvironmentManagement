@@ -80,6 +80,29 @@
       </ItemsControl.ItemTemplate>
     </ItemsControl>
 
+    <!-- v1.0.0.x (2026-09-22) T52 v5 task 4:用户可手动覆盖子目录(默认按 Kind 自动)。
+         BorderBrush 绑 IsSubfolderValid,valid=true → OkBrush (无红框),false → ErrorBrush (红框提醒)。
+         inverse=true 翻转:IsSubfolderValid=true (valid) → OkBrush。 -->
+    <TextBlock Text="子目录" FontWeight="Bold" FontSize="11"
+               Foreground="{DynamicResource OutlineBrush}" Margin="0,12,0,4" />
+    <DockPanel>
+      <TextBlock DockPanel.Dock="Right" Text="💡 Kind 决定默认值,可改"
+                 FontSize="10" Foreground="{DynamicResource OutlineBrush}"
+                 VerticalAlignment="Center" Margin="8,4,0,0" />
+      <TextBox Text="{Binding Subfolder, UpdateSourceTrigger=PropertyChanged}"
+               FontFamily="Consolas" FontSize="11"
+               ToolTip="子目录名(可改,默认按 Kind 自动;Other 类型请自定义)"
+               BorderBrush="{Binding IsSubfolderValid, Converter={StaticResource BoolToErrorBrush}, ConverterParameter=inverse}" />
+    </DockPanel>
+
+    <!-- v1.0.0.x (2026-09-22) T52 v5 task 4:用户可改文件名(默认 Title-VersionName.safetensors)。 -->
+    <TextBlock Text="文件名" FontWeight="Bold" FontSize="11"
+               Foreground="{DynamicResource OutlineBrush}" Margin="0,12,0,4" />
+    <TextBox Text="{Binding CustomFileName, UpdateSourceTrigger=PropertyChanged}"
+             FontFamily="Consolas" FontSize="11"
+             ToolTip="落盘文件名(含扩展名,默认 Title-VersionName.safetensors)"
+             BorderBrush="{Binding IsFileNameValid, Converter={StaticResource BoolToErrorBrush}, ConverterParameter=inverse}" />
+
     <!-- 最终路径预览 -->
     <TextBlock Text="将下载到" FontWeight="Bold" FontSize="11"
                Foreground="{DynamicResource OutlineBrush}" Margin="0,12,0,4" />
@@ -147,9 +170,12 @@
                    Content="立即下载" IsChecked="{Binding SelectedMode, Mode=OneWay, Converter={StaticResource EnumEqualsConverter}, ConverterParameter=Download}"
                    Click="OnModeRadioClicked" Tag="Download"
                    VerticalAlignment="Center" Margin="0,0,8,0" />
+      <!-- v1.0.0.x (2026-09-22) T52 v5 task 4:Confirm 门控 — 既有的 CanConfirm (!IsDownloading)
+           还要叠加 IsPathSafe (Subfolder + FileName 都合法且不逃出 ModelsDir),用 CanConfirmWithSafePath。
+           路径不合规 / 路径逃出 ModelsDir / 文件名有非法字符 → 按钮置灰,避免下载到意外位置。 -->
       <Button Content="确定"
               Command="{Binding ConfirmCommand}"
-              IsEnabled="{Binding CanConfirm, Mode=OneWay}"
+              IsEnabled="{Binding CanConfirmWithSafePath, Mode=OneWay}"
               Style="{StaticResource MaterialButton}" />
     </StackPanel>
   </StackPanel>
