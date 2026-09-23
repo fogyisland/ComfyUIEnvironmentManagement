@@ -872,19 +872,9 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
     }
 
     /// <summary>v1.0.0.x (2026-09-22) T52 v4:把 ModelKind 翻译成用户友好中文标签用于 ImportPreview
-    /// (「Lora」「Checkpoint」等)。避免直接显示 "LORA"/"VAE" 等 enum 名让用户看不懂。</summary>
-    private static string MapKindToUserFriendlyName(ModelKind kind) => kind switch
-    {
-        ModelKind.LORA => "Lora",
-        ModelKind.Checkpoint => "Checkpoint",
-        ModelKind.VAE => "VAE",
-        ModelKind.Controlnet => "Controlnet",
-        ModelKind.TextualInversion => "TextualInversion",
-        ModelKind.Upscaler => "Upscaler",
-        ModelKind.Hypernetwork => "Hypernetwork",
-        ModelKind.Diffusers => "Diffusers",
-        _ => kind.ToString(),
-    };
+    /// (「Lora」「Checkpoint」等)。T54 改委托 ModelKindExtensions.ToFriendlyName 单一真源,
+    /// 此 wrapper 保留以避免 importpreview 文案变更。</summary>
+    private static string MapKindToUserFriendlyName(ModelKind kind) => kind.ToFriendlyName();
 
     /// <summary>v1.0.0.x (2026-09-22) T52 v4:解析一行 (类型 + 名称 + URL) 三元组 ——
     /// 1) 第一行必须能映射到 <see cref="ModelKind"/>(<see cref="MapTypeStringToKind"/> 返非 null)

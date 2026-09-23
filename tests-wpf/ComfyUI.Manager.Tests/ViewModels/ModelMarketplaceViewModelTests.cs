@@ -494,15 +494,15 @@ public class ModelMarketplaceViewModelTests
         Assert.Contains("56", latest);
     }
 
-    /// <summary>v1.0.0.x (2026-09-22):CopyDownloadUrlCommand 现在复制 "Title\nURL" 双行格式
-    /// (用户原话 "复制时带上模型名和下载地址")。
-    /// ConsoleLog 文案走 "[复制] {VersionName} 已复制 ({len} 字符),含标题「{Title}」"。
+    /// <summary>v1.0.0.x (2026-09-22→23):CopyDownloadUrlCommand T54 后复制 3-line
+    /// "Kind\nTitle\nURL"(Kind 走 friendly-name 映射,Parent=Other 写 "Other")。
+    /// ConsoleLog 文案走 "[复制] {VersionName} 已复制 ({len} 字符),类型「{Kind}」,含标题「{Title}」"。
     /// 同样 STA-only,因为依赖 Clipboard.SetText 写实际剪贴板内容(本测试不读剪贴板,
     /// 只断言 ConsoleLog 含标题前缀 — 即使 STA-only skip,逻辑可读)。</summary>
     [Fact(Skip = "Clipboard.SetText requires STA thread; enable after wiring STA fixture.")]
-    public async Task CopyDownloadUrlCommand_WithParent_CopiesTitleAndUrlDoubleLine()
+    public async Task CopyDownloadUrlCommand_WithParent_CopiesKindTitleUrlTripleLine()
     {
-        var (model, version) = MakeLinkedModel();  // model.Title = "Test Model"
+        var (model, version) = MakeLinkedModel();  // model.Title = "Test Model", kind = Checkpoint
         var marketplace = new MockModelMarketplaceService(model);
         var vm = new ModelMarketplaceViewModel(marketplace, null!, null!, null, null);
         await vm.RefreshAsync();
@@ -512,11 +512,12 @@ public class ModelMarketplaceViewModelTests
         vm.CopyDownloadUrlCommand.Execute(vmVersion);
         Assert.True(vm.ConsoleLog.Count > logCountBefore);
         var latest = vm.ConsoleLog[0];
-        // 文案应包含版本名 + "含标题「Test Model」" 后缀
+        // 文案应包含版本名 + 类型 + 标题 后缀
         Assert.Contains(vmVersion.Name, latest);
+        Assert.Contains("类型「Checkpoint」", latest);
         Assert.Contains("含标题「Test Model」", latest);
-        // 长度 = "Test Model".Length + 1 + PrimaryDownloadUrl.Length
-        var expectedLen = "Test Model".Length + 1 + vmVersion.PrimaryDownloadUrl!.Length;
+        // 长度 = "Checkpoint".Length + 1 + "Test Model".Length + 1 + PrimaryDownloadUrl.Length
+        var expectedLen = "Checkpoint".Length + 1 + "Test Model".Length + 1 + vmVersion.PrimaryDownloadUrl!.Length;
         Assert.Contains(expectedLen.ToString(), latest);
     }
 

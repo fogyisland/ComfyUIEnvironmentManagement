@@ -206,14 +206,16 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
                 }
             }
         });
-        // v1.0.0.x (2026-09-22):📋 按钮复制"模型名 + 下载链接"双行文本 ——
-        // 用户原话"复制时带上下载地址和模型名字"。
-        // 参数是 ModelVersionEntry(行级):Parent 拿 ModelEntry.Title,PrimaryDownloadUrl
-        // 为空时 fallback 到 Files[0].DownloadUrl(两种 source 都覆盖)。
-        // 剪贴板格式:第一行 = Title,第二行 = URL,中间换行。
-        // DownloadsViewModel.ImportFromTextAsync 识别这个格式 → 不调 CivitAI API,
-        // 直接用真名入队,filename 走 <Title>-<VersionName>.safetensors 而非 "civitai-{id}.safetensors"。
-        // URL 为空时静默 no-op + console 提示,避免误导用户剪贴板无内容。
+        // v1.0.0.x (2026-09-22→23):📋 按钮复制"类型+模型名+下载链接"三行文本。
+        // 用户原话"复制时带上下载地址和模型名字"(T52 v5 前);后 T52 v4 (3008fe21f)
+        // 把 Downloads sink 改成 3-line (Kind/Name/URL) 直接入队跳过 Dialog,但 source
+        // 没跟上,user 反馈"复制到剪贴板还是只有两行"。T54 修复:
+        //   Line 1 = Kind friendly name(走 ModelKindExtensions.ToFriendlyName,
+        //            Parent=Other/Unknown 写 "Other" 触发 sink Dialog fallback)
+        //   Line 2 = Title (Parent?.Title,空时保留但仍写三行,Title 留空)
+        //   Line 3 = URL
+        // Parent 断链 / Title 缺失 → 退到 2-line "Title\nURL"(保留原 fallback,不破坏
+        // "无 Parent stub" 测试路径)。URL 为空静默 no-op + console 提示。
         CopyDownloadUrlCommand = new RelayCommand(p =>
         {
             if (p is not ModelVersionEntry v) return;
@@ -226,17 +228,26 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
                 return;
             }
             var title = v.Parent?.Title;
-            if (string.IsNullOrWhiteSpace(title))
+            if (string.IsNullOrWhiteSpace(title)) title = "";
+            string payload;
+            string kindLabel = "";
+            if (v.Parent is { } parent)
             {
-                // 没拿到 Title(测试 stub 或 Parent 断链),fallback 到纯 URL 单行。
-                title = "";
+                // T54:Parent 在场 → 3-line "Kind\nTitle\nURL"。
+                kindLabel = parent.Kind.ToFriendlyName();
+                payload = $"{kindLabel}\n{title}\n{url}";
             }
-            var payload = string.IsNullOrEmpty(title) ? url : $"{title}\n{url}";
+            else
+            {
+                // Parent 断链(stub/测试)→ 保留原 2-line fallback,不破坏既有测试。
+                payload = string.IsNullOrEmpty(title) ? url : $"{title}\n{url}";
+            }
             try
             {
                 Clipboard.SetText(payload);
                 AppendConsole(
                     $"[复制] {v.Name} 已复制 ({payload.Length} 字符)"
+                    + (string.IsNullOrEmpty(kindLabel) ? "" : $",类型「{kindLabel}」")
                     + (string.IsNullOrEmpty(title) ? "" : $",含标题「{title}」"));
             }
             catch (Exception ex)

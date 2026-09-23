@@ -230,6 +230,24 @@ public static class ModelKindExtensions
     public static string ToComfyUiSubfolder(this ModelKind kind) =>
         KindToSubfolder.TryGetValue(kind, out var s) ? s : "other";
 
+    /// <summary>v1.0.0.x (2026-09-23) T54:把 ModelKind 翻译成用户友好标签("Lora" / "Checkpoint"
+    /// 等),用于 Marketplace CopyDownloadUrl 3-line 输出的第一行 + Downloads ImportPreview 文案。
+    /// Unknown / Other 一律回 "Other"(让 sink 走 Dialog 路径,符合 T52 v5 spec §4.7 ruling 2)。
+    /// 单一真源,替代 DownloadsViewModel.MapKindToUserFriendlyName 私有重复实现。</summary>
+    public static string ToFriendlyName(this ModelKind kind) => kind switch
+    {
+        ModelKind.LORA => "Lora",
+        ModelKind.Checkpoint => "Checkpoint",
+        ModelKind.VAE => "VAE",
+        ModelKind.Controlnet => "Controlnet",
+        ModelKind.TextualInversion => "TextualInversion",
+        ModelKind.Upscaler => "Upscaler",
+        ModelKind.Hypernetwork => "Hypernetwork",
+        ModelKind.Diffusers => "Diffusers",
+        ModelKind.Other => "Other",
+        _ => "Other",  // Unknown / fallback → "Other" 触发 sink Dialog 路径
+    };
+
     /// <summary>v0.6.20:从 CivitAI "type" 字符串解析 Kind(case-insensitive, normalized)。</summary>
     public static ModelKind ParseKind(string? typeString)
     {
