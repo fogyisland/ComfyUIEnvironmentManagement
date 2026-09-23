@@ -83,6 +83,10 @@
          IsSubfolderValid / IsFileNameValid 绑 BorderBrush,valid=true → Ok 蓝灰、=false → Error 暖橙。
          XAML 用 ConverterParameter="inverse" 翻转语义(因为 Subfolder.IsSubfolderValid=true 表示 OK)。 -->
     <converters:BoolToErrorBrushConverter x:Key="BoolToErrorBrush" />
+    <!-- v1.0.0.x (2026-09-23) T53:ImportedModel 预览卡 Kind chip —
+         ModelKind enum → 友好标签("Checkpoint"/"Lora"/...)。XAML binding 走
+         ImportedModel.Kind,readonly no-border TextBox 让用户 Ctrl+A Ctrl+C 复制。 -->
+    <converters:ModelKindToFriendlyNameConverter x:Key="ModelKindToFriendlyName" />
 
     <!-- Palette 资源现在由 Themes/Palette.Light.xaml 或 Themes/Palette.Dark.xaml 提供(经 App.xaml 槽位合并)。
          本文件只保留 converters / font sizes / paddings / styles / data templates。

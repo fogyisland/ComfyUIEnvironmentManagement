@@ -140,6 +140,23 @@
                                    MouseLeftButtonUp="OnResetClicked" Cursor="Hand" Margin="8,0,0,0" />
                         <TextBlock Text="{Binding ImportedModel.Title, Mode=OneWay}" FontWeight="Bold" FontSize="16" />
                     </DockPanel>
+                    <!-- v1.0.0.x (2026-09-23) T53:Kind chip — 让用户 Ctrl+A Ctrl+C 复制类型文本。
+                         用 readonly + no-border TextBox (始终可被选+复制) 显示 "类型: <Kind>",
+                         Border 控制 HasImportedModel 可见性,初始 null 时不会渲染。 -->
+                    <Border Padding="6,2" Margin="0,4,0,0" HorizontalAlignment="Left"
+                            Background="{DynamicResource SurfaceBrush}" CornerRadius="4">
+                        <TextBox IsReadOnly="True" BorderThickness="0" Background="Transparent"
+                                 FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                 Cursor="IBeam" Padding="0">
+                            <TextBox.Text>
+                                <MultiBinding StringFormat="类型: {0}">
+                                    <Binding Path="ImportedModel.Kind"
+                                             Converter="{StaticResource ModelKindToFriendlyName}"
+                                             Mode="OneWay" />
+                                </MultiBinding>
+                            </TextBox.Text>
+                        </TextBox>
+                    </Border>
                     <ItemsControl ItemsSource="{Binding ImportedModel.Versions, Mode=OneWay}" Margin="0,8,0,0">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type models:ModelVersionEntry}">
