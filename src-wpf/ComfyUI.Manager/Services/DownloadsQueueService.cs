@@ -301,6 +301,11 @@ public sealed class DownloadsQueueService : IDisposable
             item.Status = DownloadStatus.Downloading;
             item.StartedAtUtc = DateTime.UtcNow;
 
+            // v1.0.0.x (2026-09-23) T58:Service-level START — 区别于底层 ModelDownloader 的 START:
+            // 携带 UI context (item.Title / item.VersionName / item.TargetPath),方便 grep 用户视角的下载 chain。
+            // Subsystem "downloads"。
+            _logger?.Info("downloads", $"START {item.Title} {item.VersionName} → {item.TargetPath}");
+
             var progress = new Progress<ModelDownloadProgress>(p =>
             {
                 item.BytesDownloaded = p.BytesDownloaded;
@@ -345,6 +350,10 @@ public sealed class DownloadsQueueService : IDisposable
             if (item.Status == DownloadStatus.Cancelled || item.Status == DownloadStatus.Paused) return;
             item.Status = DownloadStatus.Failed;
             item.ErrorMessage = ex.Message;
+            // v1.0.0.x (2026-09-23) T58:Service-level FAIL — 底层 ModelDownloader 已记 FAIL,但缺 UI context;
+            // 此处补 Error log 携带 Title/VersionName 形成双层记录,方便 grep 用户视角的失败 chain。
+            // Subsystem "downloads"。OperationCanceledException 已在 line 341-342 独立 catch,此 catch 只捕真异常。
+            _logger?.Error("downloads", $"FAIL {item.Title} {item.VersionName}: {ex.Message}", ex);
             MoveTo(item, Active, Failed);
         }
         finally

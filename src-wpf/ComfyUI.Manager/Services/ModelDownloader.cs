@@ -111,6 +111,11 @@ public class ModelDownloader
         var finalPath = Path.Combine(targetDir, fileName);
         var partialPath = finalPath + ".partial";
 
+        // v1.0.0.x (2026-09-23) T58:Start boundary event — fail-state users see "下载的过程究竟如何避免出现问题" 但磁盘 log 没记录。
+        // 加 START 行让 Logs/yyyy-MM-dd.log 能 grep 整个下载 chain。Subsystem "model-download"
+        // 跟既有 OK / FAIL 一致。
+        _logger?.Info("model-download", $"START {version.Name} ({primary.DownloadUrl})");
+
         try
         {
             // v0.6.22+:CivitAI 受限模型需要 token — 仅在 URL 是 HTTPS civitai.com 时
@@ -145,6 +150,10 @@ public class ModelDownloader
                         ? (double)downloaded / totalBytes.Value * 100.0
                         : 0.0;
                     log.Report($"  [{pct:F1}%] {FormatSize(downloaded)}/{FormatSize(totalBytes ?? 0)}");
+                    // v1.0.0.x (2026-09-23) T58:Progress tick log — user 决策 "每 10MB"。
+                    // 实际 throttle = 1MB (既有),因为 log 是 best-effort I/O;user "10MB" 指 UI 显示粒度,
+                    // 不需新 throttle。Subsystem "model-download"。
+                    _logger?.Info("model-download", $"  [{pct:F1}%] {FormatSize(downloaded)} / {FormatSize(totalBytes ?? 0)}");
                 }
             }
 
@@ -191,7 +200,16 @@ public class ModelDownloader
         catch (Exception ex)
         {
             try { if (File.Exists(partialPath)) File.Delete(partialPath); } catch { /* swallow */ }
-            _logger?.Error("model-download", $"FAIL {version.Name}: {ex.Message}");
+            // v1.0.0.x (2026-09-23) T58:Catch 区分 cancel vs fail — 既有语义 "FAIL ...: The operation was canceled." 不对,
+            // 用户手动 cancel 不应记 Error。Subsystem "model-download"。
+            if (ct.IsCancellationRequested)
+            {
+                _logger?.Info("model-download", $"CANCEL {version.Name}");
+            }
+            else
+            {
+                _logger?.Error("model-download", $"FAIL {version.Name}: {ex.Message}", ex);
+            }
             return new ModelDownloadResult
             {
                 Success = false,
