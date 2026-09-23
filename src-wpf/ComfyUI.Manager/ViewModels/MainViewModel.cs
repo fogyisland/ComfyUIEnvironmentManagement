@@ -607,6 +607,17 @@ public class MainViewModel : ViewModelBase
                     civitaiToken: _settings.CivitAiApiToken);
                 return await dl.DownloadAsync(version, modelsDir, log, progress, kindOverride, ct).ConfigureAwait(false);
             },
+            probeSizeAsync: (url, ct) =>
+            {
+                // v1.0.0.x (2026-09-23) T57:Enqueue fallback HEAD probe —
+                // 复用 ModelDownloader 的 HttpClient (proxy / handler 一致),
+                // 每次 Enqueue new 一个 short-lived downloader (5s probe 用完即弃,避免 30min timeout 占用)。
+                var probe = new ModelDownloader(
+                    new HttpClient { Timeout = TimeSpan.FromSeconds(10) },
+                    logger: _logger,
+                    civitaiToken: _settings.CivitAiApiToken);
+                return probe.ProbeContentLengthAsync(url, ct);
+            },
             repo: _downloadsRepository,
             modelsDir: _settings.DefaultModelsDirectory ?? "",
             maxConcurrent: _settings.MaxConcurrentDownloads,

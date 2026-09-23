@@ -27,6 +27,9 @@ public sealed class DownloadsQueueService : IDisposable
     public ObservableCollection<DownloadItem> Cancelled { get; } = new();
 
     private readonly Func<ModelVersionEntry, string, IProgress<string>?, IProgress<ModelDownloadProgress>?, ModelKind?, CancellationToken, Task<ModelDownloadResult>> _downloadAsync;
+    // v1.0.0.x (2026-09-23) T57:可选 size probe 委托 — Enqueue 时若 version.SizeBytes=0
+    // 用 HEAD 拿 Content-Length。null 时跳过 probe 走原 Enqueue 路径。
+    private readonly Func<string, CancellationToken, Task<long?>>? _probeSizeAsync;
     private readonly DownloadsRepository _repo;
     private readonly string _modelsDir;
     private readonly AppLogger? _logger;
@@ -47,13 +50,15 @@ public sealed class DownloadsQueueService : IDisposable
         DownloadsRepository repo,
         string modelsDir,
         int maxConcurrent = 2,
-        AppLogger? logger = null)
+        AppLogger? logger = null,
+        Func<string, CancellationToken, Task<long?>>? probeSizeAsync = null)
     {
         _downloadAsync = downloadAsync ?? throw new ArgumentNullException(nameof(downloadAsync));
         _repo = repo ?? throw new ArgumentNullException(nameof(repo));
         _modelsDir = modelsDir ?? throw new ArgumentNullException(nameof(modelsDir));
         _slots = new SemaphoreSlim(Math.Clamp(maxConcurrent, 1, 4));
         _logger = logger;
+        _probeSizeAsync = probeSizeAsync;
         _workerTask = Task.Run(() => RunWorkerLoopAsync(_shutdownCts.Token));
     }
 
@@ -142,6 +147,15 @@ public sealed class DownloadsQueueService : IDisposable
         };
         _lookup[item.Id] = item;
         WireCommands(item);
+        // v1.0.0.x (2026-09-23) T57:Enqueue 时 fallback HTTP HEAD 取 size —
+        // 当 version.SizeBytes=0 (CivitAI 老 sizeKB 缺失 / HF 直链 fallback)
+        // 入队就是 0,SaveAsync 写盘后 Completed tab UI 永久 0 B。Fire-and-forget
+        // 发 HEAD,拿到 Content-Length 后 mutate TotalBytes 触发 INPC + 立即 save。
+        // UI 不阻塞,HEAD 失败/null 都静默(用户至少看到 running BytesDownloaded)。
+        if (item.TotalBytes <= 0 && _probeSizeAsync is not null && !string.IsNullOrEmpty(version.PrimaryDownloadUrl))
+        {
+            _ = ProbeAndPersistSizeAsync(item, version.PrimaryDownloadUrl);
+        }
         // ObservableCollection mutations must occur on the UI thread (WPF). Mirror MoveTo's dispatcher check.
         if (System.Windows.Application.Current?.Dispatcher is { } d && !d.CheckAccess())
             d.Invoke(() => Active.Add(item));
@@ -212,6 +226,26 @@ public sealed class DownloadsQueueService : IDisposable
             }
             catch (Exception ex) { _logger?.Warn("downloads", $"打开文件夹失败: {ex.Message}"); }
         });
+    }
+
+    // v1.0.0.x (2026-09-23) T57:Enqueue 后台 probe size + persist —
+    // 5s ct 兜底(per <see cref="ModelDownloader.ProbeContentLengthAsync"/>),
+    // UI thread 触发 INPC;save 走 debounced SaveToDiskAsync(避免狂 fire)。
+    private async Task ProbeAndPersistSizeAsync(DownloadItem item, string url)
+    {
+        try
+        {
+            using var probeCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var size = await _probeSizeAsync!(url, probeCts.Token).ConfigureAwait(false);
+            if (size is null or <= 0) return;
+            if (item.TotalBytes > 0) return;  // 用户已 cancel / 已进入 run state 有别的 size
+            item.TotalBytes = size.Value;
+            _ = SaveToDiskAsync(CancellationToken.None);
+        }
+        catch
+        {
+            // best-effort, 不抛
+        }
     }
 
     private async Task RunWorkerLoopAsync(CancellationToken ct)

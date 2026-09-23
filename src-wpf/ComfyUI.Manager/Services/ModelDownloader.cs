@@ -200,6 +200,26 @@ public class ModelDownloader
         }
     }
 
+    /// <summary>v1.0.0.x (2026-09-23) T57:Enqueue 后台 fallback 取 size — 当 version.SizeBytes=0
+    /// 时发 HEAD 拿 Content-Length。Timeout 5s,失败/null 都返 null(让 UI 保留 0 B 显示)。
+    /// 镜像 <see cref="SendCivitAiDownloadAsync"/> 的 Authorization 处理。
+    /// </summary>
+    public async Task<long?> ProbeContentLengthAsync(string url, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(url)) return null;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Head, url);
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode) return null;
+            return resp.Content.Headers.ContentLength;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// <summary>v0.6.22+:CivitAI download URL 加 token(受限 / NSFW / 标记敏感模型需要)。
     /// 仅当 URL 是 HTTPS civitai.com 且 _civitaiToken 非空时注入 Authorization: Bearer。
     /// 其他 URL(HF / 镜像 / 普通 HTTP)走默认 GetAsync 不加 header。helper 让 using
