@@ -950,8 +950,13 @@ public class MainViewModel : ViewModelBase
     /// 单一职责:本 overload 只弹 dialog + 返 tuple,**不**做 Enqueue/StartDownload —
     /// 留给 T10 EnqueueVersionCommand 决定 wire。
     /// HTTP client:每次 new 短命 HttpClient(30min timeout),不复用 _httpBuilder 共享
-    /// singleton — 见 ctor 末尾 lazy init 注释,跟 ctor 内 downloadAsync delegate 同款模式。</summary>
-    public async Task<(ModelKind kind, DownloadToModelsDialogViewModel.DownloadMode mode)> ShowDownloadToModelsDialogAndEnqueueAsync(
+    /// singleton — 见 ctor 末尾 lazy init 注释,跟 ctor 内 downloadAsync delegate 同款模式。
+    /// <para>v1.0.0.x (2026-09-22) T52 v5 task 3:返 4-tuple 多带 subfolder / fileName —
+    /// 让调用方(<see cref="DownloadsViewModel"/>)直接透传到 <see cref="Services.ModelsPathHelper.BuildTargetPath"/>,
+    /// 避免回声 SummaryDialog 的 Subfolder / CustomFileName 后实际下载路径跟用户预览不一致。</para>
+    /// </summary>
+    public async Task<(ModelKind kind, DownloadToModelsDialogViewModel.DownloadMode mode,
+        string subfolder, string fileName)> ShowDownloadToModelsDialogAndEnqueueAsync(
         ModelEntry model, ModelVersionEntry version)
     {
         var dialogVm = new DownloadToModelsDialogViewModel(
@@ -972,11 +977,11 @@ public class MainViewModel : ViewModelBase
         var ok = dialog.ShowDialog() == true;
         if (!ok)
         {
-            return (ModelKind.Unknown, DownloadToModelsDialogViewModel.DownloadMode.Cancel);
+            return (ModelKind.Unknown, DownloadToModelsDialogViewModel.DownloadMode.Cancel, "", "");
         }
 
         var kind = dialogVm.SelectedKindOption?.Kind ?? ModelKind.Checkpoint;
-        return (kind, dialogVm.SelectedMode);
+        return (kind, dialogVm.SelectedMode, dialogVm.Subfolder, dialogVm.CustomFileName);
     }
 
     // v1.0.0 T8: 模板管理页 — 侧栏 9th entry "模板管理"。跟 ShowLocalNodes

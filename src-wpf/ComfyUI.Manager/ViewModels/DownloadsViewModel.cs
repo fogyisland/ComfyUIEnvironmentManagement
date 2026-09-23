@@ -26,7 +26,12 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
     private readonly DownloadsQueueService _queue;
     private readonly Settings _settings;
     private readonly Func<string, Task<ModelEntry?>> _resolveImport;
-    private readonly Func<ModelEntry, ModelVersionEntry, Task<(ModelKind, DownloadToModelsDialogViewModel.DownloadMode)>> _showDialog;
+    // v1.0.0.x (2026-09-22) T52 v5 task 3:4-tuple 拿 subfolder / fileName ——
+    // Dialog 现在返回 Subfolder / CustomFileName(用户在 TextBox 编辑或保留自动默认),
+    // 调用方(BuildEnqueueTargetPath)需透传给 ModelsPathHelper.BuildTargetPath,避免用户改 subfolder
+    // 后实际下载路径跟 preview 不一致。Cancel 路径 MainViewModel 返 ("", "")。
+    private readonly Func<ModelEntry, ModelVersionEntry, Task<(ModelKind kind,
+        DownloadToModelsDialogViewModel.DownloadMode mode, string subfolder, string fileName)>> _showDialog;
     private readonly AppLogger? _logger;
 
     public ObservableCollection<DownloadItem> Active => _queue.Active;
@@ -100,7 +105,8 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
     public DownloadsViewModel(
         DownloadsQueueService queue,
         Func<string, Task<ModelEntry?>> resolveImport,
-        Func<ModelEntry, ModelVersionEntry, Task<(ModelKind, DownloadToModelsDialogViewModel.DownloadMode)>> showDialog,
+        Func<ModelEntry, ModelVersionEntry, Task<(ModelKind kind,
+            DownloadToModelsDialogViewModel.DownloadMode mode, string subfolder, string fileName)>> showDialog,
         Settings settings,
         AppLogger? logger = null)
     {
@@ -187,7 +193,9 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
             if (triples.Count * 3 == records.Count && triples.Count > 0)
             {
                 var first = triples[0];
-                var firstKindName = MapKindToUserFriendlyName(first.kind);
+                // v1.0.0.x (2026-09-22) T52 v5 task 3:preview 路径走 atomic-reject 默认值,
+                // first.kind 不会是 null(都被 TryBuildTypeNameUrlTriple 过滤了);这里用 ?? ModelKind.Checkpoint 防御。
+                var firstKindName = MapKindToUserFriendlyName(first.kind ?? ModelKind.Checkpoint);
                 if (triples.Count == 1)
                 {
                     ImportPreview = $"✅ 已识别 3 行「类型+名称+URL」 — 类型「{firstKindName}」/名称「{first.name}」/URL「{first.url}」 — 「分析」将直接入队";
@@ -352,10 +360,13 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
         // atomic reject:形似 3-元组但中间有一行非法 → 0 入队,让用户知道哪行错了。
         if (records.Count >= 3 && records.Count % 3 == 0)
         {
-            var triples = ParseTypeNameUrlRecordTriples(records);
+            // v1.0.0.x (2026-09-22) T52 v5 task 3:enqueue 路径传 atomicRejectOnInvalidType=false,
+            // 让 type="other" 不 atomic reject,改 fall through 弹 Dialog(走 EnqueueSingleRecordByDialogAsync)。
+            // preview 路径(line 192)不传,保持默认 true → preview 仍按原子 false 行为,避免 null kind 字符串显示。
+            var triples = ParseTypeNameUrlRecordTriples(records, atomicRejectOnInvalidType: false);
             if (triples.Count * 3 == records.Count && triples.Count > 0)
             {
-                EnqueueTypeNameUrlGroupsAsync(triples);
+                await EnqueueTypeNameUrlGroupsAsync(triples).ConfigureAwait(true);
                 return;
             }
             // 形似 3-元组(行数整除 3)但有空行 / 无效行 → 不落到 pair / multi-URL 分支,
@@ -483,8 +494,14 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
     /// 失败单条 → 记录 logger 但不中断 batch(其它三元组仍入队)。
     /// 与 <see cref="EnqueuePairsAsync"/>/<see cref="EnqueueMultipleUrlsAsync"/> 不同:
     /// 3 元组 _不_ 弹 Dialog,因为 user-selected Kind 已是 intent。
+    /// <para>v1.0.0.x (2026-09-22) T52 v5 task 3:<paramref name="kind"/> is null 改为 fall through
+    /// 单 record Dialog ——
+    /// 用户粘贴 "other\nName\nURL" 时不 atomic reject,改弹 Dialog 让用户选 kind + subfolder + fileName
+    /// (走 <see cref="EnqueueSingleRecordByDialogAsync"/>,与 HF 直链 / 双行 fallback 一致)。
+    /// 重要:这条只对 EnqueueTypeNameUrlGroupsAsync 调用方生效(传 <c>atomicRejectOnInvalidType: false</c>);
+    /// 其它调用方默认 <c>true</c> 保持 v4 既有 17 个 TripleLineFormat 测试零回归。</para>
     /// </summary>
-    private void EnqueueTypeNameUrlGroupsAsync(List<(ModelKind kind, string name, string url)> triples)
+    private async Task EnqueueTypeNameUrlGroupsAsync(List<(ModelKind? kind, string name, string url)> triples)
     {
         var successCount = 0;
         ModelEntry? lastImported = null;
@@ -494,6 +511,16 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
         {
             try
             {
+                // v1.0.0.x (2026-09-22) T52 v5 task 3:用户没指定 kind → fall through 弹 Dialog
+                // 让用户选 kind + subfolder + fileName(走 <see cref="EnqueueSingleRecordByDialogAsync"/>)。
+                if (kind is null)
+                {
+                    var ok = await EnqueueSingleRecordByDialogAsync(name, url, logTag: "3-tuple-other")
+                        .ConfigureAwait(true);
+                    if (ok) successCount++;
+                    continue;
+                }
+
                 ModelEntry? entry = null;
                 ModelVersionEntry? version = null;
 
@@ -552,12 +579,12 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
                 }
 
                 ImportedModel = entry;
-                var targetPath = BuildEnqueueTargetPath(entry, version, kind);
-                _queue.Enqueue(entry, version, kind, targetPath);
+                var targetPath = BuildEnqueueTargetPath(entry, version, kind.Value);
+                _queue.Enqueue(entry, version, kind.Value, targetPath);
                 successCount++;
                 lastImported = entry;
                 _logger?.Info("downloads",
-                    $"3 元组入队成功: type={kind} name=\"{name}\" → {targetPath}");
+                    $"3 元组入队成功: type={kind.Value} name=\"{name}\" → {targetPath}");
             }
             catch (Exception ex)
             {
@@ -585,19 +612,61 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
             $"3 元组导入完成: 共 {triples.Count} 条,成功 {successCount}");
     }
 
+    /// <summary>v1.0.0.x (2026-09-22) T52 v5 task 3:3 元组 type=null 时的单 record Dialog fall through。
+    /// 用 (name, url) 构造 minimal entry(走 HF 直链 / CivitAI 直链 fast path),然后调
+    /// <see cref="ResolveKindAndEnqueueAsync"/> 让 Dialog 接管 kind/subfolder/fileName 选择。
+    /// allowMultiRecordSuccess=true 让单条 Cancel 视作整体成功(避免 multi-record 误报整体失败)。</summary>
+    private async Task<bool> EnqueueSingleRecordByDialogAsync(string name, string url, string logTag)
+    {
+        ModelEntry? entry = null;
+        ModelVersionEntry? version = null;
+
+        var hfDl = ModelUrlParser.ParseHuggingFaceDownload(url);
+        if (hfDl is not null)
+        {
+            entry = BuildMinimalEntryFromHuggingFaceFile(
+                url, hfDl.RepoId, hfDl.FilePath,
+                overrideTitle: name);
+        }
+        else
+        {
+            var parsed = ModelUrlParser.Parse(url);
+            if (parsed is not null && parsed.Value.identifier.StartsWith(
+                    ModelUrlParser.CivitAiDownloadMarker, StringComparison.Ordinal))
+            {
+                var modelId = parsed.Value.identifier[ModelUrlParser.CivitAiDownloadMarker.Length..];
+                entry = BuildMinimalEntryFromCivitAiDownload(url, modelId, overrideTitle: name);
+            }
+        }
+
+        if (entry is null || (version = entry.Versions.FirstOrDefault()) is null)
+        {
+            _logger?.Warn("downloads",
+                $"{logTag}: 解析失败 name=\"{name}\" url={url}");
+            return false;
+        }
+
+        return await ResolveKindAndEnqueueAsync(entry, version,
+            allowMultiRecordSuccess: true, logTag: logTag).ConfigureAwait(true);
+    }
+
     private async Task EnqueueVersionAsync(ModelVersionEntry version)
     {
         if (ImportedModel is null) return;
-        var (kind, mode) = await _showDialog(ImportedModel, version).ConfigureAwait(true);
+        // v1.0.0.x (2026-09-22) T52 v5 task 3:4-tuple 解构 — subfolder/fileName 透传。
+        var (kind, mode, subfolder, fileName) = await _showDialog(ImportedModel, version).ConfigureAwait(true);
         if (mode == DownloadToModelsDialogViewModel.DownloadMode.Cancel) return;
 
         // mode == Download: 立即下载 — 简化处理,仍走 QueueService.Enqueue,UI 显示进度
         // mode == Enqueue: 加入队列,后台 WorkerLoop 处理
         // 当前实现两者都走 Enqueue,实际立即下载 UI 由 MainViewModel.ShowDownloadToModelsDialogAndEnqueueAsync 内部处理
         // (此处保持单 enqueue 路径,避免重复弹 Dialog)
-        _logger?.Info("downloads", $"Enqueue {ImportedModel.Title} {version.Name} → {kind} (mode={mode})");
+        _logger?.Info("downloads",
+            $"Enqueue {ImportedModel.Title} {version.Name} → {kind} subfolder={subfolder} file={fileName} (mode={mode})");
 
-        var targetPath = BuildEnqueueTargetPath(ImportedModel, version, kind);
+        var targetPath = BuildEnqueueTargetPath(ImportedModel, version, kind,
+            customSubfolder: string.IsNullOrEmpty(subfolder) ? null : subfolder,
+            customFileName: string.IsNullOrEmpty(fileName) ? null : fileName);
         _queue.Enqueue(ImportedModel, version, kind, targetPath);
     }
 
@@ -612,30 +681,41 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
     private async Task<bool> ResolveKindAndEnqueueAsync(ModelEntry entry, ModelVersionEntry version, bool allowMultiRecordSuccess, string logTag)
     {
         ImportedModel = entry;
-        var (kind, mode) = await _showDialog(entry, version).ConfigureAwait(true);
+        // v1.0.0.x (2026-09-22) T52 v5 task 3:4-tuple 解构 — subfolder/fileName 透传。
+        var (kind, mode, subfolder, fileName) = await _showDialog(entry, version).ConfigureAwait(true);
         if (mode == DownloadToModelsDialogViewModel.DownloadMode.Cancel)
         {
             // Cancel:不在队,但 ImportedModel 保留卡片,用户可继续点 📥。
             // allowMultiRecordSuccess=true 让多 record 模式不误报整体 ImportError。
             return allowMultiRecordSuccess;
         }
-        var targetPath = BuildEnqueueTargetPath(entry, version, kind);
+        var targetPath = BuildEnqueueTargetPath(entry, version, kind,
+            customSubfolder: string.IsNullOrEmpty(subfolder) ? null : subfolder,
+            customFileName: string.IsNullOrEmpty(fileName) ? null : fileName);
         _queue.Enqueue(entry, version, kind, targetPath);
         _logger?.Info("downloads",
-            $"{logTag}: {entry.Title} {version.Name} → {kind} ({targetPath})");
+            $"{logTag}: {entry.Title} {version.Name} → {kind} subfolder={subfolder} file={fileName} ({targetPath})");
         return true;
     }
 
     /// <summary>v1.0.0.x (2026-09-22) T52 v3 直链自动入队:与 <see cref="EnqueueVersionAsync"/>
     /// 共用路径模板。ModelDownloader 落盘用的是 <c>targetPath</c> 作为文件最终位置 — 由
     /// <c>DefaultModelsDirectory / KindToSubfolder(kind) / &lt;Title&gt;-&lt;VersionName&gt;.safetensors</c>
-    /// 三段拼成,Title 走真名(API 拉到的)而非 "CivitAI #{id}"。</summary>
-    private string BuildEnqueueTargetPath(ModelEntry entry, ModelVersionEntry version, ModelKind kind)
+    /// 三段拼成,Title 走真名(API 拉到的)而非 "CivitAI #{id}"。
+    /// <para>v1.0.0.x (2026-09-22) T52 v5 task 3:加 <paramref name="customSubfolder"/> /
+    /// <paramref name="customFileName"/> 两个 optional override ——
+    /// 用户在 Dialog 改 Subfolder 或 CustomFileName 后,透传到 <see cref="Services.ModelsPathHelper.BuildTargetPath"/>,
+    /// 让 actual download path 跟 FinalPathPreview 完全一致。无 override 时 subfolder 走
+    /// <see cref="KindToSubfolder(ModelKind)"/> 默认,fileName 走 <see cref="ModelsPathHelper.DefaultFileName"/>
+    /// 模板 — 跟 Dialog ctor 默认一致。</para>
+    /// </summary>
+    private string BuildEnqueueTargetPath(ModelEntry entry, ModelVersionEntry version, ModelKind kind,
+        string? customSubfolder = null,
+        string? customFileName = null)
     {
-        return Path.Combine(
-            _settings.DefaultModelsDirectory ?? "",
-            KindToSubfolder(kind),
-            $"{SanitizeFileName(entry.Title)}-{version.Name}.safetensors");
+        var subfolder = customSubfolder ?? KindToSubfolder(kind);
+        var fileName = customFileName ?? ModelsPathHelper.DefaultFileName(entry.Title, version.Name);
+        return ModelsPathHelper.BuildTargetPath(_settings.DefaultModelsDirectory ?? "", subfolder, fileName);
     }
 
     private void ResetImport()
@@ -830,16 +910,37 @@ public sealed class DownloadsViewModel : INotifyPropertyChanged
     /// <c>(kind, name, url)</c> 列表 —— N 必须能被 3 整除且每组都通过
     /// <see cref="TryBuildTypeNameUrlTriple"/> 校验。<b>Atomic reject 策略</b>:任意一组校验失败
     /// → 返回空列表(而不是 partial list),让 ImportFromTextAsync 整体报错。避免「坏行混入」
-    /// 让用户漏看失败。</summary>
-    private static List<(ModelKind kind, string name, string url)> ParseTypeNameUrlRecordTriples(List<string> records)
+    /// 让用户漏看失败。
+    /// <para>v1.0.0.x (2026-09-22) T52 v5 task 3:加 <paramref name="atomicRejectOnInvalidType"/>
+    /// 可选开关 ———
+    /// 默认 <c>true</c> 保持 v4 既有 17 个 TripleLineFormat 测试零回归。<c>false</c> 时 type 无效
+    /// (如 "other") 不 atomic reject,而是 <c>triples.Add((null, name, url))</c>,让上层
+    /// <see cref="EnqueueTypeNameUrlGroupsAsync"/> 走 <see cref="EnqueueSingleRecordByDialogAsync"/>
+    /// fall through 弹 Dialog。</para>
+    /// </summary>
+    private static List<(ModelKind? kind, string name, string url)> ParseTypeNameUrlRecordTriples(
+        List<string> records, bool atomicRejectOnInvalidType = true)
     {
-        var triples = new List<(ModelKind, string, string)>();
+        var triples = new List<(ModelKind?, string, string)>();
         if (records.Count == 0 || records.Count % 3 != 0) return triples;
         for (int i = 0; i + 2 < records.Count; i += 3)
         {
             var triple = TryBuildTypeNameUrlTriple(records[i], records[i + 1], records[i + 2]);
-            if (triple is null) return new List<(ModelKind, string, string)>(); // atomic reject
-            triples.Add(triple.Value);
+            if (triple is null)
+            {
+                if (atomicRejectOnInvalidType)
+                {
+                    return new List<(ModelKind?, string, string)>(); // atomic reject — 旧行为
+                }
+                // v1.0.0.x (2026-09-22) T52 v5 task 3:type 无效(name+url 单独 OK) →
+                // triples.Add((null, name, url)) 让上层 fall through 弹 Dialog。
+                var name = records[i + 1].Trim();
+                var url = records[i + 2].Trim();
+                if (string.IsNullOrEmpty(name)) continue;  // name/url 也无效才真丢
+                triples.Add((null, name, url));
+                continue;
+            }
+            triples.Add((triple.Value.kind, triple.Value.name, triple.Value.url));
         }
         return triples;
     }
