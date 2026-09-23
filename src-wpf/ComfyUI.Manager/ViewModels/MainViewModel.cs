@@ -612,6 +612,13 @@ public class MainViewModel : ViewModelBase
             maxConcurrent: _settings.MaxConcurrentDownloads,
             logger: _logger);
 
+        // v1.0.0.x (2026-09-23) T56:DownloadsQueueService 启动期 reload —
+        // 此前 LoadFromDiskAsync 仅测试调用,生产 0 caller,重启后历史 Completed/Failed
+        // 丢失 + 下次 save 覆盖空数组永久删除。Fire-and-forget 避免 ctor 改 async 牵连
+        // App.xaml.cs OnStartup。LoadFromDiskAsync 自带 dispatcher mirror(76-98),
+        // 从任意线程 fire 都安全。
+        _ = InitializeDownloadsQueueAsync();
+
         ShowDashboardCommand = new RelayCommand(_ => ShowDashboard());
         ShowEnvironmentsCommand = new RelayCommand(_ => ShowEnvironments());
         // v1.0.0.x (2026-09-15) feat/nodelist-market-redesign (T43):删 ShowCatalogCommand init。
@@ -1597,5 +1604,23 @@ public class MainViewModel : ViewModelBase
             MessageBoxResult.No  => UnsavedChoice.Discard,
             _                    => UnsavedChoice.Cancel,
         };
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-09-23) T56:启动期 fire-and-forget reload Downloads 持久化记录 —
+    /// 闭塞之前零生产调用者导致重启后 Completed/Failed/Cancelled 永久丢失的 bug。
+    /// </summary>
+    private async Task InitializeDownloadsQueueAsync()
+    {
+        try
+        {
+            await _downloadsQueueService.LoadFromDiskAsync(CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            // 加载失败不阻塞启动 — 旧文件可能 corrupt,repo layer 已 log,但 LoadAsync 抛
+            // 不 catch 时整个 app 死。T55 之前没这层,加了 ensure 不破现状。
+            _logger?.Warn("downloads-queue-load", $"[T56] Downloads queue load failed (continuing): {ex.Message}");
+        }
     }
 }
