@@ -217,6 +217,12 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="{x:Type models:DownloadItem}">
                                     <Border Padding="8" Margin="0,2">
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="打开文件目录"
+                                                          Command="{Binding OpenFolderCommand}" />
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
                                         <DockPanel>
                                             <Button DockPanel.Dock="Right" Content="📂" ToolTip="打开所在文件夹"
                                                     Command="{Binding OpenFolderCommand}"
