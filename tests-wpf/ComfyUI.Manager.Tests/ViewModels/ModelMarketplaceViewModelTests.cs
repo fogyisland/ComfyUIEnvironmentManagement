@@ -521,6 +521,53 @@ public class ModelMarketplaceViewModelTests
         Assert.Contains(expectedLen.ToString(), latest);
     }
 
+    /// <summary>v1.0.0.x (2026-09-23):T54 amend — NIT #2 Title-empty edge case 覆盖。
+    /// spec:Parent.Title="" 时,3 行 payload 仍应为 "Kind\n\nURL"(中行空着),
+    /// 而不是 collapse 成 2 行或写 "(无标题)" 占位。STA-only,镜像 sibling skip 装饰。</summary>
+    [Fact(Skip = "Clipboard.SetText requires STA thread; enable after wiring STA fixture.")]
+    public async Task CopyDownloadUrl_WhenTitleIsEmpty_StillEmitsThreeLines()
+    {
+        var version = new ModelVersionEntry
+        {
+            SourceVersionId = "77777",
+            Name = "v1",
+            PrimaryDownloadUrl = "https://example.invalid/empty-title.safetensors",
+            SizeBytes = 1024,
+            Files = new List<ModelFile>
+            {
+                new() { Name = "m.safetensors", SizeBytes = 1024, IsPrimary = true },
+            }.AsReadOnly(),
+        };
+        var model = new ModelEntry
+        {
+            Source = ModelSourceKind.CivitAi,
+            SourceId = "99999",
+            Title = "",  // T54 NIT #2:空标题 edge case
+            Kind = ModelKind.LORA,
+            NsfwKind = ModelNsfwKind.SFW,
+            Versions = new[] { version }.AsReadOnly(),
+        };
+        var parentProp = typeof(ModelVersionEntry).GetProperty(nameof(ModelVersionEntry.Parent))!;
+        parentProp.SetValue(version, model);
+
+        var marketplace = new MockModelMarketplaceService(model);
+        var vm = new ModelMarketplaceViewModel(marketplace, null!, null!, null, null);
+        await vm.RefreshAsync();
+        var vmVersion = vm.Models[0].Versions[0];
+
+        var logCountBefore = vm.ConsoleLog.Count;
+        vm.CopyDownloadUrlCommand.Execute(vmVersion);
+        Assert.True(vm.ConsoleLog.Count > logCountBefore);
+        var latest = vm.ConsoleLog[0];
+        // 文案应包含版本名 + 类型 + "含标题「」" 空标题后缀(不 omit,不替成 "(无标题)")
+        Assert.Contains(vmVersion.Name, latest);
+        Assert.Contains("类型「Lora」", latest);
+        Assert.Contains("含标题「」", latest);
+        // 长度 = "Lora".Length + 1 + 0 + 1 + PrimaryDownloadUrl.Length
+        var expectedLen = "Lora".Length + 1 + 0 + 1 + vmVersion.PrimaryDownloadUrl!.Length;
+        Assert.Contains(expectedLen.ToString(), latest);
+    }
+
     /// <summary>v0.6.22+:NSFW 切换是 fire-and-forget 触发 refresh — 等待 mock 收到新 includeNsfw 才断言。</summary>
     private static async Task marketplacetempToggle(ModelMarketplaceViewModel vm, MockModelMarketplaceService mock, bool includeNsfw = false)
     {
