@@ -6,7 +6,8 @@ namespace ComfyUI.Manager.Models;
 /// <summary>v1.0.0 T51:Dialog 选 kind 子目录的展示单元。
 /// Subfolder 来自 <see cref="ModelKindExtensions.ToComfyUiSubfolder"/>。
 /// DisplayName = "FriendlyName (subfolder)",例如 "Stable-Diffusion (checkpoints)"。
-/// 排除 Unknown / Diffusers / Other(spec §5 — Diffusers/Other 在 ComfyUI 不直接对应单 subfolder)。</summary>
+/// Diffusers 排除 — ComfyUI 不直接对应单 subfolder。
+/// Other 包含在 <see cref="BuildAll"/> 内 — Dialog 让用户选 Other 后自己改 Subfolder TextBox,默认 "other"。</summary>
 public sealed class ModelKindOption
 {
     public ModelKind Kind { get; init; }
