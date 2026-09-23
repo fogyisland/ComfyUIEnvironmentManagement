@@ -7,21 +7,21 @@ namespace ComfyUI.Manager.Tests.Models;
 public class ModelKindOptionTests
 {
     [Fact]
-    public void BuildAll_ReturnsExactlySevenKinds()
+    public void BuildAll_ReturnsSevenKindsPlusOther()
     {
-        // Checkpoint / LORA / VAE / Controlnet / TextualInversion / Upscaler / Hypernetwork
+        // v1.0.0.x (2026-09-22) T52 v5 task 2:7 个真实 kind + Other (ModelKind.Unknown) = 8
+        // Checkpoint / LORA / VAE / Controlnet / TextualInversion / Upscaler / Hypernetwork / Other
         var options = ModelKindOption.BuildAll();
-        Assert.Equal(7, options.Count);
+        Assert.Equal(8, options.Count);
     }
 
     [Fact]
-    public void BuildAll_ExcludesUnknownAndDiffusersAndOther()
+    public void BuildAll_ExcludesDiffusers()
     {
-        // Spec §5:Diffusers/Other 在 ComfyUI 不直接对应单 subfolder,排除
+        // Spec §5:Diffusers 在 ComfyUI 不直接对应单 subfolder,排除
+        // v1.0.0.x (2026-09-22) T52 v5 task 2:Other (ModelKind.Unknown) 重新包含 — Dialog 让用户选 Other 自改 Subfolder。
         var options = ModelKindOption.BuildAll();
-        Assert.DoesNotContain(options, o => o.Kind == ModelKind.Unknown);
         Assert.DoesNotContain(options, o => o.Kind == ModelKind.Diffusers);
-        Assert.DoesNotContain(options, o => o.Kind == ModelKind.Other);
     }
 
     [Fact]
@@ -38,7 +38,7 @@ public class ModelKindOptionTests
     [Fact]
     public void BuildAll_KindsMatchSpecOrder()
     {
-        // 顺序:Checkpoint / LORA / VAE / Controlnet / TextualInversion / Upscaler / Hypernetwork
+        // 顺序:Checkpoint / LORA / VAE / Controlnet / TextualInversion / Upscaler / Hypernetwork / Other
         var options = ModelKindOption.BuildAll();
         Assert.Equal(ModelKind.Checkpoint, options[0].Kind);
         Assert.Equal(ModelKind.LORA, options[1].Kind);

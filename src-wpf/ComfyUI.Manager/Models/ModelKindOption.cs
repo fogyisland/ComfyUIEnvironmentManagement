@@ -13,8 +13,10 @@ public sealed class ModelKindOption
     public string DisplayName { get; init; } = "";
     public string Subfolder { get; init; } = "";
 
-    /// <summary>7 个 kind 全集(顺序稳定)— 给 Dialog RadioButton group 用。
-    /// Diffusers/Other/Unknown 排除 — ComfyUI 不直接对应单 subfolder。</summary>
+    /// <summary>7 个 kind 全集 + Other(顺序稳定)— 给 Dialog RadioButton group 用。
+    /// Diffusers 排除 — ComfyUI 不直接对应单 subfolder。
+    /// v1.0.0.x (2026-09-22) T52 v5 task 2:追加 Other (ModelKind.Unknown) — Dialog 让用户选 Other 后
+    /// 自己改 Subfolder TextBox,默认 "other"。</summary>
     public static IReadOnlyList<ModelKindOption> BuildAll() => new[]
     {
         ModelKind.Checkpoint,
@@ -29,7 +31,12 @@ public sealed class ModelKindOption
         Kind = k,
         Subfolder = k.ToComfyUiSubfolder(),
         DisplayName = $"{FriendlyName(k)} ({k.ToComfyUiSubfolder()})",
-    }).ToList();
+    })
+    .Concat(new[]
+    {
+        new ModelKindOption { Kind = ModelKind.Unknown, DisplayName = "Other", Subfolder = "other" },
+    })
+    .ToList();
 
     private static string FriendlyName(ModelKind k) => k switch
     {

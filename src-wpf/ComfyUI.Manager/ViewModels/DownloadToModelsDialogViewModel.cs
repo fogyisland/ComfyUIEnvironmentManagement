@@ -19,6 +19,11 @@ namespace ComfyUI.Manager.ViewModels;
 /// 关闭 Dialog 不取消后台下载 — 用户决策,fire-and-forget。</summary>
 public class DownloadToModelsDialogViewModel : INotifyPropertyChanged
 {
+    // v1.0.0.x (2026-09-22) T52 v5 task 2:路径字段有效性预计算 — 减少 TT 次数.
+    private static readonly char[] InvalidSubfolderChars =
+        Path.GetInvalidPathChars().Concat(new[] { '/', '\\' }).ToArray();
+    private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
+
     private readonly ModelEntry _model;
     private readonly ModelVersionEntry _version;
     private readonly string _modelsDir;
@@ -52,9 +57,76 @@ public class DownloadToModelsDialogViewModel : INotifyPropertyChanged
             if (_selectedKindOption == value) return;
             _selectedKindOption = value;
             OnPropertyChanged();
+            // v1.0.0.x (2026-09-22) T52 v5 task 2:用户改 Kind 时 — 如果 Subfolder 还是自动默认(用户未手动改),
+            // 就 reset 到新 Kind 的 subfolder(保留用户编辑)。FinalPathPreview 在 _subfolder 已就位后刷。
+            ResetSubfolderIfStillDefault(value.Subfolder);
+            // brief 说"OnPropertyChanged(nameof(FinalPathPreview))",但 FinalPathPreview 是 backing field
+            // 不是 computed getter — 必须实际 UpdateFinalPathPreview() 重新计算,否则 XAML/测试读到旧值。
             UpdateFinalPathPreview();
+            OnPropertyChanged(nameof(FinalPathPreview));
         }
     }
+
+    // v1.0.0.x (2026-09-22) T52 v5 task 2:Subfolder 字段 + 智能重置 flag —
+    // 用户在 TextBox 改 Subfolder 后,Kind 切换不再覆盖。
+    private bool _subfolderWasAutoSet = true;
+    private string _subfolder = "";
+    public string Subfolder
+    {
+        get => _subfolder;
+        set
+        {
+            if (_subfolder == value) return;
+            _subfolder = value ?? "";
+            _subfolderWasAutoSet = false;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsSubfolderValid));
+            OnPropertyChanged(nameof(IsPathSafe));
+            OnPropertyChanged(nameof(CanConfirmWithSafePath));
+            OnPropertyChanged(nameof(FinalPathPreview));
+        }
+    }
+
+    private string _customFileName = "";
+    public string CustomFileName
+    {
+        get => _customFileName;
+        set
+        {
+            if (_customFileName == value) return;
+            _customFileName = value ?? "";
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsFileNameValid));
+            OnPropertyChanged(nameof(IsPathSafe));
+            OnPropertyChanged(nameof(CanConfirmWithSafePath));
+            OnPropertyChanged(nameof(FinalPathPreview));
+        }
+    }
+
+    public bool IsSubfolderValid =>
+        !string.IsNullOrEmpty(_subfolder) && _subfolder.IndexOfAny(InvalidSubfolderChars) < 0
+        && _subfolder != "." && _subfolder != "..";
+
+    public bool IsFileNameValid =>
+        !string.IsNullOrEmpty(_customFileName) && _customFileName.IndexOfAny(InvalidFileNameChars) < 0
+        && !_customFileName.EndsWith('.') && !_customFileName.Contains("..");
+
+    public bool IsPathSafe
+    {
+        get
+        {
+            if (!IsSubfolderValid || !IsFileNameValid) return false;
+            try
+            {
+                var full = Path.GetFullPath(Path.Combine(_modelsDir, _subfolder, _customFileName));
+                var root = Path.GetFullPath(_modelsDir);
+                return full.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+    }
+
+    public bool CanConfirmWithSafePath => CanConfirm && IsPathSafe;
 
     private string _finalPathPreview = "";
     public string FinalPathPreview
@@ -167,6 +239,12 @@ public class DownloadToModelsDialogViewModel : INotifyPropertyChanged
         KindOptions = new ObservableCollection<ModelKindOption>(ModelKindOption.BuildAll());
         _selectedKindOption = KindOptions.FirstOrDefault(k => k.Kind == model.Kind) ?? KindOptions[0];
         TargetDirectory = modelsDirectory;
+        // v1.0.0.x (2026-09-22) T52 v5 task 2:Subfolder 默认走 SelectedKindOption.Subfolder;
+        // CustomFileName 默认走 ModelsPathHelper.DefaultFileName(Title, VersionName)。
+        // ResetSubfolderIfStillDefault 不需要 — ctor 阶段 _subfolderWasAutoSet=true,直接赋值即可。
+        _subfolder = _selectedKindOption.Subfolder;
+        _subfolderWasAutoSet = true;
+        _customFileName = ModelsPathHelper.DefaultFileName(model.Title, version.Name);
         UpdateFinalPathPreview();
 
         StartDownloadCommand = new RelayCommand(
@@ -194,13 +272,33 @@ public class DownloadToModelsDialogViewModel : INotifyPropertyChanged
 
     private void UpdateFinalPathPreview()
     {
-        // 镜像 ModelDownloader 路径模板(避免去 invoke downloader):
-        // <modelsDir>/<kind-subfolder>/<model-slug>-<id8>/<version-slug>-<vid8>/<file>
-        var kindSubfolder = SelectedKindOption.Subfolder;
-        var modelSlugId = ModelKindExtensions.ToSlugId(_model.Title, _model.SourceId);
-        var versionSlugId = ModelKindExtensions.ToSlugId(_version.Name, _version.SourceVersionId);
-        var fileName = _version.Files.FirstOrDefault(f => f.IsPrimary)?.Name ?? "model.safetensors";
-        FinalPathPreview = Path.Combine(_modelsDir, kindSubfolder, modelSlugId, versionSlugId, fileName);
+        // v1.0.0.x (2026-09-22) T52 v5 task 2:走 ModelsPathHelper.BuildTargetPath(<modelsDir>, <subfolder>, <fileName>)
+        // — 跟 QueueService.EnqueueVersionAsync 共用同一模板,确保用户改 Subfolder 后实际下载路径跟 preview 一致。
+        // Subfolder / FileName 还没填完(空字符串)→ ArgumentException → fallback "<invalid>"。
+        try
+        {
+            FinalPathPreview = ModelsPathHelper.BuildTargetPath(
+                _modelsDir, _subfolder, _customFileName);
+        }
+        catch (ArgumentException)
+        {
+            FinalPathPreview = "<invalid>";
+        }
+    }
+
+    /// <summary>v1.0.0.x (2026-09-22) T52 v5 task 2:Kind 切换时,如果 Subfolder 还是自动默认(用户没手动改),
+    /// 才 reset 到新 Kind 的 subfolder。否则保留用户编辑结果。</summary>
+    private void ResetSubfolderIfStillDefault(string newDefault)
+    {
+        if (_subfolderWasAutoSet)
+        {
+            _subfolder = newDefault;
+            _subfolderWasAutoSet = true;
+            OnPropertyChanged(nameof(Subfolder));
+            OnPropertyChanged(nameof(IsSubfolderValid));
+            OnPropertyChanged(nameof(IsPathSafe));
+            OnPropertyChanged(nameof(CanConfirmWithSafePath));
+        }
     }
 
     public async Task StartDownloadAsync()
