@@ -17,4 +17,14 @@ public partial class DownloadsView : UserControl
     {
         if (DataContext is DownloadsViewModel vm) vm.ResetImportCommand.Execute(null);
     }
+
+    /// <summary>
+    /// T61 (2026-09-24):Click Hyperlink 跳系统默认浏览器。
+    /// 复用 SettingsView.xaml.cs:428-432 模式, 但本文件独立写一份(原 handler 是 private)。
+    /// </summary>
+    private void OpenHyperlink(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
+    {
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+        e.Handled = true;
+    }
 }

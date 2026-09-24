@@ -90,6 +90,13 @@
             <StackPanel>
                 <TextBlock Text="📥 粘贴模型 URL / JSON / 类型+名称+URL 三行(每 3 行一条)"
                            FontWeight="Bold" Margin="0,0,0,8" />
+                <!-- T61 (2026-09-24):Inline hint 提示用户去配置 Civitai API Key (Civitai 下载 gated/early-access 内容需要)。末尾 Hyperlink 跳 token 创建页。 -->
+                <TextBlock Margin="0,0,0,8" Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap">
+                    如果你希望下载 Civitai 的模型,请配置 Civitai 的 API Key:
+                    <Hyperlink NavigateUri="https://civitai.com/user/account" RequestNavigate="OpenHyperlink">
+                        https://civitai.com/user/account
+                    </Hyperlink>
+                </TextBlock>
                 <DockPanel>
                     <!-- v1.0.0.x (2026-09-22):拆分按钮 — 用户原话"右边是分析,或者是读入剪贴板"。
                          "读入剪贴板" 只填 TextBox 不解析;"分析" 才解析并写入 ImportedModel。 -->
@@ -107,6 +114,13 @@
                              MinHeight="60" MaxHeight="160"
                              ToolTip="支持多行粘贴(每行一个 URL);也支持「类型+名称+URL」三行(每 3 行一条;类型:Lora / Checkpoint / VAE / Controlnet / TI / Upscaler / Hypernetwork);也支持「标题+URL」双行(每 2 行一条)。空行会自动跳过。" />
                 </DockPanel>
+                <!-- T61 (2026-09-24):URL 行下方 hint,同 location #1, 独立 TextBlock (Ruling 2)。 -->
+                <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap">
+                    如果你希望下载 Civitai 的模型,请配置 Civitai 的 API Key:
+                    <Hyperlink NavigateUri="https://civitai.com/user/account" RequestNavigate="OpenHyperlink">
+                        https://civitai.com/user/account
+                    </Hyperlink>
+                </TextBlock>
                 <!-- v1.0.0.x (2026-09-22):解析预览条 — 用户粘贴瞬间显示「分析」会做什么,
                      让他们在按按钮前先看到路径。HasImportPreview 控制整条可见性。 -->
                 <Border Padding="8,4" Margin="0,8,0,0" CornerRadius="4"
