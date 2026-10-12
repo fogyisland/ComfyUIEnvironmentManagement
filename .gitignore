@@ -60,6 +60,7 @@ ComfyUITemplate/  # v1.0.0+:renamed from ComfyUI/(avoid confusion with installed
 # .NET build output
 **/bin/
 **/obj/
+**/LocalNodes/
 
 # WPF build artifacts
 src-wpf/**/bin/
