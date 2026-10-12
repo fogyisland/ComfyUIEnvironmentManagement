@@ -2,6 +2,11 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- v1.0.0.x (2026-10-12) T2.4:bloat audit — 指定 RID 让 restore 只拉
+         win-x64 natives,不再预拉 18-RID SQLite natives (~25M → ~5M,省 ~20M)。
+         仅影响 restore,不影响编译。Dev `dotnet build` + `build_release.ps1`
+         都用 win-x64,匹配。 -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
