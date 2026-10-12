@@ -39,6 +39,14 @@ New-Item -ItemType Directory -Path $AppDir -Force | Out-Null
 
 # 2. dotnet publish self-contained
 Write-Host "[2/8] Publishing WPF..." -ForegroundColor Yellow
+# Tier 2.2+2.3 bloat audit (2026-10-12):先清整个 win-x64/ 父目录 —— dotnet build
+# 不清 SDK 残留 BCL DLLs (PresentationFramework 16M, System.Windows.Forms 13M 等,
+# 累计 ~150M)。只清 publish/ 子目录会留下父目录残留 → Release bin 372M 而非应有 ~220M。
+# 先删父目录再让 dotnet publish 重新生成 publish/ 子目录,父子两级都干净。
+# LocalNodes/ 在 Release config 不存在(写到 Debug),无需 -Exclude defense。
+$WinX64Dir = Join-Path $Root "src-wpf/ComfyUI.Manager/bin/Release/net8.0-windows/win-x64"
+if (Test-Path $WinX64Dir) { Remove-Item -Recurse -Force $WinX64Dir }
+
 $PublishDir = Join-Path $Root "src-wpf/ComfyUI.Manager/bin/Release/net8.0-windows/win-x64/publish"
 if (Test-Path $PublishDir) { Remove-Item -Recurse -Force $PublishDir }
 dotnet publish "$Root/src-wpf/ComfyUI.Manager/ComfyUI.Manager.csproj" `
