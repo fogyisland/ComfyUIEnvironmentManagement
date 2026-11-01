@@ -73,7 +73,10 @@ public class ManagerSidebarConfigTests : IDisposable
     public void IsEnabled_AllSectionsCanBeDisabled()
     {
         // v1.0.0.x (2026-09-15) feat/nodelist-market-redesign (T43):Catalog → Nodelist。
-        var text = "Dashboard=0\nEnvironments=0\nNodelist=0\nLocalNodes=0\nWorkflows=0\nLocalModels=0\nTemplates=0\nModels=0\nSettings=0\nBulkUpdate=0\nSystemStatus=0\n";
+        // v1.0.0.x (2026-11-01) 完整功能测试:fixture 补 Downloads —— MainSection.Downloads
+        // 是 2026-09-18 T52(模型下载)加的,之前 fixture 漏了它 → 该 section 走默认"启用",
+        // Assert.False 失败。同时把早已删除的 LocalModels(T48/T50)换成 Downloads。
+        var text = "Dashboard=0\nEnvironments=0\nNodelist=0\nLocalNodes=0\nWorkflows=0\nDownloads=0\nTemplates=0\nModels=0\nSettings=0\nBulkUpdate=0\nSystemStatus=0\n";
         File.WriteAllText(_file, text);
         ManagerSidebarConfig.Initialize(_file);
         foreach (MainSection s in Enum.GetValues<MainSection>())

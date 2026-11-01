@@ -23,9 +23,15 @@ public class SettingsDefaultsPythonAutoSeedTests
     [Fact]
     public void Apply_EmptyInterpreters_PortablePythonExists_SeedsRelativePath()
     {
-        // shipped python 在 projectRoot/python/ → seed "python/python.exe" 相对路径
+        // shipped python 在 projectRoot/python/ → seed 相对路径
         // 关键:TemplatePythonDir/DefaultPythonVersion 两个老字段必须为空 — 否则 legacy
         // migration 会先触发(用老字段路径合成 PythonInterpreter),挡住相对路径 seed。
+        //
+        // 相对路径的大小写:SettingsDefaults.Apply 的探测顺序是
+        //   Embeded/python/python.exe → Python/python.exe → python/python.exe
+        // "Python" 分支排在 "python" 前面,Windows 文件系统大小写不敏感,所以实际命中的
+        // 永远是 "Python" 分支 → seed 出来的是 "Python\python.exe"。
+        // (第三条 "python" 分支只在大小写敏感的文件系统上才可能命中。)
         var root = CreateProjectRootWithPython("python");
         try
         {
@@ -38,7 +44,7 @@ public class SettingsDefaultsPythonAutoSeedTests
 
             Assert.Single(s.PythonInterpreters);
             Assert.Equal("python", s.PythonInterpreters[0].Name);
-            Assert.Equal(Path.Combine("python", "python.exe"), s.PythonInterpreters[0].Path);
+            Assert.Equal(Path.Combine("Python", "python.exe"), s.PythonInterpreters[0].Path);
             Assert.Equal("python", s.ActivePythonInterpreterName);
         }
         finally { Directory.Delete(root, true); }

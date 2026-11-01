@@ -15,7 +15,7 @@ public class SidebarInfParserTests
 {
     // v1.0.0.x (2026-09-15) feat/nodelist-market-redesign (T43):Catalog → Nodelist。
     private const string DefaultKnownKeys =
-        "Dashboard=1\nEnvironments=1\nNodelist=1\nLocalNodes=1\nWorkflows=1\nLocalModels=1\nTemplates=1\nModels=1\nSettings=1\nBulkUpdate=1\nSystemStatus=1\n";
+        "Dashboard=1\nEnvironments=1\nNodelist=1\nLocalNodes=1\nWorkflows=1\nDownloads=1\nTemplates=1\nModels=1\nSettings=1\nBulkUpdate=1\nSystemStatus=1\n";
 
     [Fact]
     public void Parse_AllKeysPresent_ReturnsEnabledForAll()
