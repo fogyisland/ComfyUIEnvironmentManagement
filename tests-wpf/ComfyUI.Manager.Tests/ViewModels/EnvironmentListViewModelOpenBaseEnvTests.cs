@@ -37,6 +37,18 @@ public class EnvironmentListViewModelOpenBaseEnvTests
             null!,
             null!,
             null!);
+        // v1.0.0.x (2026-11-01) 完整功能测试修复:单测**绝不弹真 MessageBox**。
+        //
+        // EnvironmentListViewModel.ShowAlreadyInstalled (L1379) 与 ShowInfoDialog (L~1257)
+        // 在各自 override 为 null 时直接 MessageBox.Show(...) —— 模态,没人关就永久阻塞。
+        // 本类的 OpenBaseEnvProgress_PickerCancel_DoesNotLaunchInstall 之前没设 override
+        // → 弹窗挂死 **25m33s**,并把整个 xUnit 同步上下文一起卡住
+        // (2026-10-13 那次全量跑因此始终跑不出 summary,只到 2515 个用例)。
+        // 这里在工厂里默认装上 trap,以后新增用例也不会再踩。
+        // 需要断言提示内容的用例(OpenBaseEnvProgress_PickerReturnsEmpty_BailsWithMessage 等)
+        // 在 MakeVm 之后重新赋值覆盖即可。
+        vm.MessageBoxOverride = _ => { };
+        vm.ShowMessageBoxOverride = (_, _) => { };
         return vm;
     }
 
