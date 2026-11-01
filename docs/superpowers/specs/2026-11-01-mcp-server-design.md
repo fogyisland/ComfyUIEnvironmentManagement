@@ -263,7 +263,7 @@ INF 序列化是**反射驱动**的(`InfSettingsSerializer` 按 `[JsonPropertyNa
 | `global_search` | `GlobalSearchService.BuildAsync(ct)` `Services/GlobalSearchService.cs:44` + `Search/SearchIndex.cs:49` | `{query, maxResults?}` | 跨 env/node/settings/command 四类命中 |
 | `sysinfo` | `SystemInfoCollector.CollectAsync(ct)` `Services/SystemInfoCollector.cs:67` | `{}` | `SystemInfo`(GPU/CUDA/内存) |
 | `catalog_search` | `CatalogRepository.Search(query, limit)` `Data/CatalogRepository.cs:41` | `{query, limit?}` | `CatalogEntry[]` |
-| `model_search` | `ModelMarketplaceService.LoadAllAsync(...)` `Services/ModelMarketplaceService.cs:53` | `{query, maxResultsPerSource?, source?, includeNsfw?, baseModel?}` | 模型条目 |
+| `model_search` | `ModelMarketplaceService.LoadAllAsync(...)` `Services/ModelMarketplaceService.cs:53` | `{query, maxResultsPerSource?, sourceFilter?, includeNsfw?, baseModel?}` | 模型条目 |
 | `workflow_search` | `WorkflowMarketplaceService.LoadAllAsync(...)` `Services/WorkflowMarketplaceService.cs:34` | `{query, maxResultsPerSource?}` | 工作流条目 |
 | `base_env_profiles` | `BaseEnvProfileLoader.LoadAsync(ct)` `Data/BaseEnvProfileLoader.cs:84` | `{}` | `BaseEnvProfile[]` |
 
@@ -333,6 +333,7 @@ AI 的自然用法:`env_delete_preview` → 把清单念给用户 → 用户确�
 | `GIT_FAILED` / `PIP_FAILED` | git / pip 操作失败 | **保留但不会由映射器自动产生** —— 本仓库无 `GitOperationException` / `RequirementsInstallException`(Ruling 5:不造类)⇒ 由 T4-T10 用 `McpToolException` 主动抛 |
 | `CONFIRM_REQUIRED` | 缺 `confirmToken` / token 过期 | `McpConfirmException`(继承 `McpToolException`) |
 | `CONFIRM_INVALID` | token 与目标不匹配 | 同上 |
+| `INVALID_ARGUMENT` | **参数校验失败**(`ArgumentException` / `ArgumentOutOfRangeException`) | ⚠️ **必须是独立错误码,不能落 `INTERNAL`** —— AI 读到 `INTERNAL` 会理解成「内部坏了,稍后重试」,于是**拿同一个错参数反复重试**;`INVALID_ARGUMENT` 才能让它改参数 |
 | `INTERNAL` | 其他未分类异常(记日志,**不外泄 stack**) | `detail.exception` 带异常类型名,**类型名绝不进 `message`** |
 
 ### 领域错误码怎么表达(Ruling 15)
