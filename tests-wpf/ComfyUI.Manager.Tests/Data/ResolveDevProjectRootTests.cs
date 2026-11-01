@@ -10,6 +10,13 @@ namespace ComfyUI.Manager.Tests.Data;
 /// <c>bin/Debug/net8.0-windows/ComfyUI.Manager.exe</c> 解析回真项目根(否则污染
 /// <c>config/</c> + <c>.manager/</c>),release publish 模式(旁边没 src-wpf/)保持原行为
 /// fallback 回 exe 目录。
+///
+/// v1.0.0.x (2026-09-18, commit 77a2e2da9)实现改成要求 **3 个 dev 仓库 marker**:
+/// <c>src-wpf/</c> + <c>assets/</c> + <c>pyproject.toml</c> —— 之前只用 src-wpf 一个
+/// marker,staging 路径 <c>D:\ToolDevelop\ComfyUI\release\staging\ComfyUIManagement\</c>
+/// walk 4 层到仓库根也会"找到" src-wpf,导致 staging 误用 dev 仓库的 config\firstrun.inf。
+/// 本测试的 fixture 当时没跟上(只造了 src-wpf/),3 个 walk-up 断言一直红 ——
+/// 2026-11-01 完整功能测试补齐 fixture。
 /// </summary>
 public sealed class ResolveDevProjectRootTests : IDisposable
 {
@@ -21,6 +28,17 @@ public sealed class ResolveDevProjectRootTests : IDisposable
         _root = Path.Combine(Path.GetTempPath(), "resolve-dev-root-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(_root);
         Directory.CreateDirectory(Path.Combine(_root, "src-wpf"));
+        CreateDevRepoMarkers(_root);
+    }
+
+    /// <summary>
+    /// 造齐 <see cref="App.ResolveDevProjectRoot"/> 要求的 3 个 dev 仓库 marker:
+    /// <c>src-wpf/</c>(目录)+ <c>assets/</c>(目录)+ <c>pyproject.toml</c>(文件)。
+    /// </summary>
+    private static void CreateDevRepoMarkers(string projectRoot)
+    {
+        Directory.CreateDirectory(Path.Combine(projectRoot, "assets"));
+        File.WriteAllText(Path.Combine(projectRoot, "pyproject.toml"), "[project]\nname = \"fake\"\n");
     }
 
     public void Dispose()
@@ -121,6 +139,9 @@ public sealed class ResolveDevProjectRootTests : IDisposable
         // 项目根再深一层:<root>/subA/subB/src-wpf/ + bin/Debug/...
         var deeper = Path.Combine(_root, "subA", "subB");
         Directory.CreateDirectory(Path.Combine(deeper, "src-wpf"));
+        // 项目根在更深一层 → 3 个 marker 也必须在这个"真项目根"上,否则 walk-up 会
+        // 越过它继续往上找到 _root(=_root 也有 marker)→ 断言拿到的是 deeper。
+        CreateDevRepoMarkers(deeper);
         var bin = Path.Combine(deeper, "bin", "Debug", "net8.0-windows");
         Directory.CreateDirectory(bin);
         var exe = Path.Combine(bin, "ComfyUI.Manager.exe");

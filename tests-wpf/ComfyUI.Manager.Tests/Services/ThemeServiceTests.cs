@@ -34,9 +34,10 @@ public class ThemeServiceTests
             var appResources = NewAppResources();
             var svc = new ThemeService(appResources);
             svc.Apply(ThemeMode.Dark);
-            // 验证:PrimaryBrush 颜色是 Dark #BB86FC
+            // v1.0.0.x (2026-09-20) 去色调化后 Dark Primary = 中性白 #E6E1E5
+            // (原 #BB86FC 淡紫 —— Palette.Dark.xaml:11 PrimaryColor)
             var brush = (SolidColorBrush)appResources["PrimaryBrush"];
-            Assert.Equal(Color.FromRgb(0xBB, 0x86, 0xFC), brush.Color);
+            Assert.Equal(Color.FromRgb(0xE6, 0xE1, 0xE5), brush.Color);
         });
     }
 
@@ -49,8 +50,10 @@ public class ThemeServiceTests
             var svc = new ThemeService(appResources);
             svc.Apply(ThemeMode.Dark);
             svc.Apply(ThemeMode.Light);
+            // v1.0.0.x (2026-09-20) 去色调化后 Light Primary = 中性黑 #1C1B1F
+            // (原 #6750A4 深紫 —— Palette.Light.xaml:11 PrimaryColor)
             var brush = (SolidColorBrush)appResources["PrimaryBrush"];
-            Assert.Equal(Color.FromRgb(0x67, 0x50, 0xA4), brush.Color);
+            Assert.Equal(Color.FromRgb(0x1C, 0x1B, 0x1F), brush.Color);
         });
     }
 
