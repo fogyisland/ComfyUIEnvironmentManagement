@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using ComfyUI.Manager.Mcp;
+using ComfyUI.Manager.Mcp.Tools;
+using ModelContextProtocol.Server;
+using Xunit;
+
+namespace ComfyUI.Manager.Tests.Mcp;
+
+/// <summary>
+/// v1.0.0.x (2026-11-01) T4:<see cref="McpToolRegistry"/> 的契约测试。
+///
+/// <para><b>本测试锁死三件事</b>(conventions §5 / Ruling 14 + Ruling 7):
+/// <list type="number">
+/// <item><description><see cref="McpToolRegistry.CreateAll"/> 是 tool 清单的<b>单一来源</b> ——
+/// 含健康探针(2)+ 系统状态类(4)+ 市场搜索类(3)= 9 个;</description></item>
+/// <item><description>每个 tool 的 description 非空(AI 判断不了语义 = 功能性缺陷);</description></item>
+/// <item><description>tool 的 JSON schema <b>不泄漏服务对象</b> —— 依赖走构造注入,
+/// AI 看到的参数表只有标量。</description></item>
+/// </list>
+/// </para>
+/// </summary>
+public sealed class McpToolRegistryTests
+{
+    /// <summary>T4 交付的 7 个 tool 名 —— 与 brief 的清单逐一对应。</summary>
+    private static readonly string[] ExpectedToolNames =
+    {
+        SystemTools.DashboardSnapshotToolName,
+        SystemTools.GlobalSearchToolName,
+        SystemTools.SysInfoToolName,
+        SystemTools.BaseEnvProfilesToolName,
+        MarketTools.ModelSearchToolName,
+        MarketTools.WorkflowSearchToolName,
+        MarketTools.CatalogSearchToolName,
+    };
+
+    [Fact]
+    public void CreateAll_ContainsHealthProbes_AndAllSevenBusinessTools()
+    {
+        var tools = McpToolRegistry.CreateAll();
+
+        var names = tools.Select(t => t.ProtocolTool.Name).ToList();
+
+        // 健康探针也必须在里面 —— T12 整体替换默认集合时不能把它们弄丢。
+        Assert.Contains(HealthTools.PingToolName, names);
+        Assert.Contains(HealthTools.ServerInfoToolName, names);
+
+        foreach (var expected in ExpectedToolNames)
+        {
+            Assert.Contains(expected, names);
+        }
+
+        Assert.Equal(9, tools.Count);
+    }
+
+    [Fact]
+    public void CreateAll_EveryToolHasNonEmptyDescription()
+    {
+        var tools = McpToolRegistry.CreateAll();
+
+        Assert.NotEmpty(tools);
+        foreach (var tool in tools)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(tool.ProtocolTool.Description),
+                $"tool '{tool.ProtocolTool.Name}' 的 description 为空 —— AI 无法判断何时调用它");
+        }
+    }
+
+    /// <summary>
+    /// Ruling 2 的守卫在 tool <b>注册期</b>就该生效:依赖走构造注入,
+    /// 所以 schema 里绝不能出现服务/仓储类型名,也不能出现 AI 没法提供的复杂参数。
+    /// </summary>
+    [Fact]
+    public void CreateAll_SchemaDoesNotLeakServiceObjects()
+    {
+        var tools = McpToolRegistry.CreateAll();
+
+        foreach (var tool in tools)
+        {
+            var schema = tool.ProtocolTool.InputSchema.ToString();
+
+            foreach (var forbidden in new[]
+            {
+                "IDashboardService",
+                "IGlobalSearchService",
+                "SystemInfoCollector",
+                "BaseEnvProfileLoader",
+                "ModelMarketplaceService",
+                "WorkflowMarketplaceService",
+                "CatalogRepository",
+                "Settings",
+                "IServiceProvider",
+            })
+            {
+                Assert.DoesNotContain(forbidden, schema, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 探针结论(T4 实证):带 C# 默认值的参数<b>不进 required 数组</b> ⇒ AI 可以不传。
+    /// 这条测试把该结论在真实 tool 上锁住,防止将来有人改签名时静默把参数变成必填。
+    /// </summary>
+    [Fact]
+    public void CreateAll_OptionalParameters_AreNotRequired()
+    {
+        var tools = McpToolRegistry.CreateAll();
+
+        var globalSearch = tools.Single(t => t.ProtocolTool.Name == SystemTools.GlobalSearchToolName);
+        var globalSearchSchema = globalSearch.ProtocolTool.InputSchema;
+
+        var required = ReadRequiredNames(globalSearchSchema);
+        Assert.Contains("query", required);
+        Assert.DoesNotContain("maxResults", required);
+
+        var modelSearch = tools.Single(t => t.ProtocolTool.Name == MarketTools.ModelSearchToolName);
+        var modelSearchRequired = ReadRequiredNames(modelSearch.ProtocolTool.InputSchema);
+        Assert.Contains("query", modelSearchRequired);
+        Assert.DoesNotContain("maxResultsPerSource", modelSearchRequired);
+        Assert.DoesNotContain("includeNsfw", modelSearchRequired);
+        Assert.DoesNotContain("sourceFilter", modelSearchRequired);
+        Assert.DoesNotContain("baseModel", modelSearchRequired);
+    }
+
+    /// <summary>读 schema 的 <c>required</c> 数组(没有则返回空)。</summary>
+    private static List<string> ReadRequiredNames(JsonElement schema)
+    {
+        var result = new List<string>();
+        if (!schema.TryGetProperty("required", out var required)
+            || required.ValueKind != JsonValueKind.Array)
+        {
+            return result;
+        }
+
+        foreach (var item in required.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                result.Add(item.GetString() ?? string.Empty);
+            }
+        }
+
+        return result;
+    }
+}

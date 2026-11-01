@@ -1,0 +1,304 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using ComfyUI.Manager.Mcp;
+using ComfyUI.Manager.Models;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+using Xunit;
+
+namespace ComfyUI.Manager.Tests.Mcp;
+
+/// <summary>
+/// v1.0.0.x (2026-11-01) T4:<b>schema 可选性探针</b>。
+///
+/// <para><b>要钉死的问题</b>(<c>mcp-tool-conventions.md</c> §2 的「⚠️ 未实证项」):
+/// C# 方法参数上给了默认值(如 <c>int maxResults = 20</c>)时,SDK 生成的
+/// JSON schema 会不会把它标成 <b>optional</b>(即不出现在 <c>required</c> 数组里)?
+///
+/// <para>Task 1 的实证表只覆盖了「<c>IServiceProvider</c> / <c>CancellationToken</c>
+/// 不进 schema」,<b>没有验证</b>带默认值参数的 optional 标记。这件事对 T4-T10 全体
+/// 有决定性影响:如果 optional 不生效,给参数加默认值会造出「AI 必须传、但代码里
+/// 又好像有默认值」的矛盾参数(AI 传了就用它的值,不传就调用失败)。
+///
+/// <para><b>本测试探四件事</b>(一次 server 起手全部探完):
+/// <list type="number">
+/// <item><description>带 C# 默认值的参数(<c>int maxResults = 20</c>)是否在 <c>required</c> 里;</description></item>
+/// <item><description>无默认值的参数(<c>string query</c>)是否**进** <c>required</c>(混合场景);</description></item>
+/// <item><description>可空参数(<c>bool? flag = null</c> / <c>string? note = null</c>)与可空枚举
+///   (<c>ModelSourceKind? source = null</c>)的 schema 形状;</description></item>
+/// <item><description><c>CancellationToken</c> 参数是否真的不进 schema,且调用时不传也能绑上。</description></item>
+/// </list>
+/// </para>
+///
+/// <para><b>探针的 schema / 调用结果落盘</b>到 <c>%TEMP%/t4-probe-schema.json</c> 与
+/// <c>%TEMP%/t4-probe-result.txt</c> —— 断言失败时能直接看到 SDK 实际产出的形状。</para>
+/// </summary>
+public sealed class McpToolSchemaProbeTests
+{
+    private static int _nextPort = 18350;
+
+    /// <summary>递增取一个当前空闲端口,避免并行跑时撞端口。</summary>
+    private static int FreePort()
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            var port = Interlocked.Increment(ref _nextPort);
+            if (port > 65000)
+            {
+                Interlocked.Exchange(ref _nextPort, 18350);
+            }
+
+            var listener = new TcpListener(System.Net.IPAddress.Loopback, port);
+            try
+            {
+                listener.Start();
+                listener.Stop();
+                return port;
+            }
+            catch (SocketException)
+            {
+                // 端口被占用,换下一个
+            }
+        }
+
+        throw new InvalidOperationException("找不到空闲端口");
+    }
+
+    /// <summary>用 SDK 客户端连上 host。</summary>
+    private static async Task<McpClient> ConnectAsync(string baseUrl, string bearerToken)
+    {
+        var http = new HttpClient();
+        http.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearerToken);
+
+        var transport = new HttpClientTransport(
+            new HttpClientTransportOptions { Endpoint = new Uri(baseUrl) },
+            http,
+            loggerFactory: null,
+            ownsHttpClient: false);
+
+        return await McpClient.CreateAsync(transport, null, null, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// 探针本体:参数形状刻意覆盖「必填 / 有默认值 / 可空 / 可空枚举 / CancellationToken」五类。
+    /// </summary>
+    public sealed class SchemaProbeTool
+    {
+        /// <summary>返回实际收到的参数值,便于验证「默认值是否真的生效」。</summary>
+        public string Probe(
+            string query,
+            int maxResults = 20,
+            bool? flag = null,
+            string? note = null,
+            ModelSourceKind? source = null,
+            CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            return JsonSerializer.Serialize(new
+            {
+                query,
+                maxResults,
+                flag,
+                note,
+                source = source?.ToString(),
+            });
+        }
+    }
+
+    [Fact]
+    public async Task Probe_SchemaShape_And_DefaultValueBinding()
+    {
+        var port = FreePort();
+        var tools = new List<McpServerTool>
+        {
+            McpToolFactory.CreateInstance<SchemaProbeTool>(
+                nameof(SchemaProbeTool.Probe), "schema_probe", "探针 tool"),
+        };
+
+        await using var host = new McpServerHost(port, "probe-token", null, tools);
+        await host.StartAsync();
+
+        await using var client = await ConnectAsync(host.BaseUrl, "probe-token");
+        var list = await client.ListToolsAsync();
+        var tool = Assert.Single(list);
+
+        var schema = tool.JsonSchema;
+        var schemaText = schema.ToString();
+        File.WriteAllText(Path.Combine(Path.GetTempPath(), "t4-probe-schema.json"), schemaText);
+
+        var properties = ReadPropertyNames(schema);
+        var required = ReadRequiredNames(schema);
+        File.WriteAllText(
+            Path.Combine(Path.GetTempPath(), "t4-probe-result.txt"),
+            $"properties=[{string.Join(",", properties)}]\n" +
+            $"required=[{string.Join(",", required)}]\n" +
+            $"schema={schemaText}");
+
+        // 1) CancellationToken 绝不能出现在 schema 的属性里(否则 AI 会被要求传它)。
+        Assert.DoesNotContain("ct", properties);
+        Assert.DoesNotContain("cancellationToken", properties);
+
+        // 2) 有默认值的参数 —— 结论就看这一条:不该出现在 required 里。
+        Assert.DoesNotContain("maxResults", required);
+        Assert.DoesNotContain("flag", required);
+        Assert.DoesNotContain("note", required);
+        Assert.DoesNotContain("source", required);
+
+        // 3) 没有默认值的参数 —— 必须在 required 里(否则 AI 会以为可以不传)。
+        Assert.Contains("query", required);
+
+        // 4) 属性本身必须在 schema 里(否则 AI 压根不知道有这些参数)。
+        Assert.Contains("query", properties);
+        Assert.Contains("maxResults", properties);
+        Assert.Contains("flag", properties);
+        Assert.Contains("note", properties);
+        Assert.Contains("source", properties);
+
+        // 5) 默认值应被写进 schema 的 "default"(AI 能看到推荐值)。
+        Assert.Equal(20, ReadDefaultInt(schema, "maxResults"));
+    }
+
+    /// <summary>
+    /// 探针第二问:AI **只传必填参数**调用时,C# 默认值是否真的生效
+    /// (即 schema 把它标 optional 之后,SDK 会不会用默认值填上)。
+    /// </summary>
+    [Fact]
+    public async Task Probe_DefaultValueApplied_WhenArgumentOmitted()
+    {
+        var port = FreePort();
+        var tools = new List<McpServerTool>
+        {
+            McpToolFactory.CreateInstance<SchemaProbeTool>(
+                nameof(SchemaProbeTool.Probe), "schema_probe", "探针 tool"),
+        };
+
+        await using var host = new McpServerHost(port, "probe-token", null, tools);
+        await host.StartAsync();
+
+        await using var client = await ConnectAsync(host.BaseUrl, "probe-token");
+        var result = await client.CallToolAsync(new CallToolRequestParams
+        {
+            Name = "schema_probe",
+            Arguments = new Dictionary<string, JsonElement>
+            {
+                ["query"] = JsonSerializer.SerializeToElement("hello"),
+            },
+        });
+
+        var text = Assert.Single(result.Content.OfType<TextContentBlock>()).Text;
+        using var doc = JsonDocument.Parse(text);
+        Assert.Equal("hello", doc.RootElement.GetProperty("query").GetString());
+        Assert.Equal(20, doc.RootElement.GetProperty("maxResults").GetInt32());
+        Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("flag").ValueKind);
+        Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("note").ValueKind);
+        Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("source").ValueKind);
+    }
+
+    /// <summary>
+    /// 探针第三问(对 Ruling 13 是决定性的):AI **显式传 false** 时,到达 C# 方法的
+    /// 是不是 <c>false</c> 而不是 <c>null</c>?
+    ///
+    /// <para>为什么必须探:<c>model_search</c> 的 <c>includeNsfw</c> 是 <c>bool?</c>,
+    /// 语义是「null = 跟随用户设置 / 显式值 = 覆盖」。若 SDK 把显式 <c>false</c>
+    /// 也归一成 <c>null</c>(或反过来把 <c>null</c> 当 <c>false</c>),Ruling 13 就失效了
+    /// —— AI 根本无法表达「明确不要 NSFW」与「没表态」的区别。</para>
+    ///
+    /// <para>顺带验证可空枚举 <c>ModelSourceKind?</c> 能否按名字绑定(AI 传 "CivitAi")。</para>
+    /// </summary>
+    [Fact]
+    public async Task Probe_ExplicitFalseAndNullableEnum_BindCorrectly()
+    {
+        var port = FreePort();
+        var tools = new List<McpServerTool>
+        {
+            McpToolFactory.CreateInstance<SchemaProbeTool>(
+                nameof(SchemaProbeTool.Probe), "schema_probe", "探针 tool"),
+        };
+
+        await using var host = new McpServerHost(port, "probe-token", null, tools);
+        await host.StartAsync();
+
+        await using var client = await ConnectAsync(host.BaseUrl, "probe-token");
+        var result = await client.CallToolAsync(new CallToolRequestParams
+        {
+            Name = "schema_probe",
+            Arguments = new Dictionary<string, JsonElement>
+            {
+                ["query"] = JsonSerializer.SerializeToElement("hello"),
+                ["flag"] = JsonSerializer.SerializeToElement(false),
+                ["source"] = JsonSerializer.SerializeToElement("CivitAi"),
+            },
+        });
+
+        var text = Assert.Single(result.Content.OfType<TextContentBlock>()).Text;
+        using var doc = JsonDocument.Parse(text);
+
+        // 显式 false 必须原样到达(false ≠ null)—— Ruling 13 的核心。
+        Assert.Equal(JsonValueKind.False, doc.RootElement.GetProperty("flag").ValueKind);
+
+        // 可空枚举按名字绑定。
+        Assert.Equal("CivitAi", doc.RootElement.GetProperty("source").GetString());
+    }
+
+    /// <summary>从 schema JSON 里读出 <c>properties</c> 的参数名(没有则返回空)。</summary>
+    private static List<string> ReadPropertyNames(JsonElement schema)
+    {
+        var result = new List<string>();
+        if (!schema.TryGetProperty("properties", out var properties)
+            || properties.ValueKind != JsonValueKind.Object)
+        {
+            return result;
+        }
+
+        foreach (var property in properties.EnumerateObject())
+        {
+            result.Add(property.Name);
+        }
+
+        return result;
+    }
+
+    /// <summary>从 schema JSON 里读出 <c>required</c> 数组里的参数名(没有则返回空)。</summary>
+    private static List<string> ReadRequiredNames(JsonElement schema)
+    {
+        var result = new List<string>();
+        if (!schema.TryGetProperty("required", out var required)
+            || required.ValueKind != JsonValueKind.Array)
+        {
+            return result;
+        }
+
+        foreach (var item in required.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String)
+            {
+                result.Add(item.GetString() ?? string.Empty);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>读某个属性的 <c>default</c> 整数(没有则返 null)。</summary>
+    private static int? ReadDefaultInt(JsonElement schema, string propertyName)
+    {
+        if (!schema.TryGetProperty("properties", out var properties)
+            || !properties.TryGetProperty(propertyName, out var property)
+            || !property.TryGetProperty("default", out var defaultValue)
+            || defaultValue.ValueKind != JsonValueKind.Number)
+        {
+            return null;
+        }
+
+        return defaultValue.GetInt32();
+    }
+}
