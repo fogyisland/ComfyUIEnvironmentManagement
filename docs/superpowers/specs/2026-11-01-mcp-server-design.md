@@ -267,7 +267,7 @@ INF 序列化是**反射驱动**的(`InfSettingsSerializer` 按 `[JsonPropertyNa
 | `workflow_search` | `WorkflowMarketplaceService.LoadAllAsync(...)` `Services/WorkflowMarketplaceService.cs:34` | `{query, maxResultsPerSource?}` | 工作流条目 |
 | `base_env_profiles` | `BaseEnvProfileLoader.LoadAsync(ct)` `Data/BaseEnvProfileLoader.cs:84` | `{}` | `BaseEnvProfile[]` |
 
-### 7.3 L2 写(14 个)
+### 7.3 L2 写(13 个)
 
 | tool | 底层 | 关键入参 | 说明 |
 |---|---|---|---|
@@ -294,7 +294,21 @@ INF 序列化是**反射驱动**的(`InfSettingsSerializer` 按 `[JsonPropertyNa
 1. `xxx_preview` —— **只读**,返回一份「将要发生什么」的结构化清单 + 一个 `confirmToken`
 2. `xxx` —— 需要带上 `confirmToken` 才执行;token 由 server 生成并短期缓存(如 5 分钟),**一次一用**
 
-`confirmToken` 生成规则:`RandomNumberGenerator` 32 字节 → base64url;缓存 key = (tool 名, 目标 id, token);命中即删除。
+**首批的 3 组(共 6 个 tool)**:
+
+| preview tool(只读) | 执行 tool(需 confirmToken) |
+|---|---|
+| `env_delete_preview` | `env_delete` |
+| `node_uninstall_preview` | `node_uninstall` |
+| `bulk_update_preview` | `bulk_update` |
+
+> ⚠️ **实现顺序约束**:`node_rollback`(T7 实现,`git reset --hard` 不可逆)**在 T8 的护栏到位前不得注册进 `McpToolRegistry`** —— T8 完成后才暴露给 AI。
+
+`confirmToken` 生成规则:`RandomNumberGenerator` 32 字节 → hex;缓存 key = (tool 名, 目标 id);**命中即删除(一次一用)**。
+
+⚠️ **两个实现陷阱**(见 Ruling 20 / 21):
+- **先比对 token 再删票据** —— 若先删后比,任何一次令牌错误的尝试都会**连带作废那张有效票据**(确认流程可被无成本 DoS)。
+- **缓存 key 必须带分隔符** —— `$"{toolName}{targetId}"` 无分隔符会让 `("env_delete","abc")` 与 `("env_delet","eabc")` 撞同一 key ⇒ 静默的票据串用。
 
 AI 的自然用法:`env_delete_preview` → 把清单念给用户 → 用户确认 → `env_delete(envId, confirmToken)`。
 

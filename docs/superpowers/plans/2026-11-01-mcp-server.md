@@ -961,7 +961,7 @@ public sealed class McpConfirmStore
 
 ---
 
-## Task 10: L2 写 tool —— 依赖 / 基础环境 / 下载 / settings(8 个)
+## Task 10: L2 写 tool —— 依赖 / 基础环境 / 下载 / settings(7 个)
 
 **Files:**
 - Create: `src-wpf/ComfyUI.Manager/Mcp/Tools/DependencyTools.cs`
