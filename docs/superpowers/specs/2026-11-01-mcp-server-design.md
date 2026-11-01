@@ -306,18 +306,56 @@ AI 的自然用法:`env_delete_preview` → 把清单念给用户 → 用户确�
 { "error": { "code": "ENV_NOT_FOUND", "message": "环境 xyz 不存在", "detail": { ... } } }
 ```
 
-错误码表(首批):
+错误码表(**首批 —— 与 `Mcp/McpErrorMapper.cs` 的实际实现一致**):
 
-| code | 触发 |
-|---|---|
-| `ENV_NOT_FOUND` / `NODE_NOT_FOUND` | 目标 id 不存在 |
-| `ENV_CREATE_FAILED` | `CreateEnvException` 透传 |
-| `PORT_IN_USE` | `ServiceLaunchException` |
-| `GIT_FAILED` | git 操作失败(含 stderr 摘要) |
-| `PIP_FAILED` | pip 安装失败 |
-| `CONFIRM_REQUIRED` | 缺 `confirmToken` / token 过期 |
-| `CONFIRM_INVALID` | token 与目标不匹配 |
-| `INTERNAL` | 其他未分类异常(记日志,不外泄 stack) |
+| code | 触发 | 备注 |
+|---|---|---|
+| `ENV_NOT_FOUND` / `NODE_NOT_FOUND` | 目标 id 不存在 | 由 tool 主动抛 `McpToolException`;`NODE_NOT_FOUND` 也可由 `RepoNotFoundException` 自动映射 |
+| `ENV_CREATE_FAILED` | `CreateEnvException` / `VenvCreationException` | `CreateEnvException` 自带的细粒度码(如 `ENV_NAME_INVALID`)放 `detail.cause_code` |
+| `ENV_DELETE_FAILED` | `DeleteException` | 细粒度码同样放 `detail.cause_code` |
+| `PORT_IN_USE` | `ServiceLaunchException` 且 message 含「被占用」 | ⚠️ 该异常有 **4 个抛出语义**,只有 1/4 是端口问题 ⇒ 见下方说明 |
+| `SERVICE_LAUNCH_FAILED` | `ServiceLaunchException` 的其余 3 种语义 | python 起不来 / `Process.Start` 返回 null / 进程提前退出 |
+| `RATE_LIMITED` | `RateLimitException` | GitHub API 限流 |
+| `GIT_FAILED` / `PIP_FAILED` | git / pip 操作失败 | **保留但不会由映射器自动产生** —— 本仓库无 `GitOperationException` / `RequirementsInstallException`(Ruling 5:不造类)⇒ 由 T4-T10 用 `McpToolException` 主动抛 |
+| `CONFIRM_REQUIRED` | 缺 `confirmToken` / token 过期 | `McpConfirmException`(继承 `McpToolException`) |
+| `CONFIRM_INVALID` | token 与目标不匹配 | 同上 |
+| `INTERNAL` | 其他未分类异常(记日志,**不外泄 stack**) | `detail.exception` 带异常类型名,**类型名绝不进 `message`** |
+
+### 领域错误码怎么表达(Ruling 15)
+
+`KeyNotFoundException` **区分不了领域**(环境不存在?节点不存在?),所以 tool 用**通用 code-carrying 异常**:
+
+```csharp
+// Mcp/McpErrorMapper.cs
+public class McpToolException : Exception
+{
+    public string Code { get; }
+    public McpToolException(string code, string message) : base(message) => Code = code;
+}
+
+public sealed class McpConfirmException : McpToolException { /* T8 用 */ }
+```
+
+`Map` 用**单个 `case McpToolException`** 同时覆盖两者 ⇒ tool 表达领域语义时:
+
+```csharp
+var env = _envRepo.Get(envId)
+          ?? throw new McpToolException(McpErrorMapper.EnvNotFound, $"环境 {envId} 不存在");
+```
+
+### ⚠️ `PORT_IN_USE` 为什么要分流
+
+`ServiceLaunchException` 在 `Infrastructure/ProcessLauncher.cs` 有 **4 个抛出点**,语义各不相同:
+端口被占用(L181)/ 无法启动 python 进程(L278)/ `Process.Start` 返回 null(L284)/ 进程提前退出(L762)。
+
+**只有 1/4 是端口问题。** 若无条件映射成 `PORT_IN_USE`,AI 在「python 起不来」的场景会拿到「换个端口重试」的行动建议 ⇒ **反复换端口重试**,比不给错误码更糟。
+
+⇒ 判定依据是 message 含「被占用」(生产文案「已被占用」含该子串)。
+**⚠️ 已知脆弱性**:文案本地化 / 改写会静默失配(端口冲突被误报成 `SERVICE_LAUNCH_FAILED`)。彻底修需给 `ServiceLaunchException` 加结构化成员并改 `ProcessLauncher.cs` 的 4 个抛出点 —— 超出一期范围。
+
+### 错误出口(Ruling 16)
+
+tool 方法体**不自己写 try/catch**;统一走 `McpToolRunner`(捕获 → `McpErrorMapper.Map` → 返回 `{"error":{code,message,detail}}`)。`OperationCanceledException` **不吞**(取消不是错误)。
 
 ### 7.6 Resource(只读)
 
