@@ -27,26 +27,49 @@
 
 ### ⇒ tool 的正确形状(取代 §7 里"静态方法 + 服务参数"的写法)
 
+> ⚠️ **本节已于 2026-11-01 修订**(Task 1 评审发现)。原示例用的是
+> `[McpServerToolType]` + `[McpServerTool(Name = ...)]` 特性路线 —— **那条路线已废**:
+> SDK **不把 XML `<summary>` 变成 description**,而 `[McpServerTool]` 特性**也没有**
+> `Description` 属性 ⇒ 纯特性路线的 **description 恒为空**,AI 判断不了 tool 语义
+> = 功能性缺陷。**一律走 `McpToolFactory` 显式构造 descriptor + 显式 description。**
+
 ```csharp
-// ✅ 正确:非静态类 + IServiceProvider 参数
-[McpServerToolType]
+// ✅ 正确:非静态类 + 构造注入 + 显式 description
+// ⚠️ tool 类必须是【非静态】类 —— C# 语言层面静态类不能作类型实参(CS0718),
+//    与 SDK 无关。tool 【方法】可以是 static。
 public sealed class SystemTools
 {
-    [McpServerTool(Name = "dashboard_snapshot")]
-    public static async Task<string> DashboardSnapshotAsync(
-        IServiceProvider sp,
-        CancellationToken ct)
+    private readonly IDashboardService _dashboard;          // 依赖走构造注入
+
+    public SystemTools(IDashboardService dashboard) => _dashboard = dashboard;
+
+    public async Task<string> DashboardSnapshotAsync(CancellationToken ct)
     {
-        var svc = sp.GetRequiredService<DashboardService>();
-        var snapshot = await svc.GetSnapshotAsync(ct).ConfigureAwait(false);
+        var snapshot = await _dashboard.GetSnapshotAsync(ct).ConfigureAwait(false);
         return JsonSerializer.Serialize(snapshot, JsonOpts);
     }
 }
+
+// 注册(Ruling 7:显式给 name + description,description 为空即抛)
+McpToolFactory.CreateInstance<SystemTools>(
+    nameof(SystemTools.DashboardSnapshotAsync),
+    "dashboard_snapshot",
+    "取当前仪表盘快照。返回 JSON 字符串,含环境总数/运行中数量/磁盘占用等。无需参数。");
 ```
+
+**两条注入通道,二选一**:
+
+| 通道 | 形状 | 何时选 |
+|---|---|---|
+| **构造注入**(首选) | tool 类构造函数收服务,`CreateInstance` 用 `ctx.Services` 造实例 | 依赖在构造期确定 —— **默认选这个**,可测性最好(测试可直接 `new SystemTools(fake)`) |
+| `IServiceProvider` 参数 | 静态方法里 `sp.GetRequiredService<T>()` | 依赖要按调用时上下文动态选,或只有静态方法可用 |
+
+两条路都不会把服务对象暴露给 AI(服务对象当参数会被序列化成 AI 必填的 schema 字段)。
 
 **实测验证(2026-11-01,真实 Kestrel + SDK 自带 `McpClient` 端到端)**:
 
 ```
+# 用特性路线时(已废弃)—— schema 为空、AI 看得见,但 description 恒为空:
 TOOL dashboard_snapshot schema={"type":"object","properties":{}} desc=''
 CALL: [{"type":"text","text":"{\"tag\":\"dep-ok\"}"}]
 ```
@@ -68,7 +91,9 @@ CALL: [{"type":"text","text":"{\"tag\":\"dep-ok\"}"}]
 |---|---|---|
 | **缺 Accept 头** | HTTP **406** | 客户端请求必须带 `Accept: application/json, text/event-stream` |
 | **响应体是 SSE 不是裸 JSON** | 拿到的是 `event: message\ndata: {...}\n\n` | 手写测试要按 SSE 解析;或直接用 SDK 的 `McpClient` + `HttpClientTransport` |
-| **`WithTools(IEnumerable<Type>)` 是坏的** | 注册 0 个 tool,`ListTools` 返回空 | 改用 `WithTools<T>()` 逐个注册 |
+| **`WithTools(IEnumerable<Type>)` 是坏的** | 注册 0 个 tool,`ListTools` 返回空 | **改用 `McpToolFactory.CreateStatic/CreateInstance` 显式构造 descriptor**(不要改用 `WithTools<T>()` —— 那条路 description 恒为空,见 Ruling 7) |
+| **`WithTools(IEnumerable<McpServerTool>)` 的重载绑定有坑**(Task 1 评审 F1) | `options.WithTools(_tools)` 里的 `_tools` 是 `List<McpServerTool>` ⇒ C# 更优函数成员会选**泛型**重载 `WithTools<TToolType>(...)`,不是 `IEnumerable` 重载。今天靠 SDK 一个**未文档化**的特判才工作;SDK 一改就**静默注册 0 个 tool**(不抛异常,AI 侧只表现为「工具不见了」) | **显式转型**:`.WithTools((IEnumerable<McpServerTool>)_tools)` |
+| **服务对象守卫会误伤真实 DTO**(Task 1 评审 F3) | 守卫按命名空间前缀(`Services`/`.Data`/`.ViewModels`)+ 类型名后缀(`Service`/`Repository`/…)判定 ⇒ 仓库里大量 record(`GitResult` / `NodeOperationResult` / `RequirementsInstallResult` / `CreateStepReport` / `ProcessRunResult` …)全被判成服务对象而拒收;同时 `Infrastructure` / `Search` 命名空间(`LogTailer` / `VenvCreator` / `ComfySettingsWriter` / `SearchIndex`)被漏判放行 | 守卫需改为结构化判定(排除 `record` / 已知 DTO 目录)+ 补 `Infrastructure` / `Search` 前缀;**MCP 层自己的 DTO 放独立命名空间** `ComfyUI.Manager.Mcp.Tools` |
 | **静态 tool 类** | 编译失败 CS0718 | `T` 必须非静态(方法可以是 static) |
 | **`ToolCollection` 默认 null** | `options => options.ToolCollection.Add(x)` → NRE | 先 `o.ToolCollection = new McpServerPrimitiveCollection<McpServerTool>(...)` 再 Add |
 | **XML 注释不生成 description** | tool description 恒为空 | 用 `McpServerToolCreateOptions.Description` 显式写 |
@@ -376,7 +401,28 @@ src-wpf/ComfyUI.Manager/
 
 ## 13. 决策记录(Rulings)
 
+> ⚠️ **本节已于 2026-11-01 补齐**(Task 1 评审发现:代码与测试多处引用「Ruling 2」「Ruling 7」,而这里只列了 Ruling 1-4 且内容不同 —— **后续 task 只读 spec 会被误导**)。
+> 完整 ledger(含每条的成本与依据)见 `.superpowers/sdd/2026-11-01-mcp-server/progress.md`。
+> ⚠️ **注意**:`.superpowers/sdd/` 被 gitignore ⇒ **本节是 Ruling 的唯一入库权威来源**,必须与 ledger 保持同步。
+
+### 13.1 原始决策(设计期)
+
 - **Ruling 1** — MCP server 住在 WPF 进程内,不用独立进程。依据:用户要求 Settings 勾选控制启停;且避免本仓库已知的 SQLite 并发锁问题。代价:引入 ASP.NET Core 依赖(+10-15MB),已由用户接受。
-- **Ruling 2** — 只做 L1 + L2,不做 L3 的独立确认流程 UI(复用现有 preview token 机制)。依据:用户决策「只读 + 写全套」+「preview 两步」。
 - **Ruling 3** — 不抽 `ComfyUI.Manager.Core` 类库。依据:进程内方案下不需要,属「盲目重构」。
 - **Ruling 4** — tool 层不碰 ViewModel 的 `RelayCommand`,直接 await service。依据:`async void` 异常逃逸,见 §8。
+- **Ruling 5** — 不为凑错误码造异常类;只映射真实存在的异常。依据:CLAUDE.md「杜绝桩函数」。成本:无。
+
+### 13.2 实现期实证后修订(SDK 2.3.0 实证 + Task 1 评审)
+
+- **Ruling 2(修订)** — **tool 方法参数只允许标量 / DTO;服务依赖绝不作为方法参数**(那会被序列化进 JSON schema,变成 AI 必填字段)。最终形状 = **非静态 tool 类 + 构造注入**(首选)或 `IServiceProvider` 参数。依据:SDK 2.3.0 实证。成本:无。
+- **Ruling 6** — `node_rescan` 归 **L2**(它重扫 `custom_nodes/` 并 upsert `state.db`),不是只读。
+- **Ruling 7** — **tool description 必须显式给**。SDK 2.3.0 **不把 XML `<summary>` 变成 description**,`[McpServerTool]` 特性**也没有** `Description` 属性 ⇒ 纯特性路线 description 恒为空 = 功能性缺陷。**一律走 `McpToolFactory.CreateStatic/CreateInstance` 显式构造 + 显式 description**(description 为空即在注册时抛)。代价:每个 tool 多写一句 description(本来就该写)。
+- **Ruling 8** — HTTP 客户端必须带 `Accept: application/json, text/event-stream`,否则 **406**;响应体是 **SSE 帧**不是裸 JSON ⇒ 手写测试用 SDK 自带 `McpClient` + `HttpClientTransport`。
+- **Ruling 9** — plan 文件的代码围栏必须成对(见 §附录 A 的维护提示)。
+- **Ruling 10** — `mcp_token` 存**明文**,与仓库既有 5 个 token 同惯例(`civitai_api_token` / `huggingface_api_token` / `modelscope_api_token` / `github_token` / `nodelist_api_token`)⇒ **不引入 DPAPI**。理由:另起加密层会与既有 5 个 token 的存储方式不一致,属超范围改动。
+- **Ruling 11** — `ServiceLaunchException` 在 `ProcessLauncher` 有 **4 个抛出语义**(端口占用 / python 起不来 / `Process.Start` 返回 null / 进程提前退出)⇒ **不能无条件映射 `PORT_IN_USE`**(会让 AI 在错误场景反复换端口)⇒ 按 message 含「被占用」分流,否则 `SERVICE_LAUNCH_FAILED`。已知脆弱性:文案本地化会静默失配(已写进代码注释)。
+- **Ruling 12 / 17** — **写 tool 的依赖用「MCP 层窄接口 + 生产适配器」**。理由:5 个写路径服务是 `sealed`(`EnvCreatorService` / `ProcessLauncher` / `EnvDeleterService` / `DownloadsQueueService` / `BulkUpdateOrchestrator`)⇒ Moq 打不了、`virtual` 也救不了(sealed 不可派生)。**否决**:① Moq+virtual(sealed 无解)② 去 `sealed`(改生产类公开契约,影响面更大)③ 直接依赖具体类(17 个写 tool 的成功路径全无覆盖)④ `Func<>` 委托(丢类型安全)。仓库既有模式就是为 fakes 而生接口(`IModelSource` / `IWorkflowSource` / `IBrowserLauncher` / `IDashboardService` / `IGlobalSearchService` …)。
+- **Ruling 13** — `model_search` 的 NSFW **必须尊重 `Settings.EnableNsfwInMarketplace`**(服务层 `includeNsfw` 默认 `true`,但应用默认 `false`)⇒ tool 参数用 `bool?`,`null` = 跟随用户设置,显式传值 = 覆盖。
+- **Ruling 14** — **tool 清单的单一来源是 `Mcp/Tools/McpToolRegistry.cs`**;**不要改 `McpServerHost.CreateDefaultTools()`** —— Task 1 的测试有硬断言 `Assert.Equal(2, host.ToolCount)`。T12 装配时用 `new McpServerHost(..., McpToolRegistry.CreateAll(), configureServices)`。
+- **Ruling 15** — 新增通用 **code-carrying 异常 `McpToolException(code, message)`**,`McpConfirmException` 继承它 ⇒ tool 才能表达 `ENV_NOT_FOUND` 这类领域码(`KeyNotFoundException` 区分不了领域)。`Map` 用单个 `case McpToolException` 覆盖两者。
+- **Ruling 16** — **错误出口统一走 `McpToolRunner`**(捕获 → `McpErrorMapper.Map` → 返回 `{"error":{code,message,detail}}`);`OperationCanceledException` **不吞**(取消不是错误)。理由:错误契约只有一个出口,不会各 tool 各写一套;stack trace 不会逃到 AI 面前。
