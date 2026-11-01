@@ -48,6 +48,14 @@ public class Settings
     // StatusText / SelectedEntryHeader 等深色字色更友好。已有 settings.inf 不受影响(读的是
     // 磁盘值,不是 default),只有全新装机或没设过 ThemeMode 的用户会看到 light。
     [JsonPropertyName("theme_mode")] public string ThemeMode { get; set; } = "light";
+    // v1.0.0.x (2026-11-01):dark→light 一次性迁移的标记位(功能测试发现原实现有洞)。
+    //   null = 这份 settings 从没被新代码写过(老版本 app 留下的 .inf / .json)
+    //   true = 新代码写过 → 用户的显式选择(哪怕是 dark)不再被启动迁移覆盖
+    // 语义:SettingsRepository.Save() 走的是新代码 = 用户显式选择,写盘时自动置 true。
+    // 于是只有"从没被新代码碰过的老文件"会被 MigrateDarkThemeToLightIfNeeded 迁移一次。
+    // 存成可空 bool 而不是普通 bool:null(键不存在)与 false(显式 false)必须能区分,
+    // 否则"用户显式选过 false"会被误当成"没迁移过"再翻一次。
+    [JsonPropertyName("theme_mode_migrated")] public bool? ThemeModeMigrated { get; set; }
     [JsonPropertyName("language")] public string Language { get; set; } = "zh_CN";
     [JsonPropertyName("catalog_auto_refresh")] public bool CatalogAutoRefresh { get; set; }
     [JsonPropertyName("catalog_cache_ttl_minutes")] public int CatalogCacheTtlMinutes { get; set; } = 60;
@@ -295,6 +303,7 @@ public class Settings
         // —— 基础 / 显示 ——
         target.Theme = source.Theme;
         target.ThemeMode = source.ThemeMode;
+        target.ThemeModeMigrated = source.ThemeModeMigrated;
         target.Language = source.Language;
         target.CatalogAutoRefresh = source.CatalogAutoRefresh;
         target.CatalogCacheTtlMinutes = source.CatalogCacheTtlMinutes;

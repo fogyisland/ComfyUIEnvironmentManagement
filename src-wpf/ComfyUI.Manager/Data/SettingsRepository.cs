@@ -71,17 +71,30 @@ public class SettingsRepository
         if (File.Exists(_settingsInfPath))
         {
             var s = LoadFromInf(_settingsInfPath);
-            MigrateDarkThemeToLightIfNeeded(s);   // v1.0.0.x:老用户 dark → light 一次性迁移并 Save
+            // v1.0.0.x (2026-11-01):只有"从没被新代码写过"(标记位 null)**且**当前是
+            // dark 的老文件才迁移一次并写盘;其余情况一律不动磁盘 ——
+            // (a) 标记位已存在 = 用户的显式选择,原样返回;
+            // (b) 标记位 null 但主题是 light = 老文件本来就是 light,没什么可迁的,
+            //     不必为了打标记平白重写整个 .inf(SerializeToDict 只回写 POCO 已知键,
+            //     手改过的未知键会被丢掉 —— 不该为了无关紧要的标记去冒这个险)。
+            //     这类文件等用户下次真的改设置时,Save() 会自动把标记写上。
+            if (s.ThemeModeMigrated is null && s.ThemeMode == "dark")
+            {
+                MigrateDarkThemeToLightIfNeeded(s);
+                TrySaveQuietly(s);
+            }
             return s;
         }
 
-        // 2) fallback 老 .json:读 → 写 .inf → 删 .json 一次性迁移
+        // 2) fallback 老 .json:读 → 迁移 → 写 .inf → 删 .json 一次性迁移
+        //    顺序要点:先在内存迁移再写 .inf,保证 .inf 落盘的就是迁移后的值;
+        //    且 Save 抛异常时不会走到 TryDeleteLegacy,老 .json 仍在 → 数据不丢。
         if (!string.IsNullOrEmpty(_legacyJsonPath) && File.Exists(_legacyJsonPath))
         {
             var s = LoadInternalJson(_legacyJsonPath);
+            MigrateDarkThemeToLightIfNeeded(s);   // 老 .json fallback 同样迁移(标记位 null → 迁一次)
             Save(s);
             TryDeleteLegacy();
-            MigrateDarkThemeToLightIfNeeded(s);   // 老 .json fallback 同样迁移
             return s;
         }
 
@@ -94,21 +107,43 @@ public class SettingsRepository
     /// 已存在 settings.inf 的老用户 .inf 里 ThemeMode = "dark"(老版本默认值),
     /// LoadFromInf 不 normalize(只 normalize 非法值),所以启动仍是 Dark。
     /// 这里一次性迁移:读到 dark 就改 light + 写盘。下次启动走 light。
-    /// 不可逆 — 用户主动切回 Dark 仍受支持(SettingsViewModel.ThemeMode setter 可写 "dark")。
+    ///
+    /// v1.0.0.x (2026-11-01) 修复(完整功能测试查出):原实现**无条件**把
+    /// <c>ThemeMode == "dark"</c> 改成 "light",而且每次 <see cref="Load"/> 都跑 ——
+    /// 结果**用户主动在 Settings 选 Dark 也存不住**:选 Dark → Save 写
+    /// theme_mode=dark → 下次启动 Load 又被翻成 light。与本方法原注释
+    /// 「用户主动切回 Dark 仍受支持」直接矛盾(Settings UI 的 ThemeModes 下拉里
+    /// 一直有 "dark" 选项,App.xaml.cs:247 直接 Apply(ParseThemeMode(...)))。
+    ///
+    /// 修法:加 <see cref="Settings.ThemeModeMigrated"/> 标记位区分两种 dark ——
+    ///   - <c>null</c> = 这份 settings 从没被新代码写过(老版本留下的)→ 允许迁移一次
+    ///   - <c>true</c> = 新代码写过 → 用户的选择是显式的,不再覆盖
+    /// <see cref="Save"/> 走的是新代码,写盘时自动把 null 置 true,所以
+    /// 「用户主动选 Dark → Save → 重启」这条链能保住。
+    ///
+    /// 本方法**只改内存**,写盘由调用方决定(老 .json fallback 需要"先迁移再写 .inf,
+    /// 写成功才删 .json"的顺序,不能在这里 Save)。
     /// </summary>
     private void MigrateDarkThemeToLightIfNeeded(Settings s)
     {
-        if (s.ThemeMode == "dark")
+        if (s.ThemeModeMigrated is not null) return;   // 已迁移过 → 尊重用户显式选择
+        s.ThemeModeMigrated = true;
+        if (s.ThemeMode == "dark") s.ThemeMode = "light";   // 老默认 dark → light
+    }
+
+    /// <summary>
+    /// 写盘失败不致命 —— 用户配置不该让启动崩掉。in-memory 已是迁移后的值,
+    /// 下次启动会重试(标记位仍没写进磁盘时)。
+    /// </summary>
+    private void TrySaveQuietly(Settings s)
+    {
+        try
         {
-            s.ThemeMode = "light";
-            try
-            {
-                Save(s);
-            }
-            catch
-            {
-                // 写盘失败不致命 — in-memory 已 light,下次启动会重试迁移
-            }
+            Save(s);
+        }
+        catch
+        {
+            // 写盘失败不致命 — in-memory 已是迁移后的值,下次启动会重试迁移
         }
     }
 
@@ -125,7 +160,13 @@ public class SettingsRepository
         if (File.Exists(_settingsInfPath))
         {
             var s = LoadFromInf(_settingsInfPath);
-            MigrateDarkThemeToLightIfNeeded(s);   // v1.0.0.x:同 Load(),dark → light 一次性迁移
+            // v1.0.0.x (2026-11-01):同 Load() —— 只有"标记位 null 且主题是 dark"的
+            // 老文件才迁移一次并写盘。
+            if (s.ThemeModeMigrated is null && s.ThemeMode == "dark")
+            {
+                MigrateDarkThemeToLightIfNeeded(s);
+                TrySaveQuietly(s);
+            }
             return (s, null);
         }
 
@@ -133,9 +174,9 @@ public class SettingsRepository
         {
             var json = File.ReadAllText(_legacyJsonPath);
             var s = LoadInternalJson(_legacyJsonPath);
+            MigrateDarkThemeToLightIfNeeded(s);   // 老 .json fallback 同样迁移
             Save(s);
             TryDeleteLegacy();
-            MigrateDarkThemeToLightIfNeeded(s);   // 老 .json fallback 同样迁移
             return (s, string.IsNullOrWhiteSpace(json) ? null : json);
         }
 
@@ -293,6 +334,10 @@ public class SettingsRepository
 
     public virtual void Save(Settings s)
     {
+        // v1.0.0.x (2026-11-01):走新代码写盘 = 用户的显式选择 → 打 dark→light 迁移标记。
+        // 没有这一步,用户主动选 Dark 会被下次启动的迁移覆盖回 Light(功能测试发现的洞)。
+        if (s.ThemeModeMigrated is null) s.ThemeModeMigrated = true;
+
         var dict = InfSettingsSerializer.SerializeToDict(s);
         InfWriter.Write(_settingsInfPath, dict, new[]
         {
