@@ -26,6 +26,18 @@
          不在 BCL 里 — brief 原以为 BCL 内,但实际 net5+ 都已分离为 nuget。包很小 ~110KB)。 -->
     <PackageReference Include="System.Management" Version="8.0.0" />
   </ItemGroup>
+  <!-- v1.0.0.x (2026-11-01) T1:进程内 MCP server(官方 ModelContextProtocol SDK 2.3.0)。
+       ModelContextProtocol 提供 AddMcpServer / McpServerTool 描述符;
+       ModelContextProtocol.AspNetCore 提供 Streamable HTTP transport + MapMcp;
+       FrameworkReference 提供 WebApplication / Kestrel(进程内起 HTTP server)。
+       锁 2.3.0:SDK 2.x 有 breaking change,升级成本集中在 McpServerHost。
+       注意:不要动上面的 TargetFramework / RuntimeIdentifier —— 移除 RID 会让 restore
+       重新拉 18-RID 的 SQLite native(~25MB),是 2026-10-12 bloat audit 踩过的坑。 -->
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" Version="2.3.0" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.3.0" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
   <!-- v1.0.0.x (2026-09-17) T47:Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile
        用于 ContextMenu「删除到回收站」命令(走 Recycle Bin 而非 File.Delete 永久删除)。
        .NET 8 SDK-style project 默认不引用 Microsoft.VisualBasic assembly,需显式 Reference。
