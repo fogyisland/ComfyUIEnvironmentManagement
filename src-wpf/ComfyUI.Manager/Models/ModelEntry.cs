@@ -248,6 +248,33 @@ public static class ModelKindExtensions
         _ => "Other",  // Unknown / fallback → "Other" 触发 sink Dialog 路径
     };
 
+    /// <summary>
+    /// v1.0.0.x (2026-11-01) 显示型标签 —— 与 <see cref="ToFriendlyName"/> 是**两个不同契约**,
+    /// 不能合并。
+    ///
+    /// 背景:bloat audit T3.2(<c>f823fc304</c>)把
+    /// <c>ModelKindToFriendlyNameConverter</c> 里的 7-case map 删掉,改委托
+    /// <see cref="ToFriendlyName"/>,并在注释里断言「ModelKind enum 当前无 Unknown value,
+    /// 实际无差异」。**该断言是错的** —— <see cref="ModelKind.Unknown"/> 是 enum 的
+    /// **默认值 0**(见上方 enum 定义),<c>new ImportedModel()</c> / 反序列化的默认
+    /// Kind 都会落在它上面,生产路径真实可达。T3.2 之后 chip 显示从 "Unknown" 变成
+    /// "Other",违反 T53 契约。
+    ///
+    /// 两个标签的语义区别:
+    /// - <see cref="ToFriendlyName"/> = **分类回环标签**(写进剪贴板 / 落库,需要能被
+    ///   下游回解析)。Unknown 必须塌成 "Other",让 Downloads sink 认不出来、走 Dialog
+    ///   让用户补选(T54 + T52 v5 spec §4.7 ruling 2)。
+    /// - 本方法 = **纯展示标签**(给用户看「我们对这个模型知道什么」)。Unknown 就该
+    ///   老实显示 "Unknown",不该被伪装成已分类的 "Other"。
+    ///
+    /// 单一真源仍在 <see cref="ModelKindExtensions"/>(新增枚举只改本类一处)。
+    /// </summary>
+    public static string ToDisplayLabel(this ModelKind kind) => kind switch
+    {
+        ModelKind.Unknown => "Unknown",
+        _ => kind.ToFriendlyName(),
+    };
+
     /// <summary>v0.6.20:从 CivitAI "type" 字符串解析 Kind(case-insensitive, normalized)。</summary>
     public static ModelKind ParseKind(string? typeString)
     {
