@@ -56,6 +56,13 @@ public class Settings
     // 存成可空 bool 而不是普通 bool:null(键不存在)与 false(显式 false)必须能区分,
     // 否则"用户显式选过 false"会被误当成"没迁移过"再翻一次。
     [JsonPropertyName("theme_mode_migrated")] public bool? ThemeModeMigrated { get; set; }
+    // v1.0.0.x (2026-11-01):MCP 功能开关与配置(Settings 勾选框控制)。
+    // McpEnabled = 勾选即启用 MCP server;不勾 = 完全不启用(不监听端口、不起线程)。
+    // McpToken 首次启用时生成(RandomNumberGenerator 32 字节 hex),存盘后供 MCP 客户端
+    // 配置 Authorization: Bearer <token> 使用 —— 禁止写入日志。
+    [JsonPropertyName("mcp_enabled")] public bool McpEnabled { get; set; }
+    [JsonPropertyName("mcp_port")] public int McpPort { get; set; } = 17890;
+    [JsonPropertyName("mcp_token")] public string McpToken { get; set; } = "";
     [JsonPropertyName("language")] public string Language { get; set; } = "zh_CN";
     [JsonPropertyName("catalog_auto_refresh")] public bool CatalogAutoRefresh { get; set; }
     [JsonPropertyName("catalog_cache_ttl_minutes")] public int CatalogCacheTtlMinutes { get; set; } = 60;
@@ -304,6 +311,11 @@ public class Settings
         target.Theme = source.Theme;
         target.ThemeMode = source.ThemeMode;
         target.ThemeModeMigrated = source.ThemeModeMigrated;
+        // v1.0.0.x (2026-11-01) feat(mcp) T2:MCP 开关 / 端口 / token 一并复制,
+        // 否则走 CopyInto 的部分加载路径会丢掉这三个字段。
+        target.McpEnabled = source.McpEnabled;
+        target.McpPort = source.McpPort;
+        target.McpToken = source.McpToken;
         target.Language = source.Language;
         target.CatalogAutoRefresh = source.CatalogAutoRefresh;
         target.CatalogCacheTtlMinutes = source.CatalogCacheTtlMinutes;
