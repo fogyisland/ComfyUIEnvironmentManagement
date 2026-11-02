@@ -183,6 +183,44 @@
                            Visibility="{Binding Dirty[FetchCatalogMetadata], Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
 
+            <!-- ============ v1.0.0.x (2026-11-02) T11:MCP section ============
+                 这是用户唯一能看到 MCP 的地方:开关 / 端口 / token / 服务地址。
+                 ⚠️ 端口与开关是「立即生效 + 立即落盘」的(不挂 Dirty 的 ⚠ 标记,
+                    因为它们不等用户点「保存」就生效)。 -->
+            <TextBlock Text="MCP" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
+            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <CheckBox Content="启用 MCP 服务(让 AI 客户端通过 MCP 协议访问本工具)"
+                          IsChecked="{Binding McpEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                          VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <TextBlock Text="监听端口:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <!-- ⚠️ UpdateSourceTrigger=LostFocus(不是 PropertyChanged):端口是「改了就要重建
+                     server」的参数 ⇒ 每个按键都提交会连着重启好几次(20001 会先经过 2/20/200/2000)。
+                     失焦时提交一次,非法值会被 VM 拒绝并把输入框弹回旧值。 -->
+                <TextBox Text="{Binding McpPort, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                         Style="{StaticResource MaterialTextBox}" Width="120"
+                         HorizontalAlignment="Left" />
+                <TextBlock Text="(1024-65535;失焦后生效,修改会重建 server)"
+                           FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"
+                           Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <TextBlock Text="服务地址:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBlock Text="{Binding McpAddressText}" VerticalAlignment="Center" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <TextBlock Text="访问令牌:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBlock Text="{Binding McpTokenText}" VerticalAlignment="Center" />
+                <Button Content="复制访问令牌"
+                        Command="{Binding CopyMcpTokenCommand}"
+                        Style="{StaticResource MaterialButton}" Margin="8,0,0,0" />
+            </StackPanel>
+            <TextBlock Text="{Binding McpStatusText}"
+                       FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                       Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       HorizontalAlignment="Left" />
+
             <!-- ============ v1.0.0.x (2026-09-18) T52 v2:下载 section ============ -->
             <TextBlock Text="下载" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
             <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
