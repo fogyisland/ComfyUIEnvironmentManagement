@@ -409,8 +409,12 @@ public class SettingsRepository
         {
             var trimmed = lines[i].Trim();
             if (trimmed.Length == 0 || trimmed.StartsWith("#")) continue;
-            var sep = trimmed.IndexOf('=');
-            if (sep < 0) sep = trimmed.IndexOf(':');
+            // 🔴 Minor-1:键切分规则必须与读侧 InfParser **逐字一致** ——
+            //    InfParser(Services/Inf/InfParser.cs:67-75)取**第一个**为 '=' 或 ':' 的字符
+            //    (谁先出现用谁);写侧若「优先找 '='、没有才找 ':'」,当一行里 ':' 出现在 '=' 之前时
+            //    (如手写的 "mcp_port:20003=1")两侧会切出不同的 key ⇒ 窄写报告成功但解析值没变。
+            //    IndexOfAny 返回**第一个**命中的字符 ⇒ 与 InfParser 对齐。
+            var sep = trimmed.IndexOfAny(new[] { '=', ':' });
             if (sep <= 0) continue;
             var key = trimmed.Substring(0, sep).Trim();
             if (!pending.TryGetValue(key, out var value)) continue;

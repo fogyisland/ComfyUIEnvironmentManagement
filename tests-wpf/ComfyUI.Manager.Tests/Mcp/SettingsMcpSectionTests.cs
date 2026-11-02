@@ -664,6 +664,47 @@ public sealed class SettingsMcpSectionTests
     }
 
     // ============================================================
+    // 21. Minor-1 回归:窄落盘的「键切分规则」必须与 InfParser **逐字一致**
+    // ============================================================
+
+    [Fact]
+    public void SaveMcpFields_WithColonBeforeEquals_ResultMatchesParserValue()
+    {
+        var infPath = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(), $"mcp-colon-{Guid.NewGuid():N}.inf");
+        try
+        {
+            // 用户手写出了「冒号在等号之前」的 mcp_port 行:
+            //   第 1 行:mcp_port = 17890   → InfParser 切出 key = "mcp_port"
+            //   第 2 行:mcp_port:20003=1    → InfParser 取**第一个**分隔符 ':' ⇒ key = "mcp_port",
+            //                                  value = "20003=1";last-wins ⇒ 第 2 行赢
+            // 🔴 修前:写侧优先找 '=' ⇒ 第 2 行被切成 key = "mcp_port:20003"(不命中)、
+            //    只改第 1 行 ⇒ 窄写「报告成功」但解析结果仍是 "20003=1"(int.Parse 失败 ⇒ 端口回落默认)。
+            System.IO.File.WriteAllText(infPath, string.Join(
+                System.Environment.NewLine,
+                "# 手写的 settings.inf(冒号写在等号前)",
+                "mcp_enabled = False",
+                "mcp_port = 17890",
+                "mcp_port:20003=1",
+                "mcp_token = oldtoken") + System.Environment.NewLine);
+
+            var repo = new SettingsRepository(infPath);
+            repo.SaveMcpFields(true, 30005, "newtoken");
+
+            // 🔴 断言用 InfParser 读回(不是直接断言文件文本)——
+            //    要验的正是「写侧与读侧对同一行的理解一致」。
+            var parsed = InfParser.ParseFile(infPath);
+            Assert.Equal("30005", parsed["mcp_port"]);
+            Assert.Equal("True", parsed["mcp_enabled"]);
+            Assert.Equal("newtoken", parsed["mcp_token"]);
+        }
+        finally
+        {
+            if (System.IO.File.Exists(infPath)) System.IO.File.Delete(infPath);
+        }
+    }
+
+    // ============================================================
     // 辅助
     // ============================================================
 
