@@ -30,11 +30,18 @@ public static class McpToolRegistry
     /// </summary>
     /// <returns>
     /// tool 描述符列表:健康探针(2) + 系统状态类(4) + 市场搜索类(3) + 环境类(4) + 节点类(2)
-    /// + 环境生命周期类(3) + 节点生命周期类(2) = 20 个。
+    /// + 环境生命周期类(3) + 节点生命周期类(3) + 破坏性类(7) = 28 个。
     ///
-    /// <para><b>注意</b>:节点生命周期类只注册了 <c>node_install</c> / <c>node_upgrade</c> ——
-    /// <c>node_rollback</c>(<c>git reset --hard</c>,不可逆)<b>刻意不注册</b>,
-    /// 要等 T8 的 confirm 护栏落地后才暴露给 AI。</para>
+    /// <para><b>注意</b>:节点生命周期类注册 3 个(<c>node_install</c> / <c>node_upgrade</c> /
+    /// <c>node_rollback</c>)—— <c>node_rollback</c>(<c>git reset --hard</c>,不可逆)
+    /// 自 T9 起<b>已注册</b>:T8 的 confirm 护栏 + T9 的 preview tool 都到位了。</para>
+    ///
+    /// <para><b>破坏性类共 8 个</b>(spec §7.4),但分属两个类:
+    /// 4 个只读 preview(<c>env_delete_preview</c> / <c>node_uninstall_preview</c> /
+    /// <c>bulk_update_preview</c> / <c>node_rollback_preview</c>)+
+    /// 4 个需 confirmToken 的执行 tool(同名去掉 <c>_preview</c>)。
+    /// 其中 7 个由 <see cref="DestructiveTools"/> 提供,
+    /// 第 8 个(<c>node_rollback</c>)的执行方法留在 <see cref="NodeLifecycleTools"/>(T7 交付)。</para>
     /// </returns>
     /// <exception cref="ArgumentException">
     /// 某个 tool 的 description 为空,或 tool 方法里混进了服务对象参数 ——
@@ -145,9 +152,51 @@ public static class McpToolRegistry
             NodeLifecycleTools.NodeUpgradeToolName,
             NodeLifecycleTools.NodeUpgradeToolDescription));
 
-        // 🔴 node_rollback 刻意【不注册】:它是 `git reset --hard`(不可逆),
-        // 归 T8 的 confirm 护栏范围 —— 护栏落地后才暴露给 AI。
-        // T8 接手时在这里追加一次注册即可(方法已实现,见 NodeLifecycleTools.NodeRollbackAsync)。
+        // —— L3 破坏性 tool:preview 类(4,只读)——
+        // 🔴 Ruling 86:preview 与 execute 必须同批注册 —— 只注册 execute 会让 AI
+        // 拿到「必须带 confirmToken」的要求却无处拿票 ⇒ 破坏性操作永远执行不了。
+        tools.Add(McpToolFactory.CreateInstance<DestructiveTools>(
+            nameof(DestructiveTools.EnvDeletePreviewAsync),
+            DestructiveTools.EnvDeletePreviewToolName,
+            DestructiveTools.EnvDeletePreviewToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<DestructiveTools>(
+            nameof(DestructiveTools.NodeUninstallPreviewAsync),
+            DestructiveTools.NodeUninstallPreviewToolName,
+            DestructiveTools.NodeUninstallPreviewToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<DestructiveTools>(
+            nameof(DestructiveTools.BulkUpdatePreviewAsync),
+            DestructiveTools.BulkUpdatePreviewToolName,
+            DestructiveTools.BulkUpdatePreviewToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<DestructiveTools>(
+            nameof(DestructiveTools.NodeRollbackPreviewAsync),
+            DestructiveTools.NodeRollbackPreviewToolName,
+            DestructiveTools.NodeRollbackPreviewToolDescription));
+
+        // —— L3 破坏性 tool:执行类(4,需 confirmToken)——
+        tools.Add(McpToolFactory.CreateInstance<DestructiveTools>(
+            nameof(DestructiveTools.EnvDeleteAsync),
+            DestructiveTools.EnvDeleteToolName,
+            DestructiveTools.EnvDeleteToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<DestructiveTools>(
+            nameof(DestructiveTools.NodeUninstallAsync),
+            DestructiveTools.NodeUninstallToolName,
+            DestructiveTools.NodeUninstallToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<DestructiveTools>(
+            nameof(DestructiveTools.BulkUpdateAsync),
+            DestructiveTools.BulkUpdateToolName,
+            DestructiveTools.BulkUpdateToolDescription));
+
+        // 🔴 node_rollback 此刻【已注册】(Ruling 85):T8 的 confirm 护栏
+        // (McpConfirmStore)+ T9 的 preview tool 都到位了 ⇒ 可以安全暴露给 AI。
+        tools.Add(McpToolFactory.CreateInstance<NodeLifecycleTools>(
+            nameof(NodeLifecycleTools.NodeRollbackAsync),
+            NodeLifecycleTools.NodeRollbackToolName,
+            NodeLifecycleTools.NodeRollbackToolDescription));
 
         return tools;
     }

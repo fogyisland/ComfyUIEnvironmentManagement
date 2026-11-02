@@ -227,11 +227,33 @@ public sealed class NodeLifecycleToolsTests : IDisposable
         };
 
     /// <summary>造一个被测 tool —— 依赖全是 fake,不需要 DI 容器。</summary>
+    /// <param name="envRepo">环境仓库替身。</param>
+    /// <param name="nodeRepo">节点仓库替身。</param>
+    /// <param name="ops">节点操作替身。</param>
+    /// <param name="confirmStore">
+    /// 票据存储。<b>🔴 生产上是 singleton</b>(Ruling 87)——
+    /// 测试里也刻意<b>每个 tool 一个</b>,这样「preview 签的票能不能被 execute 用掉」
+    /// 这条不变量才测得出来(若两边拿的是同一个 store,测试就永远绿,测不出装配错误)。
+    /// </param>
     private NodeLifecycleTools CreateTool(
         IEnvironmentRepository envRepo,
         INodeRepository nodeRepo,
-        FakeNodeOperations? ops = null)
-        => new(envRepo, nodeRepo, ops ?? new FakeNodeOperations(_db));
+        FakeNodeOperations? ops = null,
+        McpConfirmStore? confirmStore = null)
+        => new(envRepo, nodeRepo, ops ?? new FakeNodeOperations(_db), confirmStore ?? new McpConfirmStore());
+
+    /// <summary>
+    /// 造一张<b>有效的</b> rollback 票据 —— 与 <c>DestructiveTools.NodeRollbackPreviewAsync</c>
+    /// 用<b>同一个</b>目标 id 算法(通过 <c>McpConfirmGuard.NodeTargetId</c>)。
+    /// </summary>
+    /// <param name="store">票据存储。</param>
+    /// <param name="envId">环境 id。</param>
+    /// <param name="nodeId">节点 id。</param>
+    /// <returns>可直接传给 <c>NodeRollbackAsync</c> 的票据。</returns>
+    private static string IssueRollbackToken(McpConfirmStore store, string envId, string nodeId)
+        => store.Issue(
+            NodeLifecycleTools.NodeRollbackToolName,
+            McpConfirmGuard.NodeTargetId(envId, nodeId));
 
     // —— 断言 / 解析辅助 ————————————————————————————————————————
 
@@ -730,12 +752,15 @@ public sealed class NodeLifecycleToolsTests : IDisposable
     public async Task NodeRollbackAsync_Success_ReturnsRollbackJson()
     {
         var ops = new FakeNodeOperations(_db);
+        var store = new McpConfirmStore();
         var tool = CreateTool(
             new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
             new FakeNodeRepository(MakeNode("env-1", "my-node")),
-            ops);
+            ops,
+            store);
 
-        var json = await tool.NodeRollbackAsync("env-1", "my-node", "deadbeef");
+        var json = await tool.NodeRollbackAsync(
+            "env-1", "my-node", "deadbeef", IssueRollbackToken(store, "env-1", "my-node"));
 
         var root = AssertSuccess(json);
         Assert.True(root.TryGetProperty("success", out var success), $"JSON 里没有 success 字段:{json}");
@@ -753,12 +778,15 @@ public sealed class NodeLifecycleToolsTests : IDisposable
     public async Task NodeRollbackAsync_BlankSha_ReturnsInvalidArgument_AndDoesNotRollback()
     {
         var ops = new FakeNodeOperations(_db);
+        var store = new McpConfirmStore();
         var tool = CreateTool(
             new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
             new FakeNodeRepository(MakeNode("env-1", "my-node")),
-            ops);
+            ops,
+            store);
 
-        var json = await tool.NodeRollbackAsync("env-1", "my-node", "   ");
+        var json = await tool.NodeRollbackAsync(
+            "env-1", "my-node", "   ", IssueRollbackToken(store, "env-1", "my-node"));
 
         Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
         Assert.Equal(0, ops.RollbackCallCount);
@@ -768,12 +796,16 @@ public sealed class NodeLifecycleToolsTests : IDisposable
     public async Task NodeRollbackAsync_BlankEnvId_ReturnsInvalidArgument_AndDoesNotRollback()
     {
         var ops = new FakeNodeOperations(_db);
+        var store = new McpConfirmStore();
         var tool = CreateTool(
             new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
             new FakeNodeRepository(MakeNode("env-1", "my-node")),
-            ops);
+            ops,
+            store);
 
-        var json = await tool.NodeRollbackAsync("", "my-node", "deadbeef");
+        // ⚠️ 不传票据:空 envId 在参数校验阶段就应被拒(INVALID_ARGUMENT),
+        // 而票据本身也无法为空白 id 签发(McpConfirmGuard.NodeTargetId 会拒收)。
+        var json = await tool.NodeRollbackAsync("", "my-node", "deadbeef", null);
 
         Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
         Assert.Equal(0, ops.RollbackCallCount);
@@ -783,12 +815,15 @@ public sealed class NodeLifecycleToolsTests : IDisposable
     public async Task NodeRollbackAsync_BlankNodeId_ReturnsInvalidArgument_AndDoesNotRollback()
     {
         var ops = new FakeNodeOperations(_db);
+        var store = new McpConfirmStore();
         var tool = CreateTool(
             new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
             new FakeNodeRepository(MakeNode("env-1", "my-node")),
-            ops);
+            ops,
+            store);
 
-        var json = await tool.NodeRollbackAsync("env-1", "   ", "deadbeef");
+        // ⚠️ 不传票据:空 nodeId 在参数校验阶段就应被拒(INVALID_ARGUMENT)。
+        var json = await tool.NodeRollbackAsync("env-1", "   ", "deadbeef", null);
 
         Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
         Assert.Equal(0, ops.RollbackCallCount);
@@ -798,12 +833,15 @@ public sealed class NodeLifecycleToolsTests : IDisposable
     public async Task NodeRollbackAsync_MissingEnvironment_ReturnsEnvNotFound_AndDoesNotRollback()
     {
         var ops = new FakeNodeOperations(_db);
+        var store = new McpConfirmStore();
         var tool = CreateTool(
             new FakeEnvironmentRepository(),
             new FakeNodeRepository(MakeNode("env-1", "my-node")),
-            ops);
+            ops,
+            store);
 
-        var json = await tool.NodeRollbackAsync("env-missing", "my-node", "deadbeef");
+        var json = await tool.NodeRollbackAsync(
+            "env-missing", "my-node", "deadbeef", IssueRollbackToken(store, "env-missing", "my-node"));
 
         Assert.Equal(McpErrorMapper.EnvNotFound, ReadErrorCode(json));
         Assert.Equal(0, ops.RollbackCallCount);
@@ -813,12 +851,41 @@ public sealed class NodeLifecycleToolsTests : IDisposable
     public async Task NodeRollbackAsync_MissingNode_ReturnsNodeNotFound_AndDoesNotRollback()
     {
         var ops = new FakeNodeOperations(_db);
+        var store = new McpConfirmStore();
         var tool = CreateTool(
             new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
             new FakeNodeRepository(),
-            ops);
+            ops,
+            store);
 
-        var json = await tool.NodeRollbackAsync("env-1", "missing-node", "deadbeef");
+        var json = await tool.NodeRollbackAsync(
+            "env-1", "missing-node", "deadbeef", IssueRollbackToken(store, "env-1", "missing-node"));
+
+        Assert.Equal(McpErrorMapper.NodeNotFound, ReadErrorCode(json));
+        Assert.Equal(0, ops.RollbackCallCount);
+    }
+
+    /// <summary>
+    /// 🔴 错误码优先级:<b>目标不存在 ⇒ 先报 NODE_NOT_FOUND / ENV_NOT_FOUND</b>,
+    /// 哪怕票据也是错的。
+    ///
+    /// <para>理由同 <c>DestructiveTools</c> 里的同类规则:目标不存在时 AI 唯一能做的
+    /// 修复是「换个对的 id」;若先报 CONFIRM_INVALID,AI 会去重新 preview ——
+    /// 而 preview 同样报「不存在」⇒ AI 陷入「重拿票据 → 再失败」的死循环。</para>
+    /// </summary>
+    [Fact]
+    public async Task NodeRollbackAsync_MissingTarget_ReturnsNotFound_EvenWithWrongToken()
+    {
+        var ops = new FakeNodeOperations(_db);
+        var store = new McpConfirmStore();
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(),
+            ops,
+            store);
+
+        var json = await tool.NodeRollbackAsync(
+            "env-1", "missing-node", "deadbeef", "definitely-not-a-valid-token");
 
         Assert.Equal(McpErrorMapper.NodeNotFound, ReadErrorCode(json));
         Assert.Equal(0, ops.RollbackCallCount);
@@ -831,17 +898,113 @@ public sealed class NodeLifecycleToolsTests : IDisposable
         {
             RollbackResult = NodeOperationResult.Fail("git reset --hard 退出码 128"),
         };
+        var store = new McpConfirmStore();
         var tool = CreateTool(
             new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
             new FakeNodeRepository(MakeNode("env-1", "my-node")),
-            ops);
+            ops,
+            store);
 
-        var json = await tool.NodeRollbackAsync("env-1", "my-node", "deadbeef");
+        var json = await tool.NodeRollbackAsync(
+            "env-1", "my-node", "deadbeef", IssueRollbackToken(store, "env-1", "my-node"));
 
         Assert.Equal(McpErrorMapper.GitFailed, ReadErrorCode(json));
         Assert.Contains("退出码 128", ReadErrorMessage(json), StringComparison.Ordinal);
         // 🔴 M-1:证明服务层确实被调用过(区分「失败被如实传播」与「tool 层提前拦截」)。
         Assert.Equal(1, ops.RollbackCallCount);
+    }
+
+    // —— node_rollback 的 confirm 护栏(Ruling 85)—————————————————
+
+    /// <summary>
+    /// 🔴 Ruling 85:<c>node_rollback</c> 是 L3 破坏性操作(<c>git reset --hard</c> 不可逆)
+    /// ⇒ 缺 confirmToken 必须被拒,且<b>服务层一次都不能被调用</b>。
+    /// </summary>
+    [Fact]
+    public async Task NodeRollbackAsync_MissingConfirmToken_ReturnsConfirmRequired_AndDoesNotRollback()
+    {
+        var ops = new FakeNodeOperations(_db);
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(MakeNode("env-1", "my-node")),
+            ops);
+
+        var json = await tool.NodeRollbackAsync("env-1", "my-node", "deadbeef", null);
+
+        Assert.Equal(McpErrorMapper.ConfirmRequired, ReadErrorCode(json));
+        // 🔴 关键断言:破坏性操作<b>绝不能</b>在没票据时发生。
+        Assert.Equal(0, ops.RollbackCallCount);
+    }
+
+    /// <summary>
+    /// 🔴 token 不匹配 ⇒ <c>CONFIRM_INVALID</c>,且<b>服务层一次都不能被调用</b>。
+    /// </summary>
+    [Fact]
+    public async Task NodeRollbackAsync_WrongConfirmToken_ReturnsConfirmInvalid_AndDoesNotRollback()
+    {
+        var ops = new FakeNodeOperations(_db);
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(MakeNode("env-1", "my-node")),
+            ops);
+
+        var json = await tool.NodeRollbackAsync("env-1", "my-node", "deadbeef", "deadbeef-not-a-real-token");
+
+        Assert.Equal(McpErrorMapper.ConfirmInvalid, ReadErrorCode(json));
+        Assert.Equal(0, ops.RollbackCallCount);
+    }
+
+    /// <summary>
+    /// 🔴 票据是<b>一次一用</b>(spec §7.4)⇒ 同一张票第二次用必须被拒。
+    /// </summary>
+    [Fact]
+    public async Task NodeRollbackAsync_ConfirmToken_IsOneShot()
+    {
+        var ops = new FakeNodeOperations(_db);
+        var store = new McpConfirmStore();
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(MakeNode("env-1", "my-node")),
+            ops,
+            store);
+
+        var token = IssueRollbackToken(store, "env-1", "my-node");
+
+        var first = await tool.NodeRollbackAsync("env-1", "my-node", "deadbeef", token);
+        AssertSuccess(first);
+        Assert.Equal(1, ops.RollbackCallCount);
+
+        var second = await tool.NodeRollbackAsync("env-1", "my-node", "deadbeef", token);
+        Assert.Equal(McpErrorMapper.ConfirmInvalid, ReadErrorCode(second));
+        Assert.Equal(1, ops.RollbackCallCount);
+    }
+
+    /// <summary>
+    /// 🔴 票据绑定 (tool 名, 目标 id) ⇒ 用 <b>env-1</b> 的票去回滚 <b>env-2</b> 的节点必须被拒。
+    ///
+    /// <para><b>这条为什么重要</b>:票据若只按 nodeId 绑定,AI 拿到「删 env-2 的节点」的票
+    /// (或反之)就能跨目标执行 ⇒ 确认就失去意义了。</para>
+    /// </summary>
+    [Fact]
+    public async Task NodeRollbackAsync_ConfirmTokenForAnotherEnv_ReturnsConfirmInvalid_AndDoesNotRollback()
+    {
+        var ops = new FakeNodeOperations(_db);
+        var store = new McpConfirmStore();
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(
+                MakeEnv("env-1", "Alpha"),
+                MakeEnv("env-2", "Beta")),
+            new FakeNodeRepository(MakeNode("env-2", "my-node")),
+            ops,
+            store);
+
+        // 票是给 env-1 的,却拿去回滚 env-2 的节点。
+        var token = IssueRollbackToken(store, "env-1", "my-node");
+
+        var json = await tool.NodeRollbackAsync("env-2", "my-node", "deadbeef", token);
+
+        Assert.Equal(McpErrorMapper.ConfirmInvalid, ReadErrorCode(json));
+        Assert.Equal(0, ops.RollbackCallCount);
     }
 
     // —— description 契约(Ruling A / Ruling 7)————————————————————
@@ -868,13 +1031,15 @@ public sealed class NodeLifecycleToolsTests : IDisposable
     {
         var envRepo = new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha"));
         var nodeRepo = new FakeNodeRepository(MakeNode("env-1", "my-node"));
-        var tool = CreateTool(envRepo, nodeRepo);
+        var store = new McpConfirmStore();
+        var tool = CreateTool(envRepo, nodeRepo, confirmStore: store);
 
         var responses = new[]
         {
             await tool.NodeInstallAsync("env-1", "my-node", "https://example.invalid/repo.git"),
             await tool.NodeUpgradeAsync("env-1", "my-node"),
-            await tool.NodeRollbackAsync("env-1", "my-node", "deadbeef"),
+            await tool.NodeRollbackAsync(
+                "env-1", "my-node", "deadbeef", IssueRollbackToken(store, "env-1", "my-node")),
         };
 
         var promised = new[] { "success", "operation", "env_id", "node_id", "version" };

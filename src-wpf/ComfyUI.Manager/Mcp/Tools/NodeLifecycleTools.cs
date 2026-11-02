@@ -95,18 +95,26 @@ public sealed class NodeLifecycleTools
     /// 节点回滚 tool 描述 —— AI 靠它判断何时调用。<b>不要留空</b>。
     ///
     /// <para>Ruling 26:<b>必须</b>包含「有写副作用」—— 这个 tool 会写本地节点库。</para>
+    ///
+    /// <para><b>🔴 Ruling 85</b>:这是 L3 破坏性操作 ⇒ 描述里必须写清
+    /// 「先 preview 再执行」,否则 AI 会直接调它 ⇒ 绕过用户确认。</para>
     /// </summary>
     public const string NodeRollbackToolDescription =
         "把指定环境里的自定义节点回滚到指定提交(有写副作用:会在节点目录里执行 git reset --hard,"
         + "会丢弃该目录里未提交的改动,不可撤销)。"
-        + "参数:envId(必填,环境 id);nodeId(必填,节点 id);sha(必填,要回滚到的提交 id 或 tag)。"
+        + "🔴 这是破坏性操作,必须先调 node_rollback_preview(envId, nodeId, sha) 拿到 confirmToken,"
+        + "把预览摘要念给用户确认后,再调用本工具。"
+        + "参数:envId(必填,环境 id);nodeId(必填,节点 id);sha(必填,要回滚到的提交 id 或 tag);"
+        + "confirmToken(必填,来自 node_rollback_preview)。"
         + "返回 JSON 字符串,含:success、operation、env_id、node_id、version。"
+        + "confirmToken 缺失时返回 CONFIRM_REQUIRED;无效或已过期时返回 CONFIRM_INVALID;"
         + "环境不存在时返回 ENV_NOT_FOUND;该环境下没有这个节点时返回 NODE_NOT_FOUND;"
         + "回滚失败时返回 GIT_FAILED。";
 
     private readonly IEnvironmentRepository _envRepo;
     private readonly INodeRepository _nodeRepo;
     private readonly NodeOperations _nodeOperations;
+    private readonly McpConfirmStore _confirmStore;
 
     /// <summary>
     /// 构造 tool 实例。
@@ -114,14 +122,21 @@ public sealed class NodeLifecycleTools
     /// <param name="envRepo">环境仓库(接口)。</param>
     /// <param name="nodeRepo">节点仓库(接口)。</param>
     /// <param name="nodeOperations">节点操作服务(非 sealed + virtual ⇒ 可派生替身)。</param>
+    /// <param name="confirmStore">
+    /// 票据存储。<b>🔴 必须是 DI 里的 singleton</b>(Ruling 87)——
+    /// 否则 preview 与 execute 会拿到两个 store ⇒ 票据永远匹配不上
+    /// ⇒ <c>node_rollback</c> 永远执行不了。
+    /// </param>
     public NodeLifecycleTools(
         IEnvironmentRepository envRepo,
         INodeRepository nodeRepo,
-        NodeOperations nodeOperations)
+        NodeOperations nodeOperations,
+        McpConfirmStore confirmStore)
     {
         _envRepo = envRepo ?? throw new ArgumentNullException(nameof(envRepo));
         _nodeRepo = nodeRepo ?? throw new ArgumentNullException(nameof(nodeRepo));
         _nodeOperations = nodeOperations ?? throw new ArgumentNullException(nameof(nodeOperations));
+        _confirmStore = confirmStore ?? throw new ArgumentNullException(nameof(confirmStore));
     }
 
     /// <summary>
@@ -196,20 +211,26 @@ public sealed class NodeLifecycleTools
     /// <summary>
     /// 回滚节点到指定提交(<c>git reset --hard</c>)。
     ///
-    /// <para><b>🔴 本 tool 尚未注册到 <see cref="McpToolRegistry"/></b> ——
-    /// <c>git reset --hard</c> <b>不可逆</b>(会丢弃未提交的改动),需等 T8 的
-    /// confirm 护栏落地后才暴露给 AI。T8 接手时只需在
-    /// <see cref="McpToolRegistry.CreateAll"/> 里追加一次注册。</para>
+    /// <para><b>🔴 破坏性操作 —— 必须带 <c>confirmToken</c></b>(Ruling 85):
+    /// <c>git reset --hard</c> <b>不可逆</b>(会丢弃未提交的改动)⇒ 归入
+    /// spec §7.4 的「preview + 执行」两步。
+    /// ⇒ 先调 <c>node_rollback_preview</c>(在 <see cref="DestructiveTools"/> 里,
+    /// 只读)拿到票据,再调本方法。</para>
     /// </summary>
     /// <param name="envId">环境 id(必填)。</param>
     /// <param name="nodeId">节点 id(必填)。</param>
     /// <param name="sha">目标提交 id / tag(必填)。</param>
+    /// <param name="confirmToken">
+    /// 来自 <c>node_rollback_preview</c> 的票据(必填)。
+    /// 缺失 ⇒ <c>CONFIRM_REQUIRED</c>;不匹配 / 过期 ⇒ <c>CONFIRM_INVALID</c>。
+    /// </param>
     /// <param name="ct">取消令牌。</param>
     /// <returns>回滚结果的 JSON 字符串。</returns>
     public Task<string> NodeRollbackAsync(
         string envId,
         string nodeId,
         string sha,
+        string? confirmToken,
         CancellationToken ct = default)
         => McpToolRunner.RunAsync(async () =>
         {
@@ -219,8 +240,19 @@ public sealed class NodeLifecycleTools
             var node = RequireNodeId(nodeId);
             var target = RequireSha(sha);
 
+            // 🔴 目标 id 必须与 DestructiveTools.NodeRollbackPreviewAsync 算的一致 ——
+            // 两边都调 McpConfirmGuard.NodeTargetId(envId, nodeId)。
+            var targetId = McpConfirmGuard.NodeTargetId(id, node);
+
+            // 🔴 先查目标存在性,再校验票据 —— 理由同 DestructiveTools.EnvDeleteAsync:
+            // 目标不存在时唯一可行动的是「换个对的 id」,先报 CONFIRM_INVALID
+            // 会让 AI 陷入「重拿票据 → 失败」的死循环。
             _ = RequireEnv(id);
             _ = RequireNodeInEnv(node, id);
+
+            // 🔴 票据校验在真正执行 git reset --hard 之前 —— 校验通过即消费(一次一用)。
+            McpConfirmGuard.RequireConfirmed(
+                _confirmStore, NodeRollbackToolName, targetId, confirmToken, "回滚节点");
 
             var result = await _nodeOperations
                 .RollbackAsync(id, node, target, ct)

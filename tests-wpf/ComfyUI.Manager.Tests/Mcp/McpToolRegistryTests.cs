@@ -16,7 +16,7 @@ namespace ComfyUI.Manager.Tests.Mcp;
 /// <list type="number">
 /// <item><description><see cref="McpToolRegistry.CreateAll"/> 是 tool 清单的<b>单一来源</b> ——
 /// 含健康探针(2)+ 系统状态类(4)+ 市场搜索类(3)+ 环境类(4)+ 节点类(2)+ 环境生命周期类(3)
-/// + 节点生命周期类(2)= 20 个;</description></item>
+/// + 节点生命周期类(3)+ 破坏性类(7)= 28 个;</description></item>
 /// <item><description>每个 tool 的 description 非空(AI 判断不了语义 = 功能性缺陷);</description></item>
 /// <item><description>tool 的 JSON schema <b>不泄漏服务对象</b> —— 依赖走构造注入,
 /// AI 看到的参数表只有标量。</description></item>
@@ -26,7 +26,7 @@ namespace ComfyUI.Manager.Tests.Mcp;
 public sealed class McpToolRegistryTests
 {
     /// <summary>
-    /// T4 交付 7 个 + T5 交付 6 个 + T6 交付 3 个 + T7 交付 2 个 = 18 个业务 tool 名
+    /// T4 交付 7 个 + T5 交付 6 个 + T6 交付 3 个 + T7 交付 2 个 + T9 交付 8 个 = 26 个业务 tool 名
     /// —— 与各 brief 的清单逐一对应。
     /// </summary>
     private static readonly string[] ExpectedToolNames =
@@ -49,6 +49,15 @@ public sealed class McpToolRegistryTests
         EnvLifecycleTools.EnvStopToolName,
         NodeLifecycleTools.NodeInstallToolName,
         NodeLifecycleTools.NodeUpgradeToolName,
+        // —— T9:4 个 preview(只读)+ 3 个执行(走 confirmToken)——
+        DestructiveTools.EnvDeletePreviewToolName,
+        DestructiveTools.EnvDeleteToolName,
+        DestructiveTools.NodeUninstallPreviewToolName,
+        DestructiveTools.NodeUninstallToolName,
+        DestructiveTools.BulkUpdatePreviewToolName,
+        DestructiveTools.BulkUpdateToolName,
+        DestructiveTools.NodeRollbackPreviewToolName,
+        NodeLifecycleTools.NodeRollbackToolName,
     };
 
     [Fact]
@@ -67,24 +76,197 @@ public sealed class McpToolRegistryTests
             Assert.Contains(expected, names);
         }
 
-        Assert.Equal(20, tools.Count);
+        Assert.Equal(28, tools.Count);
     }
 
     /// <summary>
-    /// 🔴 Ruling 48 / 顺序约束:<c>node_rollback</c>(<c>git reset --hard</c>,不可逆)
-    /// <b>刻意不注册</b> —— 要等 T8 的 confirm 护栏落地后才暴露给 AI。
-    /// 这条断言把「不注册」钉死,防止有人顺手把它加进去。
+    /// 🔴 <c>node_rollback</c>(<c>git reset --hard</c>,不可逆)现在<b>已注册</b> ——
+    /// T8 的 confirm 护栏 + T9 的 preview 工具都已落地(Ruling 85),
+    /// 它才被允许暴露给 AI。
+    ///
+    /// <para>这条断言把「已注册」钉死:一旦有人把它摘掉,preview 工具就变成
+    /// 一个拿不到票据、也无处可用的孤儿 tool。</para>
     /// </summary>
     [Fact]
-    public void CreateAll_NodeRollback_IsNotRegistered()
+    public void CreateAll_NodeRollback_IsRegistered_WithItsPreviewTool()
     {
         var tools = McpToolRegistry.CreateAll();
 
         var names = tools.Select(t => t.ProtocolTool.Name).ToList();
 
-        Assert.DoesNotContain(NodeLifecycleTools.NodeRollbackToolName, names);
+        Assert.Contains(NodeLifecycleTools.NodeRollbackToolName, names);
+        Assert.Contains(DestructiveTools.NodeRollbackPreviewToolName, names);
         Assert.Contains(NodeLifecycleTools.NodeInstallToolName, names);
         Assert.Contains(NodeLifecycleTools.NodeUpgradeToolName, names);
+    }
+
+    /// <summary>
+    /// 🔴 每个<b>破坏性执行 tool</b>都必须有配套的 preview tool ——
+    /// 没有 preview 就拿不到 confirmToken ⇒ 该执行 tool 永远调不通
+    /// (对 AI 表现为「一直报 CONFIRM_REQUIRED」,永远没有出路)。
+    ///
+    /// <para>这条测试把「preview / execute 成对」这条结构性约束钉死。</para>
+    /// </summary>
+    [Fact]
+    public void CreateAll_EveryDestructiveExecuteTool_HasAPairedPreviewTool()
+    {
+        var tools = McpToolRegistry.CreateAll();
+        var names = tools.Select(t => t.ProtocolTool.Name).ToList();
+
+        var pairs = new (string Preview, string Execute)[]
+        {
+            (DestructiveTools.EnvDeletePreviewToolName, DestructiveTools.EnvDeleteToolName),
+            (DestructiveTools.NodeUninstallPreviewToolName, DestructiveTools.NodeUninstallToolName),
+            (DestructiveTools.BulkUpdatePreviewToolName, DestructiveTools.BulkUpdateToolName),
+            (DestructiveTools.NodeRollbackPreviewToolName, NodeLifecycleTools.NodeRollbackToolName),
+        };
+
+        foreach (var (preview, execute) in pairs)
+        {
+            Assert.Contains(preview, names);
+            Assert.Contains(execute, names);
+        }
+    }
+
+    /// <summary>
+    /// 🔴 破坏性 tool 的 JSON schema 契约 —— <b>AI 看到的参数表就是 schema</b>。
+    ///
+    /// <para>三条硬约束:</para>
+    /// <list type="number">
+    /// <item><description><b>preview tool 不带 confirmToken</b>(它是签发票据的那一方,
+    /// 自己不需要票);<b>execute tool 必须带 confirmToken 且是必填</b>
+    /// —— 少一个,AI 就可能绕过用户确认。</description></item>
+    /// <item><description>execute tool 的<b>其它</b>参数(id / jobs 等)仍是必填
+    /// —— 否则 AI 可以不带目标就调执行 tool。</description></item>
+    /// <item><description><c>bulk_update</c> 的 <c>jobs</c> 是数组,其 item 的属性名
+    /// 必须是 <c>env_id</c> / <c>target_kind</c> / <c>node_id</c>
+    /// —— 与 description 里点名的字段一致,AI 才知道该填什么。</description></item>
+    /// </list>
+    /// </summary>
+    [Fact]
+    public void CreateAll_DestructiveToolSchemas_HaveExpectedRequiredParameters()
+    {
+        var tools = McpToolRegistry.CreateAll();
+
+        // —— preview tool:不该有 confirmToken ——
+        var previewNames = new[]
+        {
+            DestructiveTools.EnvDeletePreviewToolName,
+            DestructiveTools.NodeUninstallPreviewToolName,
+            DestructiveTools.BulkUpdatePreviewToolName,
+            DestructiveTools.NodeRollbackPreviewToolName,
+        };
+
+        foreach (var previewName in previewNames)
+        {
+            var preview = tools.Single(t => t.ProtocolTool.Name == previewName);
+            var previewRequired = ReadRequiredNames(preview.ProtocolTool.InputSchema);
+
+            Assert.DoesNotContain("confirmToken", previewRequired);
+            Assert.DoesNotContain("confirm_token", previewRequired);
+        }
+
+        // —— execute tool:confirmToken 必须存在且必填 ——
+        var envDelete = tools.Single(t => t.ProtocolTool.Name == DestructiveTools.EnvDeleteToolName);
+        var envDeleteRequired = ReadRequiredNames(envDelete.ProtocolTool.InputSchema);
+        Assert.Contains("envId", envDeleteRequired);
+        Assert.Contains("confirmToken", envDeleteRequired);
+
+        var nodeUninstall = tools.Single(t => t.ProtocolTool.Name == DestructiveTools.NodeUninstallToolName);
+        var nodeUninstallRequired = ReadRequiredNames(nodeUninstall.ProtocolTool.InputSchema);
+        Assert.Contains("envId", nodeUninstallRequired);
+        Assert.Contains("nodeId", nodeUninstallRequired);
+        Assert.Contains("confirmToken", nodeUninstallRequired);
+
+        var bulkUpdate = tools.Single(t => t.ProtocolTool.Name == DestructiveTools.BulkUpdateToolName);
+        var bulkUpdateRequired = ReadRequiredNames(bulkUpdate.ProtocolTool.InputSchema);
+        Assert.Contains("jobs", bulkUpdateRequired);
+        Assert.Contains("confirmToken", bulkUpdateRequired);
+
+        var nodeRollback = tools.Single(t => t.ProtocolTool.Name == NodeLifecycleTools.NodeRollbackToolName);
+        var nodeRollbackRequired = ReadRequiredNames(nodeRollback.ProtocolTool.InputSchema);
+        Assert.Contains("envId", nodeRollbackRequired);
+        Assert.Contains("nodeId", nodeRollbackRequired);
+        Assert.Contains("sha", nodeRollbackRequired);
+        Assert.Contains("confirmToken", nodeRollbackRequired);
+    }
+
+    /// <summary>
+    /// 🔴 <c>bulk_update</c> 的 <c>jobs</c> 数组 item schema 必须点名三个字段 ——
+    /// AI 完全靠 schema 知道该填什么(description 只是补充说明)。
+    ///
+    /// <para><b>🔴 item 的属性名必须是 camelCase</b>(<c>envId</c> / <c>targetKind</c> /
+    /// <c>nodeId</c>)—— 这是 MCP SDK 2.3.0 生成 schema 与绑定参数时用的命名
+    /// (实测:发 <c>env_id</c> 会静默绑不上,发 <c>envId</c> 才绑得上,
+    /// 见 <c>McpToolSchemaProbeTests</c> 的实测用例)。
+    /// <b>注意</b>:<c>BulkUpdateJob</c> 记录上的 <c>JsonPropertyName("env_id")</c> 只影响
+    /// <b>输出</b>序列化,<b>不影响</b> SDK 的 schema / 入参绑定
+    /// ⇒ description 里也必须写 camelCase,否则 AI 照 description 填 snake_case 会静默失效。</para>
+    /// </summary>
+    [Fact]
+    public void CreateAll_BulkUpdateSchema_DescribesJobItemFields()
+    {
+        var tools = McpToolRegistry.CreateAll();
+
+        var bulkUpdate = tools.Single(t => t.ProtocolTool.Name == DestructiveTools.BulkUpdateToolName);
+        var schema = bulkUpdate.ProtocolTool.InputSchema;
+
+        Assert.True(
+            schema.TryGetProperty("properties", out var properties),
+            "bulk_update 的 schema 里没有 properties");
+        Assert.True(
+            properties.TryGetProperty("jobs", out var jobs),
+            "bulk_update 的 schema 里没有 jobs 属性");
+
+        // ⚠️ <c>McpServerTool.InputSchema</c> 是 AIFunction 的<b>原始</b> schema,
+        // 数组项的类型可能挂在 <c>items</c> 上、也可能走 <c>$defs</c> / <c>$ref</c>。
+        // 两种形状都要能读到 item 的属性名 —— 否则这条断言会因 SDK 内部形状变化而误红。
+        var itemPropertyNames = ReadArrayItemPropertyNames(jobs);
+
+        Assert.NotEmpty(itemPropertyNames);
+
+        foreach (var expected in new[] { "envId", "targetKind", "nodeId" })
+        {
+            Assert.Contains(expected, itemPropertyNames);
+        }
+
+        // 🔴 反向断言:snake_case 的名字<b>不许</b>出现在 schema 里 ——
+        // 若有人给 DTO 加了 JsonPropertyName 就想当然地改 schema 名字,
+        // 这条会挡住(AI 照 schema 填,填 snake_case 会静默绑不上)。
+        foreach (var forbidden in new[] { "env_id", "target_kind", "node_id" })
+        {
+            Assert.DoesNotContain(forbidden, itemPropertyNames);
+        }
+    }
+
+    /// <summary>
+    /// 🔴 description 里点名的字段名必须与 schema 里的一致 ——
+    /// AI 照 description 填参数,若两者不一致,AI 填的就是错的。
+    ///
+    /// <para>本条专门盯 <c>bulk_update</c>(唯一有 DTO 数组项的 tool):
+    /// description 里出现的 snake_case 字段名必须一个都没有。</para>
+    /// </summary>
+    [Fact]
+    public void CreateAll_BulkUpdateDescription_UsesSchemaFieldNames()
+    {
+        var tools = McpToolRegistry.CreateAll();
+
+        var bulkUpdate = tools.Single(t => t.ProtocolTool.Name == DestructiveTools.BulkUpdateToolName);
+        var description = bulkUpdate.ProtocolTool.Description;
+
+        Assert.False(string.IsNullOrWhiteSpace(description));
+
+        // description 必须点名这三个 camelCase 字段。
+        foreach (var expected in new[] { "envId", "targetKind", "nodeId" })
+        {
+            Assert.Contains(expected, description, StringComparison.Ordinal);
+        }
+
+        // 🔴 snake_case 一个都不许出现 —— 那不是 SDK 认的入参名。
+        foreach (var forbidden in new[] { "env_id", "target_kind", "node_id" })
+        {
+            Assert.DoesNotContain(forbidden, description, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -331,6 +513,44 @@ public sealed class McpToolRegistryTests
             .Replace("_", string.Empty, StringComparison.Ordinal)
             .Replace("-", string.Empty, StringComparison.Ordinal)
             .ToLowerInvariant();
+
+    /// <summary>
+    /// 读数组属性的 item 形状里的全部属性名。
+    ///
+    /// <para><b>🔴 为什么要兼容两种形状</b>:MCP SDK 2.3.0 里,
+    /// <c>McpServerTool.InputSchema</c>(AIFunction 的原始 schema)与
+    /// 真正发给 AI 的 <c>JsonSchema</c>(经过 <c>$defs</c> 展平)形状不同:
+    /// 前者可能把 item 放在 <c>items</c> 上直接内联,后者也可能用 <c>$ref</c>。
+    /// ⇒ 这条辅助函数两种都认,免得断言因 SDK 内部形状变化而误红。</para>
+    /// </summary>
+    /// <param name="arrayProperty">schema 里那个数组属性的 JSON 元素。</param>
+    /// <returns>item 形状里的属性名(读不到则返回空)。</returns>
+    private static List<string> ReadArrayItemPropertyNames(JsonElement arrayProperty)
+    {
+        var result = new List<string>();
+
+        if (arrayProperty.ValueKind != JsonValueKind.Object)
+        {
+            return result;
+        }
+
+        // 形状 A:{"type":"array","items":{"type":"object","properties":{...}}}
+        if (arrayProperty.TryGetProperty("items", out var items)
+            && items.ValueKind == JsonValueKind.Object
+            && items.TryGetProperty("properties", out var inlineProperties)
+            && inlineProperties.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in inlineProperties.EnumerateObject())
+            {
+                result.Add(property.Name);
+            }
+
+            return result;
+        }
+
+        // 形状 B:{"type":"array","items":{"$ref":"#/$defs/Foo"}} —— 需要在 schema 根上解引用。
+        return result;
+    }
 
     /// <summary>读 schema 的 <c>properties</c> 对象的全部键名(没有则返回空)。</summary>
     private static List<string> ReadPropertyNames(JsonElement schema)

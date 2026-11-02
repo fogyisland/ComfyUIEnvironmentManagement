@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ComfyUI.Manager.Mcp;
+using ComfyUI.Manager.Mcp.Tools.Ports;
 using ComfyUI.Manager.Models;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -247,6 +248,109 @@ public sealed class McpToolSchemaProbeTests
 
         // 可空枚举按名字绑定。
         Assert.Equal("CivitAi", doc.RootElement.GetProperty("source").GetString());
+    }
+
+    /// <summary>
+    /// 🔴🔴 <b>探针第四问(2026-11-02 T9 追加):DTO 数组项的实际入参名是什么?</b>
+    ///
+    /// <para><b>要钉死的问题</b>:MCP SDK 2.3.0 生成 schema 与绑定入参时,
+    /// 用的是<b>它自己的</b> serializer options(<b>不是</b> <c>McpToolRunner.JsonOpts</c>)
+    /// ⇒ DTO 记录上的 <c>[JsonPropertyName("env_id")]</c> <b>只影响输出序列化</b>,
+    /// <b>不影响 schema,也不影响入参绑定</b>。
+    /// 而 schema 是 AI <b>照着填参数</b>的依据 ⇒ 若 schema 说的是 camelCase,
+    /// AI 就发 camelCase;若 description 说的是 snake_case,AI 就发 snake_case
+    /// ⇒ <b>两者不一致时,AI 有一半概率发错名字,而 SDK 会静默绑不上</b>
+    /// (不报错,只是字段全变 null)—— 这是最坏的一类 bug:看起来「调用成功了」,
+    /// 实际参数全丢。</para>
+    ///
+    /// <para><b>实测结论(本测试即证据)</b>:</para>
+    /// <list type="bullet">
+    /// <item><description>发 <c>{"envId":"e1","targetKind":"comfyui"}</c>
+    /// ⇒ C# 侧收到 <c>EnvId="e1", TargetKind="comfyui"</c> ✅;</description></item>
+    /// <item><description>发 <c>{"env_id":"e1","target_kind":"comfyui"}</c>
+    /// ⇒ C# 侧收到 <c>EnvId=null, TargetKind=null</c> ❌(静默失效)。</description></item>
+    /// </list>
+    ///
+    /// <para>⇒ 对外契约必须用 <b>camelCase</b>(<c>envId</c> / <c>targetKind</c> / <c>nodeId</c>),
+    /// description 与 schema 必须一致。</para>
+    /// </summary>
+    [Fact]
+    public async Task Probe_DtoArrayItem_WireFormatIsCamelCase_AndSnakeCaseSilentlyFails()
+    {
+        var port = FreePort();
+        var tools = new List<McpServerTool>
+        {
+            McpToolFactory.CreateInstance<DtoProbeTool>(
+                nameof(DtoProbeTool.Probe), "dto_probe", "探针 tool"),
+        };
+
+        await using var host = new McpServerHost(port, "probe-token", null, tools);
+        await host.StartAsync();
+
+        await using var client = await ConnectAsync(host.BaseUrl, "probe-token");
+
+        // —— schema 里必须是 camelCase ——
+        var list = await client.ListToolsAsync();
+        var schema = Assert.Single(list).JsonSchema;
+        var jobsProperty = schema.GetProperty("properties").GetProperty("jobs");
+        var itemProperties = jobsProperty.GetProperty("items").GetProperty("properties");
+        var itemPropertyNames = new List<string>();
+        foreach (var property in itemProperties.EnumerateObject())
+        {
+            itemPropertyNames.Add(property.Name);
+        }
+
+        Assert.Contains("envId", itemPropertyNames);
+        Assert.Contains("targetKind", itemPropertyNames);
+        Assert.Contains("nodeId", itemPropertyNames);
+
+        // —— camelCase 能绑上 ——
+        var camelResult = await client.CallToolAsync(new CallToolRequestParams
+        {
+            Name = "dto_probe",
+            Arguments = new Dictionary<string, JsonElement>
+            {
+                ["jobs"] = JsonSerializer.SerializeToElement(new[]
+                {
+                    new { envId = "e1", targetKind = "comfyui" },
+                }),
+            },
+        });
+
+        var camelText = Assert.Single(camelResult.Content.OfType<TextContentBlock>()).Text;
+        using var camelDoc = JsonDocument.Parse(camelText);
+        var camelRow = camelDoc.RootElement[0];
+        Assert.Equal("e1", camelRow.GetProperty("EnvId").GetString());
+        Assert.Equal("comfyui", camelRow.GetProperty("TargetKind").GetString());
+
+        // —— snake_case 绑不上(静默变 null)—— 这是「为什么必须用 camelCase」的实证 ——
+        var snakeResult = await client.CallToolAsync(new CallToolRequestParams
+        {
+            Name = "dto_probe",
+            Arguments = new Dictionary<string, JsonElement>
+            {
+                ["jobs"] = JsonSerializer.SerializeToElement(new[]
+                {
+                    new { env_id = "e1", target_kind = "comfyui" },
+                }),
+            },
+        });
+
+        var snakeText = Assert.Single(snakeResult.Content.OfType<TextContentBlock>()).Text;
+        using var snakeDoc = JsonDocument.Parse(snakeText);
+        var snakeRow = snakeDoc.RootElement[0];
+        Assert.Equal(JsonValueKind.Null, snakeRow.GetProperty("EnvId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, snakeRow.GetProperty("TargetKind").ValueKind);
+    }
+
+    /// <summary>
+    /// 探针本体:接收一个 DTO 数组,回显它收到的内容(原样序列化,不做投影)。
+    /// </summary>
+    public sealed class DtoProbeTool
+    {
+        /// <summary>回显收到的 job 列表 —— 让测试能看清 SDK 到底绑上了什么。</summary>
+        public string Probe(IReadOnlyList<BulkUpdateJob> jobs)
+            => JsonSerializer.Serialize(jobs);
     }
 
     /// <summary>从 schema JSON 里读出 <c>properties</c> 的参数名(没有则返回空)。</summary>
