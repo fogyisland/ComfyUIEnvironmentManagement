@@ -47,12 +47,21 @@ public sealed class EnvLifecycleTools
     /// <summary>创建环境 tool 名。</summary>
     public const string EnvCreateToolName = "env_create";
 
-    /// <summary>创建环境 tool 描述 —— AI 靠它判断何时调用。<b>不要留空</b>。</summary>
+    /// <summary>
+    /// 创建环境 tool 描述 —— AI 靠它判断何时调用。<b>不要留空</b>。
+    ///
+    /// <para><b>🔴 Ruling 68 —— 描述不许「空承诺」</b>:原先这句写的是
+    /// 「pythonExe(可选,指定 python 解释器路径,<b>不传则用服务默认值</b>)」,
+    /// 而服务层<b>根本没有「默认值」</b> —— 不传就一路走到 <c>VenvCreator</c> 抛异常,
+    /// AI 拿到的却是「创建 venv 失败」这种对它毫无用的信息 ⇒ 会拿同一组参数反复重试。
+    /// ⇒ 改成说清「不传时会用什么、什么时候会失败」。</para>
+    /// </summary>
     public const string EnvCreateToolDescription =
         "创建一个新的 ComfyUI 环境(有写副作用:会建 venv、复制模板源码、写入本地环境数据库)。"
         + "参数:name(必填,环境名称,不能为空);templateKind(可选,模板类型,默认 ComfyUI;"
         + "该模板在配置里找不到时回退到内置 ComfyUI 模板,不会报错);"
-        + "pythonExe(可选,指定 python 解释器路径,不传则用服务默认值);"
+        + "pythonExe(可选,指定 python 解释器路径,不传则用 Settings 里当前激活的解释器;"
+        + "两者都没有时返回 INVALID_ARGUMENT);"
         + "port(可选,指定端口,取值 1-65535,不传则自动分配空闲端口);notes(可选,备注)。"
         + "返回 JSON 字符串,是新建环境的: id、name、status、port、root_path、template_kind、notes。"
         + "环境名重复、模板源码缺失、python 不存在等情况会返回相应错误码。";

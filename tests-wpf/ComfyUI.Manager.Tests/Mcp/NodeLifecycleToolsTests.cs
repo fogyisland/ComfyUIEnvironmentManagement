@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -344,7 +345,139 @@ public sealed class NodeLifecycleToolsTests : IDisposable
             .GetMethod(nameof(NodeLifecycleTools.NodeInstallAsync))!
             .GetParameters();
 
-        Assert.DoesNotContain(parameters, p => string.Equals(p.Name, "pipRequirements", StringComparison.Ordinal));
+        Assert.DoesNotContain(parameters, IsPipRequirementsParameter);
+    }
+
+    /// <summary>
+    /// 🔴 Ruling 43 的<b>元测试</b>:证明上面那条反射守卫<b>真的会在违规时变红</b>,而不是恒真。
+    ///
+    /// <para>做法:造三个「故意违规」的私有类型(它们的 <c>node_install</c> 方法签名里分别带
+    /// <c>pipRequirements</c> / <c>Pip_Requirements</c> / <c>pipRequirementsJson</c> 形参),
+    /// 用<b>与守卫完全相同的判定式</b>(<see cref="IsPipRequirementsParameter"/>)
+    /// 断言它们<b>被检出</b>(守卫是 <c>Assert.DoesNotContain</c>,
+    /// 所以这里用 <c>Assert.Contains</c> 断言同一个谓词为真)⇒ 守卫对这些违规参数<b>必然变红</b>。
+    /// 再反向断言合规签名求值为 false,防止谓词被改成「恒真方向」。</para>
+    ///
+    /// <para><b>🔴 样本必须覆盖两类变体</b>(窄评审 I-3):
+    /// ① 大小写/分隔符类(<c>pipRequirements</c> / <c>Pip_Requirements</c>);
+    /// ② 后缀类(<c>pipRequirementsJson</c>)—— 「归一后精确相等」会漏掉这一类。</para>
+    ///
+    /// <para><b>判定式与守卫逐字一致</b> —— 两者调用<b>同一个</b>
+    /// <see cref="IsPipRequirementsParameter"/> 方法 ⇒ 判定式被改坏时本测试会一起失败,
+    /// 守卫与其元测试互相钉死。</para>
+    /// </summary>
+    [Fact]
+    public void NodeInstallGuardAssertion_DetectsViolatingSignature()
+    {
+        var violatingParameters = typeof(NodeInstallGuardViolation)
+            .GetMethod(nameof(NodeInstallGuardViolation.NodeInstallAsync))!
+            .GetParameters();
+
+        Assert.Contains(
+            violatingParameters,
+            IsPipRequirementsParameter);
+
+        var violatingCasedParameters = typeof(NodeInstallGuardCasingViolation)
+            .GetMethod(nameof(NodeInstallGuardCasingViolation.NodeInstallAsync))!
+            .GetParameters();
+
+        Assert.Contains(
+            violatingCasedParameters,
+            IsPipRequirementsParameter);
+
+        var violatingSuffixedParameters = typeof(NodeInstallGuardSuffixViolation)
+            .GetMethod(nameof(NodeInstallGuardSuffixViolation.NodeInstallAsync))!
+            .GetParameters();
+
+        Assert.Contains(
+            violatingSuffixedParameters,
+            IsPipRequirementsParameter);
+
+        // 反向对照:合规签名必须求值为 false,否则守卫会对它误报。
+        var compliantParameters = typeof(NodeLifecycleTools)
+            .GetMethod(nameof(NodeLifecycleTools.NodeInstallAsync))!
+            .GetParameters();
+
+        Assert.DoesNotContain(
+            compliantParameters,
+            IsPipRequirementsParameter);
+    }
+
+    /// <summary>
+    /// 反射守卫的判定式 —— <b>守卫与元测试共用这一个</b>(Ruling 43:判定式逐字一致,
+    /// 守卫与元测试才互相钉死)。
+    ///
+    /// <para>规范化:去 <c>_</c> / <c>-</c> + 转小写 ⇒ <c>pipRequirements</c> /
+    /// <c>pip_requirements</c> / <c>piprequirements</c> / <c>PIP_REQUIREMENTS</c> 全部归一到
+    /// 同一个键 ⇒ 再怎么改大小写/分隔符都逃不掉(原先的「精确等于 pipRequirements」
+    /// 只挡得住一种写法)。</para>
+    ///
+    /// <para><b>🔴 为什么用「包含」而不是「精确相等」</b>(窄评审 I-3):
+    /// 精确相等的逃逸面是 <c>pipRequirements2</c> / <c>pipRequirementsList</c> /
+    /// <c>extraPipRequirements</c> / <c>pipRequirementsJson</c> —— 归一后都<b>不等于</b>
+    /// <c>piprequirements</c> ⇒ 全部逃逸 ⇒ 守卫覆盖面净收缩(原先的子串版恰好能抓住这一类)。
+    /// ⇒ 改成「归一后<b>包含</b> <c>piprequirements</c>」;
+    /// 合规形参(<c>envId</c> / <c>nodeId</c> / <c>repoUrl</c> / <c>targetTag</c> / <c>ct</c>)
+    /// 归一后都不含它 ⇒ 不会误报。</para>
+    /// </summary>
+    /// <param name="parameter">被检查的方法形参。</param>
+    /// <returns>该形参是否是被禁止的 pip 依赖参数。</returns>
+    private static bool IsPipRequirementsParameter(ParameterInfo parameter)
+        => NormalizeParameterName(parameter.Name).Contains("piprequirements", StringComparison.Ordinal);
+
+    /// <summary>规范化形参名:去掉 <c>_</c> / <c>-</c> 并转小写。</summary>
+    private static string NormalizeParameterName(string? name)
+        => (name ?? string.Empty)
+            .Replace("_", string.Empty, StringComparison.Ordinal)
+            .Replace("-", string.Empty, StringComparison.Ordinal)
+            .ToLowerInvariant();
+
+    /// <summary>元测试用的故意违规签名(方法里带 <c>pipRequirements</c> 形参)。</summary>
+    private sealed class NodeInstallGuardViolation
+    {
+        /// <summary>故意违规 —— 暴露 <c>pipRequirements</c> 参数。</summary>
+        public void NodeInstallAsync(
+            string envId,
+            string nodeId,
+            string repoUrl,
+            string pipRequirements)
+        {
+            // 元测试占位实现 —— 本类永不进入生产路径。
+        }
+    }
+
+    /// <summary>
+    /// 元测试用的第二种故意违规签名(参数名换了大小写/分隔符:
+    /// <c>Pip_Requirements</c>)—— 原先「精确等于 pipRequirements」的判定式会漏掉它。
+    /// </summary>
+    private sealed class NodeInstallGuardCasingViolation
+    {
+        /// <summary>故意违规 —— 暴露 <c>Pip_Requirements</c> 参数。</summary>
+        public void NodeInstallAsync(
+            string envId,
+            string nodeId,
+            string repoUrl,
+            string Pip_Requirements)
+        {
+            // 元测试占位实现 —— 本类永不进入生产路径。
+        }
+    }
+
+    /// <summary>
+    /// 元测试用的第三种故意违规签名(参数名带后缀:<c>pipRequirementsJson</c>)——
+    /// 「归一后精确相等」的判定式会漏掉它(窄评审 I-3)。
+    /// </summary>
+    private sealed class NodeInstallGuardSuffixViolation
+    {
+        /// <summary>故意违规 —— 暴露 <c>pipRequirementsJson</c> 参数。</summary>
+        public void NodeInstallAsync(
+            string envId,
+            string nodeId,
+            string repoUrl,
+            string pipRequirementsJson)
+        {
+            // 元测试占位实现 —— 本类永不进入生产路径。
+        }
     }
 
     /// <summary>
@@ -427,6 +560,9 @@ public sealed class NodeLifecycleToolsTests : IDisposable
 
         Assert.Equal(McpErrorMapper.GitFailed, ReadErrorCode(json));
         Assert.Contains("目录已存在", ReadErrorMessage(json), StringComparison.Ordinal);
+        // 🔴 M-1:证明**服务层确实被调用过** —— 否则这条测试分不清
+        // 「服务失败被如实传播」与「tool 层提前拦截」。
+        Assert.Equal(1, ops.InstallCallCount);
     }
 
     // —— node_upgrade ————————————————————————————————————————————
@@ -534,6 +670,40 @@ public sealed class NodeLifecycleToolsTests : IDisposable
         Assert.Equal(0, ops.UpgradeCallCount);
     }
 
+    /// <summary>
+    /// 🔴 Ruling 63(fix round 1 / F3):env 归属不匹配时,错误文案必须说清
+    /// 「该 nodeId 登记在<b>另一个</b> env」,不能笼统说「不存在」——
+    /// 因为 <c>scanned_nodes.id</c> 是单列 PRIMARY KEY,<c>Upsert</c> 走
+    /// <c>ON CONFLICT(id) DO UPDATE SET env_id=…</c>
+    /// ⇒ 同名节点装在两个环境时库里只剩一行,被覆盖的那一方磁盘上其实装了,
+    /// 说成「不存在」是误导 ⇒ AI 会拿同一个 envId 反复重试。
+    ///
+    /// <para><b>错误码不变</b>(仍是 <c>NODE_NOT_FOUND</c>),不动映射契约。</para>
+    /// </summary>
+    [Fact]
+    public async Task NodeUpgradeAsync_NodeBelongsToAnotherEnv_MessageSaysRegisteredUnderOtherEnv()
+    {
+        var ops = new FakeNodeOperations(_db);
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha"), MakeEnv("env-2", "Beta")),
+            new FakeNodeRepository(MakeNode("env-2", "my-node")),
+            ops);
+
+        var json = await tool.NodeUpgradeAsync("env-1", "my-node");
+
+        Assert.Equal(McpErrorMapper.NodeNotFound, ReadErrorCode(json));
+
+        var message = ReadErrorMessage(json);
+
+        // 文案要点:点名了「登记在哪个环境」+「请求的是哪个环境」+ 提示了同名节点的库内限制。
+        Assert.Contains("env-2", message, StringComparison.Ordinal);
+        Assert.Contains("env-1", message, StringComparison.Ordinal);
+        Assert.Contains("登记于", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("不存在", message, StringComparison.Ordinal);
+
+        Assert.Equal(0, ops.UpgradeCallCount);
+    }
+
     [Fact]
     public async Task NodeUpgradeAsync_OperationFailure_ReturnsGitFailed()
     {
@@ -550,6 +720,8 @@ public sealed class NodeLifecycleToolsTests : IDisposable
 
         Assert.Equal(McpErrorMapper.GitFailed, ReadErrorCode(json));
         Assert.Contains("退出码 1", ReadErrorMessage(json), StringComparison.Ordinal);
+        // 🔴 M-1:证明服务层确实被调用过(区分「失败被如实传播」与「tool 层提前拦截」)。
+        Assert.Equal(1, ops.UpgradeCallCount);
     }
 
     // —— node_rollback ———————————————————————————————————————————
@@ -668,6 +840,8 @@ public sealed class NodeLifecycleToolsTests : IDisposable
 
         Assert.Equal(McpErrorMapper.GitFailed, ReadErrorCode(json));
         Assert.Contains("退出码 128", ReadErrorMessage(json), StringComparison.Ordinal);
+        // 🔴 M-1:证明服务层确实被调用过(区分「失败被如实传播」与「tool 层提前拦截」)。
+        Assert.Equal(1, ops.RollbackCallCount);
     }
 
     // —— description 契约(Ruling A / Ruling 7)————————————————————
@@ -717,6 +891,307 @@ public sealed class NodeLifecycleToolsTests : IDisposable
                     $"description 承诺的字段 '{field}' 在实际 JSON 里不存在。实际 JSON:{json}");
             }
         }
+    }
+
+    // —— M-2 —— 三个未覆盖的行为 ————————————————————————————————
+
+    /// <summary>
+    /// M-2①:<c>NodeOperationResult.Reason</c> 为空/空白时,错误消息必须落到
+    /// <b>兜底文案</b>(操作名级别的描述),而不是空串。
+    ///
+    /// <para>为什么重要:AI 拿到空消息 =「失败了,不知道为什么」⇒ 它只能瞎猜重试。
+    /// 兜底文案至少告诉它<b>是哪一步失败</b>(安装 / 升级 / 回滚)。</para>
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task NodeInstallAsync_FailureWithoutReason_UsesFallbackReason(string? reason)
+    {
+        var ops = new FakeNodeOperations(_db)
+        {
+            InstallResult = NodeOperationResult.Fail(reason!),
+        };
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(),
+            ops);
+
+        var json = await tool.NodeInstallAsync("env-1", "my-node", "https://example.invalid/repo.git");
+
+        Assert.Equal(McpErrorMapper.GitFailed, ReadErrorCode(json));
+
+        var message = ReadErrorMessage(json);
+        Assert.False(string.IsNullOrWhiteSpace(message), "兜底原因不能是空串");
+        Assert.Contains("安装", message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// M-2②:空白 <c>targetTag</c> 必须被当作「没传」⇒ 传给服务层的是 <c>null</c>,
+    /// 不是 <c>"   "</c>。
+    ///
+    /// <para>为什么重要:服务层拿非空 tag 会去 <c>git checkout <tag></c>
+    /// ⇒ 传空白串会让 git 报一个莫名其妙的错。</para>
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\t")]
+    public async Task NodeInstallAsync_BlankTargetTag_TreatedAsNotProvided(string targetTag)
+    {
+        var ops = new FakeNodeOperations(_db);
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(),
+            ops);
+
+        var json = await tool.NodeInstallAsync(
+            "env-1",
+            "my-node",
+            "https://example.invalid/repo.git",
+            targetTag);
+
+        Assert.Equal(1, ops.InstallCallCount);
+        Assert.Null(ops.LastInstallTargetTag);
+        Assert.DoesNotContain("\"error\"", json, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// M-2③:取消的 <c>CancellationToken</c> ⇒ 抛 <see cref="OperationCanceledException"/>,
+    /// <b>不是</b>被吞成普通的错误 envelope。
+    ///
+    /// <para>为什么重要:<c>McpToolRunner.RunAsync</c> 显式<b>不吞</b>
+    /// <c>OperationCanceledException</c>(取消不是错误)⇒ 这条测试锁住那条约定
+    /// —— 取消绝不能变成「一个假的失败结果」。</para>
+    /// </summary>
+    [Fact]
+    public async Task NodeInstallAsync_CancelledToken_ThrowsOperationCanceled()
+    {
+        var ops = new FakeNodeOperations(_db);
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(),
+            ops);
+
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => tool.NodeInstallAsync(
+                "env-1",
+                "my-node",
+                "https://example.invalid/repo.git",
+                null,
+                cts.Token));
+
+        Assert.Equal(0, ops.InstallCallCount);
+    }
+
+    // —— 🔴 Ruling 70 —— nodeId 路径穿越 ————————————————————————————
+
+    /// <summary>
+    /// 🔴 Ruling 70:<c>nodeId</c> 必须是「单个目录名」—— 否则 <c>Path.Combine</c> 会
+    /// 把 clone 目标带出 <c>custom_nodes</c>(目录穿越)。
+    ///
+    /// <para><b>证据链</b>:<c>NodeOperations.cs:154</c> ——
+    /// <c>Path.Combine(env.CustomNodesPath, nodeId)</c>;
+    /// <c>:167</c> —— <c>git clone --progress -- <repoUrl> <nodeId></c>;
+    /// <c>:156-159</c> 的 <c>Directory.Exists</c> 只拦**已存在**的目录 ⇒ 挡不住这条路径。</para>
+    ///
+    /// <para><b>🔴 断言 <c>InstallCallCount == 0</c></b> —— 证明白名单在
+    /// <b>服务层被调用之前</b>就拦住了 ⇒ 没有任何 git 进程会被启动。</para>
+    /// </summary>
+    [Theory]
+    [InlineData(@"..\..\evil")]
+    [InlineData("../evil")]
+    [InlineData(@"sub\child")]
+    [InlineData("sub/child")]
+    [InlineData("a:b")]
+    [InlineData("a*b")]
+    [InlineData("a?b")]
+    [InlineData("a\"b")]
+    [InlineData("a<b")]
+    [InlineData("a>b")]
+    [InlineData("a|b")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData(".git")]
+    [InlineData(".hidden")]
+    public async Task NodeInstallAsync_NodeIdIsNotPlainDirectoryName_ReturnsInvalidArgument_AndDoesNotInstall(
+        string nodeId)
+    {
+        var ops = new FakeNodeOperations(_db);
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(),
+            ops);
+
+        var json = await tool.NodeInstallAsync(
+            "env-1",
+            nodeId,
+            "https://example.invalid/repo.git");
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
+        Assert.Contains("nodeId", ReadErrorMessage(json), StringComparison.Ordinal);
+        Assert.Equal(0, ops.InstallCallCount);
+    }
+
+    /// <summary>
+    /// 🔴 Ruling 70 的配套正向测试:ComfyUI 生态**真实**的 nodeId 形态必须**全部放行** ——
+    /// 白名单不能误伤合法输入(误伤 ⇒ AI 装不了任何一个真节点)。
+    /// </summary>
+    [Theory]
+    [InlineData("ComfyUI-Impact-Pack")]
+    [InlineData("ComfyUI-AnimateDiff-Evolved")]
+    [InlineData("rgthree-comfy")]
+    [InlineData("was-node-suite")]
+    [InlineData("node")]
+    public async Task NodeInstallAsync_LegitimateNodeId_IsAccepted(string nodeId)
+    {
+        var ops = new FakeNodeOperations(_db);
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(),
+            ops);
+
+        var json = await tool.NodeInstallAsync(
+            "env-1",
+            nodeId,
+            "https://example.invalid/repo.git");
+
+        Assert.Equal(1, ops.InstallCallCount);
+        Assert.Equal(nodeId, ops.LastInstallNodeId);
+        Assert.DoesNotContain("\"error\"", json, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 🔴 Ruling 70:<c>nodeId</c> 超长(上限 64)也必须被拒 —— 防止超长路径引发的
+    /// 各平台路径长度问题,以及 AI 拿一整段 URL 当 nodeId。
+    /// </summary>
+    [Fact]
+    public async Task NodeInstallAsync_NodeIdTooLong_ReturnsInvalidArgument_AndDoesNotInstall()
+    {
+        var ops = new FakeNodeOperations(_db);
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(),
+            ops);
+
+        var json = await tool.NodeInstallAsync(
+            "env-1",
+            new string('n', 65),
+            "https://example.invalid/repo.git");
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
+        Assert.Equal(0, ops.InstallCallCount);
+    }
+
+    /// <summary>
+    /// 🔴 Ruling 70:<c>node_upgrade</c> 走<b>同一个</b> <c>RequireNodeId</c>
+    /// ⇒ 同一道防线必须对升级路径同样生效(否则 AI 换个 tool 就绕过去了)。
+    /// </summary>
+    [Fact]
+    public async Task NodeUpgradeAsync_NodeIdIsPathTraversal_ReturnsInvalidArgument_AndDoesNotUpgrade()
+    {
+        var ops = new FakeNodeOperations(_db);
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(MakeNode("env-1", "my-node")),
+            ops);
+
+        var json = await tool.NodeUpgradeAsync("env-1", @"..\..\evil");
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
+        Assert.Equal(0, ops.UpgradeCallCount);
+    }
+
+    // —— 🔴 Ruling 71 —— repoUrl 传输协议白名单 ———————————————————————
+
+    /// <summary>
+    /// 🔴 Ruling 71:<c>repoUrl</c> 不得使用 git 的「传输协议」——
+    /// 尤其 <c>ext::</c>(它会让 git <b>执行 repoUrl 里带的 shell 命令</b>)。
+    ///
+    /// <para><b>已实证</b>:本机 <c>git version 2.54.0.windows.1</c>,
+    /// <c>git config --get protocol.ext.allow</c> <b>未设置</b>
+    /// ⇒ 走 git 内置默认 <c>user</c> ⇒ <c>ext::</c> 对本地用户默认可用
+    /// ⇒ 而 MCP server 与 CLI 同权限 ⇒ 这条路是真实的 RCE。</para>
+    ///
+    /// <para><b>🔴 断言 <c>InstallCallCount == 0</c></b> —— 证明白名单在服务层之前生效
+    /// ⇒ <b>没有任何 git 进程被启动</b>(本测试里的 <c>ext::</c> 字符串只是被白名单挡下的
+    /// 普通字符串,<b>不会</b>真的执行)。</para>
+    /// </summary>
+    [Theory]
+    [InlineData("ext::sh -c whoami")]
+    [InlineData("ext::whatever")]
+    [InlineData("fd::whatever")]
+    [InlineData("file:///c:/temp/x.git")]
+    [InlineData("ftp://example.invalid/x.git")]
+    [InlineData("rsync://example.invalid/x")]
+    [InlineData("bundle://x.bundle")]
+    [InlineData("git+ssh://example.invalid/x.git")]
+    public async Task NodeInstallAsync_RepoUrlUsesDisallowedTransport_ReturnsInvalidArgument_AndDoesNotInstall(
+        string repoUrl)
+    {
+        var ops = new FakeNodeOperations(_db);
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(),
+            ops);
+
+        var json = await tool.NodeInstallAsync("env-1", "my-node", repoUrl);
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
+        Assert.Contains("repoUrl", ReadErrorMessage(json), StringComparison.Ordinal);
+        Assert.Equal(0, ops.InstallCallCount);
+    }
+
+    /// <summary>
+    /// 🔴 Ruling 71 的配套正向测试:<b>合法</b>的仓库地址必须**全部放行**
+    /// —— 白名单不能把正常用法堵死(否则这个 tool 不可用)。
+    /// </summary>
+    [Theory]
+    [InlineData("https://github.com/comfyanonymous/ComfyUI.git")]
+    [InlineData("http://example.invalid/repo.git")]
+    [InlineData("ssh://git@example.invalid/repo.git")]
+    [InlineData("git@github.com:owner/repo.git")]
+    [InlineData("git@example.invalid:owner/repo.git")]
+    [InlineData(@"D:\repos\my-node")]
+    [InlineData("./relative/repo.git")]
+    public async Task NodeInstallAsync_AllowedRepoUrl_IsAccepted(string repoUrl)
+    {
+        var ops = new FakeNodeOperations(_db);
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(),
+            ops);
+
+        var json = await tool.NodeInstallAsync("env-1", "my-node", repoUrl);
+
+        Assert.Equal(1, ops.InstallCallCount);
+        Assert.Equal(repoUrl, ops.LastInstallRepoUrl);
+        Assert.DoesNotContain("\"error\"", json, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 🔴 Ruling 71 的通用规则:<c>repoUrl</c> 不能含空白字符 ——
+    /// git 仓库地址里不该有空格,多半是拼错了 ⇒ 直接拒,避免传给 git 时产生歧义。
+    /// </summary>
+    [Fact]
+    public async Task NodeInstallAsync_RepoUrlContainsWhitespace_ReturnsInvalidArgument_AndDoesNotInstall()
+    {
+        var ops = new FakeNodeOperations(_db);
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(MakeEnv("env-1", "Alpha")),
+            new FakeNodeRepository(),
+            ops);
+
+        var json = await tool.NodeInstallAsync(
+            "env-1",
+            "my-node",
+            "https://example.invalid/my repo.git");
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
+        Assert.Equal(0, ops.InstallCallCount);
     }
 
     /// <summary>清理临时 SQLite —— 别在 %TEMP% 里留垃圾。</summary>

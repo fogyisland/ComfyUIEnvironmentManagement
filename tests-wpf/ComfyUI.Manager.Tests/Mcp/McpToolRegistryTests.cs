@@ -203,9 +203,16 @@ public sealed class McpToolRegistryTests
     }
 
     /// <summary>
-    /// 🔴 Ruling 46:<c>node_install</c> 的 JSON schema 里<b>不能出现 <c>pipRequirements</c></b> ——
+    /// 🔴 Ruling 46:<c>node_install</c> 的 JSON schema 里<b>不能出现 <c>pipRequirements</c> 属性</b> ——
     /// 服务层拿到非空的 pip 依赖会弹<b>同步 WPF modal</b>,把 MCP server 卡死。
     /// 暴露这个参数等于给 AI 一个能触发同步弹窗的开关。
+    ///
+    /// <para><b>🔴 为什么不能对整个 schema 文本做子串匹配</b>(fix round 1 / Ruling 64):
+    /// <c>Assert.DoesNotContain("pipRequirements", schema.ToString(), StringComparison.Ordinal)</c>
+    /// 是「大小写敏感的子串搜索」,既不认识 JSON 结构,也不知道哪一段是属性名 ⇒
+    /// ① <c>PipRequirements</c> / <c>piprequirements</c> / <c>PIP_REQUIREMENTS</c> <b>全部漏网</b>(假通过);
+    /// ② 反过来,只要 description 里提到这几个字就<b>误红</b>。
+    /// ⇒ 下面改成读 <c>properties</c> 对象的<b>键名集合</b>,再做规范化比较。</para>
     /// </summary>
     [Fact]
     public void CreateAll_NodeInstallSchema_HasNoPipRequirementsProperty()
@@ -213,10 +220,134 @@ public sealed class McpToolRegistryTests
         var tools = McpToolRegistry.CreateAll();
 
         var nodeInstall = tools.Single(t => t.ProtocolTool.Name == NodeLifecycleTools.NodeInstallToolName);
-        var schema = nodeInstall.ProtocolTool.InputSchema.ToString();
+        var schema = nodeInstall.ProtocolTool.InputSchema;
 
-        Assert.DoesNotContain("pipRequirements", schema, StringComparison.Ordinal);
-        Assert.DoesNotContain("pip_requirements", schema, StringComparison.Ordinal);
+        var propertyNames = ReadPropertyNames(schema);
+
+        // 守卫自身的前置断言:schema 必须真的暴露了 properties —— 否则下面的循环是空转
+        // (守卫退化成「空集合 ⇒ 恒真 ⇒ 永远绿」)。
+        Assert.NotEmpty(propertyNames);
+
+        foreach (var name in propertyNames)
+        {
+            Assert.False(
+                IsPipRequirementsKey(name),
+                $"node_install 的 schema 里出现了禁止的属性名 '{name}' —— 它会让 AI 能触发同步 WPF modal。"
+                + $"全部属性名:{string.Join(", ", propertyNames)}");
+        }
+
+        // 更硬的一道:required 数组里也不许出现(理论上 required ⊆ properties,
+        // 但 schema 生成器若改过,这条能兜住「属性名换了个花样」的情况)。
+        foreach (var name in ReadRequiredNames(schema))
+        {
+            Assert.False(
+                IsPipRequirementsKey(name),
+                $"node_install 的 required 数组里出现了禁止的名字 '{name}'。"
+                + $"全部 required 名:{string.Join(", ", ReadRequiredNames(schema))}");
+        }
+    }
+
+    /// <summary>
+    /// 🔴 Ruling 43 的<b>元测试</b>:证明上面那条 schema 守卫<b>真的能检出违规属性名</b>,
+    /// 而不是恒真。
+    ///
+    /// <para>做法:人造一批「故意违规」的属性名(大小写/分隔符变体 + 后缀/前缀变体),
+    /// 用<b>与守卫完全相同的判定式</b>(<see cref="IsPipRequirementsKey"/>)断言它们
+    /// <b>全部被检出</b>;再反向断言合规名(如 <c>targetTag</c>)不被检出
+    /// —— 防止判定式被改成「恒真方向」。</para>
+    ///
+    /// <para><b>🔴 样本表必须同时覆盖两类变体</b>(窄评审 I-3):
+    /// ① 大小写/分隔符类(<c>PipRequirements</c> / <c>pip_requirements</c> /
+    /// <c>piprequirements</c> / <c>PIP_REQUIREMENTS</c>)—— 原先「区分大小写子串搜索」会漏;
+    /// ② 后缀/前缀类(<c>pipRequirements2</c> / <c>pipRequirementsList</c> /
+    /// <c>extraPipRequirements</c> / <c>pipRequirementsJson</c>)—— 「归一后精确相等」会漏。
+    /// 两类都进表 ⇒ 判定式无论往哪个方向改坏,本测试都会变红。</para>
+    ///
+    /// <para>守卫与其元测试<b>互相钉死</b>:判定式被改坏时,本测试会一起变红。</para>
+    /// </summary>
+    [Fact]
+    public void NodeInstallSchemaGuardAssertion_DetectsViolatingPropertyNames()
+    {
+        var violatingNames = new[]
+        {
+            // —— 大小写 / 分隔符变体 ——
+            "pipRequirements",
+            "pip_requirements",
+            "piprequirements",
+            "PIP_REQUIREMENTS",
+            "Pip_Requirements",
+            "pip-requirements",
+            // —— 后缀 / 前缀变体(窄评审 I-3:精确相等会漏掉这一类)——
+            "pipRequirements2",
+            "pipRequirementsList",
+            "extraPipRequirements",
+            "pipRequirementsJson",
+        };
+
+        foreach (var name in violatingNames)
+        {
+            Assert.True(
+                IsPipRequirementsKey(name),
+                $"判定式必须能检出 '{name}' —— 若此断言失败,说明 schema 守卫的判定式已被改坏(判定式被改漏了)");
+        }
+
+        // 反向对照:合规的属性名必须求值为 false,否则守卫会对它们误报。
+        // ⚠️ "pipReq" 是**故意的近邻样本** —— 归一后是 "pipreq",**不含** "piprequirements"
+        // ⇒ 证明判定式没有因为改成「包含」就变得过宽(把正常的 pip 相关短名也误杀)。
+        foreach (var name in new[] { "envId", "nodeId", "repoUrl", "targetTag", "requirements", "pipReq" })
+        {
+            Assert.False(
+                IsPipRequirementsKey(name),
+                $"'{name}' 不是禁止的属性名 —— 若此断言失败,说明 schema 守卫的判定式已被改坏(判定式被改宽了)");
+        }
+    }
+
+    /// <summary>
+    /// schema 守卫的判定式 —— <b>守卫与元测试共用这一个</b>(Ruling 43:
+    /// 判定式逐字一致,守卫与元测试才互相钉死)。
+    ///
+    /// <para>规范化:去 <c>_</c> / <c>-</c> + 转小写 ⇒
+    /// <c>PipRequirements</c> / <c>pip_requirements</c> / <c>piprequirements</c> /
+    /// <c>PIP_REQUIREMENTS</c> 全部归一到同一个键,再怎么改大小写/分隔符都逃不掉。</para>
+    ///
+    /// <para><b>🔴 为什么用「包含」而不是「精确相等」</b>(窄评审 I-3):
+    /// 精确相等的逃逸面是 <c>pipRequirements2</c> / <c>pipRequirementsList</c> /
+    /// <c>extraPipRequirements</c> / <c>pipRequirementsJson</c> —— 归一后分别是
+    /// <c>piprequirements2</c> 等,<b>都不等于</b> <c>piprequirements</c> ⇒ 全部逃逸。
+    /// 注意:改之前的「区分大小写子串搜索」恰好能抓住这一类(歪打正着)⇒
+    /// 若换成精确相等,守卫在这一维度上<b>净收缩</b>了覆盖面 ⇒ 不可接受。
+    /// ⇒ 改成「归一后<b>包含</b> <c>piprequirements</c>」。
+    /// 反向对照样本(<c>envId</c> / <c>nodeId</c> / <c>repoUrl</c> / <c>targetTag</c> /
+    /// <c>requirements</c>)归一后<b>都不含</b> <c>piprequirements</c> ⇒ 不会误报。</para>
+    /// </summary>
+    /// <param name="name">schema 里的属性名或 required 名。</param>
+    /// <returns>该名字是否是被禁止的 pip 依赖参数名。</returns>
+    private static bool IsPipRequirementsKey(string name)
+        => NormalizeSchemaKey(name).Contains("piprequirements", StringComparison.Ordinal);
+
+    /// <summary>规范化 schema 键名:去掉 <c>_</c> / <c>-</c> 并转小写。</summary>
+    private static string NormalizeSchemaKey(string name)
+        => (name ?? string.Empty)
+            .Replace("_", string.Empty, StringComparison.Ordinal)
+            .Replace("-", string.Empty, StringComparison.Ordinal)
+            .ToLowerInvariant();
+
+    /// <summary>读 schema 的 <c>properties</c> 对象的全部键名(没有则返回空)。</summary>
+    private static List<string> ReadPropertyNames(JsonElement schema)
+    {
+        var result = new List<string>();
+        if (!schema.TryGetProperty("properties", out var properties)
+            || properties.ValueKind != JsonValueKind.Object)
+        {
+            return result;
+        }
+
+        foreach (var property in properties.EnumerateObject())
+        {
+            result.Add(property.Name);
+        }
+
+        return result;
     }
 
     /// <summary>读 schema 的 <c>required</c> 数组(没有则返回空)。</summary>

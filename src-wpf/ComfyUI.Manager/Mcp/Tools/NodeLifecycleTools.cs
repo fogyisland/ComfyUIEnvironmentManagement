@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -244,7 +245,29 @@ public sealed class NodeLifecycleTools
         return id;
     }
 
-    /// <summary>校验 nodeId —— 空串 / 空白算「没给参数」(INVALID_ARGUMENT),不是「没找到」。</summary>
+    /// <summary>
+    /// 校验 nodeId —— 空串 / 空白算「没给参数」(INVALID_ARGUMENT),不是「没找到」。
+    ///
+    /// <para><b>🔴 Ruling 70 —— nodeId 必须是「单个目录名」</b>(路径穿越防线)。</para>
+    ///
+    /// <para><b>为什么这是必须的</b>:服务层 <c>NodeOperations.InstallAsync</c> 拿 nodeId
+    /// 拼目标目录 ——
+    /// <c>Path.Combine(env.CustomNodesPath, nodeId)</c>(<c>NodeOperations.cs:154</c>)——
+    /// 然后 <c>git clone --progress -- <repoUrl> <nodeId></c>(<c>:167</c>)。
+    /// nodeId 里的 <c>..</c> 会让 <c>Path.Combine</c> 直接<b>跳出 <c>custom_nodes</c></b>
+    /// ⇒ 攻击者的仓库被 clone 到<b>任意可写目录</b>(目录穿越)。
+    /// 而服务层那道 <c>Directory.Exists</c> 检查(<c>:156-159</c>)<b>只拦已存在的目录</b>
+    /// ⇒ 挡不住这条路径。</para>
+    ///
+    /// <para><b>用白名单而不是黑名单</b>:黑名单要枚举「所有危险写法」
+    /// (<c>..</c> / <c>..\</c> / <c>%2e%2e%2f</c> / UNC / 盘符 / 绝对路径 …),
+    /// 漏一个就漏一条逃逸路径;白名单只承认「一个普通目录名」,其余全拒。</para>
+    /// </invoke    /// <remarks>
+    /// 合法形态:ComfyUI 生态的 nodeId 形如 <c>ComfyUI-Impact-Pack</c> /
+    /// <c>ComfyUI-AnimateDiff-Evolved</c> / <c>rgthree-comfy</c>
+    /// ⇒ 纯字母数字 + 连字符 ⇒ 本白名单<b>全部放行</b>。
+    /// </remarks>
+    /// </summary>
     private static string RequireNodeId(string nodeId)
     {
         var node = (nodeId ?? string.Empty).Trim();
@@ -253,7 +276,79 @@ public sealed class NodeLifecycleTools
             throw new ArgumentException("nodeId 不能为空 —— 请提供节点 id", nameof(nodeId));
         }
 
+        // —— 白名单:必须是「单个普通目录名」——
+        if (node.Length > MaxNodeIdLength)
+        {
+            throw new ArgumentException(
+                $"nodeId 过长(上限 {MaxNodeIdLength} 字符,当前 {node.Length} 字符)"
+                + " —— 请用节点仓库的目录名/包名,不要用完整 URL 或路径",
+                nameof(nodeId));
+        }
+
+        if (node.IndexOfAny(PathSeparators) >= 0)
+        {
+            throw new ArgumentException(
+                $"nodeId 必须是单个目录名,不能含路径分隔符 —— 当前值:'{node}'",
+                nameof(nodeId));
+        }
+
+        if (node is "." or "..")
+        {
+            throw new ArgumentException(
+                $"nodeId 不能是 '.' 或 '..' —— 当前值:'{node}'",
+                nameof(nodeId));
+        }
+
+        if (node[0] == '.')
+        {
+            throw new ArgumentException(
+                $"nodeId 不能以 '.' 开头(隐藏目录)—— 当前值:'{node}'",
+                nameof(nodeId));
+        }
+
+        if (node.IndexOfAny(ReservedFileNameChars) >= 0)
+        {
+            throw new ArgumentException(
+                $"nodeId 含 Windows 保留字符(不能有 : * ? \" < > |)—— 当前值:'{node}'",
+                nameof(nodeId));
+        }
+
+        foreach (var ch in node)
+        {
+            if (char.IsControl(ch))
+            {
+                throw new ArgumentException(
+                    $"nodeId 含控制字符 —— 当前值:{DescribeControlChar(node)}",
+                    nameof(nodeId));
+            }
+        }
+
         return node;
+    }
+
+    /// <summary>nodeId 的长度上限 —— 远超 ComfyUI 生态实际 nodeId 长度。</summary>
+    private const int MaxNodeIdLength = 64;
+
+    /// <summary>路径分隔符 —— Windows 的 <c>\</c> 与 POSIX 的 <c>/</c> 都要挡。</summary>
+    private static readonly char[] PathSeparators = { '\\', '/' };
+
+    /// <summary>Windows 文件名保留字符 —— 同时挡掉 <c>:</c>(盘符 / ADS)。</summary>
+    private static readonly char[] ReservedFileNameChars = { ':', '*', '?', '"', '<', '>', '|' };
+
+    /// <summary>
+    /// 把控制字符描述成可读形式(不直接回显原字符)—— 避免把不可见字符塞进 JSON。
+    /// </summary>
+    private static string DescribeControlChar(string value)
+    {
+        foreach (var ch in value)
+        {
+            if (char.IsControl(ch))
+            {
+                return $"U+{(int)ch:X4}";
+            }
+        }
+
+        return "(不可见字符)";
     }
 
     /// <summary>
@@ -261,6 +356,25 @@ public sealed class NodeLifecycleTools
     ///
     /// <para><b>🔴 Ruling 49</b>:服务层对空 repoUrl 会静默回落到「active download source
     /// 的 URL 模板」—— 那是模型下载源模板,装出来的东西与 nodeId 无关 ⇒ 必须在这里拦下。</para>
+    ///
+    /// <para><b>🔴 Ruling 71 —— 必须做「传输协议白名单」</b>(否则是 RCE)。</para>
+    ///
+    /// <para><b>为什么这是必须的</b>:服务层把 repoUrl 原样交给
+    /// <c>git clone --progress -- <repoUrl> <nodeId></c>(<c>NodeOperations.cs:167</c>)
+    /// ⇒ <b>git 会按 repoUrl 里的传输协议决定怎么取仓库</b>。
+    /// git 有一族「传输协议」(<c>ext::</c> / <c>fd::</c> / <c>file://</c> …),
+    /// 其中 <c>ext::</c> 会<b>执行 repoUrl 里带的 shell 命令</b>。</para>
+    ///
+    /// <para><b>已实证这不是假设</b>:本机 <c>git version 2.54.0.windows.1</c>,
+    /// <c>git config --get protocol.ext.allow</c> <b>未设置</b>
+    /// ⇒ 走 git <b>内置默认值 <c>user</c></b>(<c>--global</c> 里也没有覆盖)
+    /// ⇒ <c>ext::</c> 对<b>本地用户</b>默认可用。而 MCP server 与 CLI 同权限
+    /// ⇒ AI 只要传 <c>repoUrl = "ext::sh -c ..."</c> 就能让 git 执行任意命令。</para>
+    ///
+    /// <para><b>用白名单而不是黑名单</b>:git 的传输协议族会增长
+    /// (<c>ext::</c> / <c>fd::</c> / <c>file://</c> / <c>ftp://</c> / <c>rsync://</c> /
+    /// <c>bundle://</c> / <c>git+ssh://</c> …),黑名单必然漏一个
+    /// ⇒ 只放行明确列出的少数几种。</para>
     /// </summary>
     private static string RequireRepoUrl(string repoUrl)
     {
@@ -272,8 +386,151 @@ public sealed class NodeLifecycleTools
                 nameof(repoUrl));
         }
 
+        // —— 通用规则:先挡掉明显畸形的输入,再判协议 ——
+        if (repo.Length > MaxRepoUrlLength)
+        {
+            throw new ArgumentException(
+                $"repoUrl 过长(上限 {MaxRepoUrlLength} 字符,当前 {repo.Length} 字符)",
+                nameof(repoUrl));
+        }
+
+        foreach (var ch in repo)
+        {
+            if (char.IsControl(ch))
+            {
+                throw new ArgumentException(
+                    $"repoUrl 含控制字符 —— 当前值在 U+{(int)ch:X4} 处",
+                    nameof(repoUrl));
+            }
+
+            if (char.IsWhiteSpace(ch))
+            {
+                throw new ArgumentException(
+                    "repoUrl 不能含空白字符 —— git 仓库地址里不该有空格(多半是拼错了)",
+                    nameof(repoUrl));
+            }
+        }
+
+        // 🔴 关键规则:含 "::" 就是 git 的「传输协议前缀」(ext:: / fd:: / git+ssh:: …)。
+        // 这条必须放在最前面 —— 它是唯一能拦住 ext:: 的规则。
+        if (repo.Contains("::", StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "repoUrl 不允许使用 git 传输协议(ext:: / fd:: 等)—— "
+                + "只允许 https:// / http:// / ssh:// / git@host:path / 本地路径",
+                nameof(repoUrl));
+        }
+
+        // —— 协议白名单 ——
+        if (!IsAllowedRepoUrl(repo))
+        {
+            throw new ArgumentException(
+                "repoUrl 的协议不在允许列表 —— 只允许 https:// / http:// / ssh:// / "
+                + "git@host:path / 本地路径(例:https://github.com/owner/repo.git)",
+                nameof(repoUrl));
+        }
+
         return repo;
     }
+
+    /// <summary>repoUrl 的长度上限 —— 远超正常 git 仓库地址长度。</summary>
+    private const int MaxRepoUrlLength = 2048;
+
+    /// <summary>
+    /// 判断 repoUrl 是否落在允许的协议白名单里。
+    /// </summary>
+    /// <remarks>
+    /// 允许的四类:
+    /// <list type="number">
+    /// <item><description><c>https://</c> / <c>http://</c> —— 常规远程仓库;</description></item>
+    /// <item><description><c>ssh://</c> —— 常规远程仓库(SSH);</description></item>
+    /// <item><description>scp-like <c>git@host:path</c> —— SSH 的老写法(注意它含 <c>:</c>
+    /// 但<b>不含</b> <c>::</c>,已在上游被 <c>RequireRepoUrl</c> 挡掉 <c>::</c> 之后处理);</description></item>
+    /// <item><description>本地路径 —— 绝对路径或含路径分隔符的相对路径。</description></item>
+    /// </list>
+    /// </remarks>
+    private static bool IsAllowedRepoUrl(string repo)
+    {
+        // —— 本地路径:绝对路径,或含分隔符的相对路径 ——
+        if (Path.IsPathRooted(repo))
+        {
+            return true;
+        }
+
+        // 🔴 判定顺序很关键:**先判「是不是 scheme:// 形态」**。
+        //
+        // 原因:scp-like 的 `host:path` 与 URL 的 `scheme://host/path` **形态相似**
+        // ⇒ 若先按「第一个冒号前是 host」来判,`ftp://example.invalid/x.git` 的
+        // 冒号前是 "ftp" ⇒ 会被**误当成 scp-like 放行** ⇒ 白名单形同虚设。
+        //
+        // ⇒ 规则:出现 "://" ⇒ 它就是 URL ⇒ **只认白名单里的 scheme**;
+        //        没有 "://" ⇒ 才可能是 scp-like。
+        var schemeSeparator = repo.IndexOf("://", StringComparison.Ordinal);
+        if (schemeSeparator > 0)
+        {
+            var scheme = repo[..schemeSeparator];
+            foreach (var allowed in AllowedRepoUrlSchemes)
+            {
+                if (string.Equals(scheme, allowed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            // scheme 不在白名单里 ⇒ 拒(而不是继续往 scp-like 分支掉)。
+            return false;
+        }
+
+        // scp-like:user@host:path —— 冒号后必须是路径,且冒号前不能是盘符形态。
+        // "C:\path" 已被上面的 IsPathRooted 拦掉,这里只处理真正的 user@host:path。
+        var atIndex = repo.IndexOf('@', StringComparison.Ordinal);
+        if (atIndex > 0)
+        {
+            var colonIndex = repo.IndexOf(':', atIndex + 1);
+            if (colonIndex > atIndex + 1)
+            {
+                var host = repo[(atIndex + 1)..colonIndex];
+                return host.Length > 0 && !host.Contains('/') && !host.Contains('\\');
+            }
+
+            return false;
+        }
+
+        // 纯 "host:path"(无 user@)—— 也算 scp-like。
+        // ⚠️ 必须排在「scheme://」判定之后 —— 否则 `ftp://x/y` 会被误当成 host:path。
+        var firstColon = repo.IndexOf(':');
+        if (firstColon > 0)
+        {
+            var host = repo[..firstColon];
+            if (!host.Contains('/') && !host.Contains('\\') && host.Length > 0)
+            {
+                return true;
+            }
+        }
+
+        // 相对本地路径:含路径分隔符且以分隔符开头(./ 或 ../)。
+        if (repo.StartsWith("./", StringComparison.Ordinal)
+            || repo.StartsWith(".\\", StringComparison.Ordinal)
+            || repo.StartsWith("../", StringComparison.Ordinal)
+            || repo.StartsWith("..\\", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 允许的 repoUrl URL scheme —— <b>白名单</b>,不在表里的一律拒。
+    /// ⚠️ 存的是<b>纯 scheme 名</b>(不带 <c>://</c>)—— 判定时拿它跟
+    /// <c>repoUrl</c> 里 <c>"://"</c> 之前的那一段比较。
+    /// </summary>
+    private static readonly string[] AllowedRepoUrlSchemes =
+    {
+        "https",
+        "http",
+        "ssh",
+    };
 
     /// <summary>校验 sha —— 空串 / 空白算「没给参数」(INVALID_ARGUMENT)。</summary>
     private static string RequireSha(string sha)
@@ -311,6 +568,20 @@ public sealed class NodeLifecycleTools
     /// 取节点 —— 不存在则抛 <c>NODE_NOT_FOUND</c>;存在但不属于该环境也抛同一个码
     /// (Ruling 44):服务层的 <c>UpgradeAsync</c> / <c>RollbackAsync</c> 是按节点 id 找目录的,
     /// 不校验环境 ⇒ 如果不在 tool 层拦下,AI 传错环境就会操作到别的环境的节点目录。
+    ///
+    /// <para><b>🔴 这道 env 归属校验是必要防线,绝对不要删或放宽</b>:
+    /// 服务层 <c>NodeOperations.UpgradeAsync</c> / <c>RollbackAsync</c> 自己也是
+    /// <c>_nodeRepo.Get(nodeId)</c> 取 <c>PackagePath</c>,<b>完全忽略 <c>envId</c></b>
+    /// ⇒ 没有这道校验,AI 传 env A 就会去 git pull / git reset 掉 env B 的节点目录。</para>
+    ///
+    /// <para><b>Ruling 63 —— 两种「找不到」要分开说</b>:<c>scanned_nodes.id</c> 是
+    /// <b>单列 PRIMARY KEY</b>(全局唯一),而 <c>Upsert</c> 走
+    /// <c>ON CONFLICT(id) DO UPDATE SET env_id=…</c>
+    /// ⇒ <b>同名节点装在两个环境时,库里只剩一行</b>,<c>env_id</c> = 最后写入者
+    /// ⇒ 被覆盖的那一方<b>磁盘上确实装了</b>却会被判「不存在」⇒ 笼统的
+    /// 「环境 X 下不存在节点 Y」是<b>误导</b>,AI 会拿同一个 envId 反复重试。
+    /// ⇒ 归属不匹配时改用「登记在另一个 env」的措辞(错误码不变,仍是
+    /// <c>NODE_NOT_FOUND</c>,不动映射契约)。</para>
     /// </summary>
     private ScannedNode RequireNodeInEnv(string nodeId, string envId)
     {
@@ -319,9 +590,15 @@ public sealed class NodeLifecycleTools
 
         if (!string.Equals(node.EnvId, envId, StringComparison.Ordinal))
         {
+            // env_id 为空是 download sentinel(节点不在任何环境里)—— 也要说清楚,别显示成「登记于环境 」。
+            var owner = string.IsNullOrWhiteSpace(node.EnvId)
+                ? "节点库里的非环境来源条目(没有归属环境)"
+                : $"环境 {node.EnvId}";
+
             throw new McpToolException(
                 McpErrorMapper.NodeNotFound,
-                $"环境 {envId} 下不存在节点 {nodeId}");
+                $"节点 {nodeId} 在节点库里登记于{owner},不属于环境 {envId}"
+                + " —— 请确认 envId(同名节点装在多个环境时,节点库只保留一条记录)");
         }
 
         return node;
