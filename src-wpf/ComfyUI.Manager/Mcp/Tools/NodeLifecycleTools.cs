@@ -241,8 +241,13 @@ public sealed class NodeLifecycleTools
             var target = RequireSha(sha);
 
             // 🔴 目标 id 必须与 DestructiveTools.NodeRollbackPreviewAsync 算的一致 ——
-            // 两边都调 McpConfirmGuard.NodeTargetId(envId, nodeId)。
-            var targetId = McpConfirmGuard.NodeTargetId(id, node);
+            // 两边都调 McpConfirmGuard.NodeRollbackTargetId(envId, nodeId, sha)。
+            //
+            // 🔴🔴 sha **必须**进 targetId(T9 review Important #1):
+            // 用户在 preview 里批准的是「回滚到 target_sha」;
+            // 若票据只绑 (env, node),AI 拿同一张票把 sha 换成别的照样能过校验
+            // ⇒ 执行的是用户从未看过的提交 ⇒ 二次确认形同虚设。
+            var targetId = McpConfirmGuard.NodeRollbackTargetId(id, node, target);
 
             // 🔴 先查目标存在性,再校验票据 —— 理由同 DestructiveTools.EnvDeleteAsync:
             // 目标不存在时唯一可行动的是「换个对的 id」,先报 CONFIRM_INVALID
@@ -294,94 +299,20 @@ public sealed class NodeLifecycleTools
     /// <para><b>用白名单而不是黑名单</b>:黑名单要枚举「所有危险写法」
     /// (<c>..</c> / <c>..\</c> / <c>%2e%2e%2f</c> / UNC / 盘符 / 绝对路径 …),
     /// 漏一个就漏一条逃逸路径;白名单只承认「一个普通目录名」,其余全拒。</para>
-    /// </invoke    /// <remarks>
+    ///
+    /// <para><b>🔴 白名单只写一份</b>(T9 review Important #3):
+    /// 规则实现在 <see cref="McpNodeIdValidator"/>,
+    /// <c>DestructiveTools</c>(preview 侧)与本类(execute 侧)<b>共用同一份</b>。
+    /// 否则「preview 宽松 / execute 严格」会让 AI 拿到一张
+    /// 「永远用不了的票」+ 一个自相矛盾的 CONFIRM_INVALID。</para>
+    /// </summary>
+    /// <remarks>
     /// 合法形态:ComfyUI 生态的 nodeId 形如 <c>ComfyUI-Impact-Pack</c> /
     /// <c>ComfyUI-AnimateDiff-Evolved</c> / <c>rgthree-comfy</c>
     /// ⇒ 纯字母数字 + 连字符 ⇒ 本白名单<b>全部放行</b>。
     /// </remarks>
-    /// </summary>
     private static string RequireNodeId(string nodeId)
-    {
-        var node = (nodeId ?? string.Empty).Trim();
-        if (node.Length == 0)
-        {
-            throw new ArgumentException("nodeId 不能为空 —— 请提供节点 id", nameof(nodeId));
-        }
-
-        // —— 白名单:必须是「单个普通目录名」——
-        if (node.Length > MaxNodeIdLength)
-        {
-            throw new ArgumentException(
-                $"nodeId 过长(上限 {MaxNodeIdLength} 字符,当前 {node.Length} 字符)"
-                + " —— 请用节点仓库的目录名/包名,不要用完整 URL 或路径",
-                nameof(nodeId));
-        }
-
-        if (node.IndexOfAny(PathSeparators) >= 0)
-        {
-            throw new ArgumentException(
-                $"nodeId 必须是单个目录名,不能含路径分隔符 —— 当前值:'{node}'",
-                nameof(nodeId));
-        }
-
-        if (node is "." or "..")
-        {
-            throw new ArgumentException(
-                $"nodeId 不能是 '.' 或 '..' —— 当前值:'{node}'",
-                nameof(nodeId));
-        }
-
-        if (node[0] == '.')
-        {
-            throw new ArgumentException(
-                $"nodeId 不能以 '.' 开头(隐藏目录)—— 当前值:'{node}'",
-                nameof(nodeId));
-        }
-
-        if (node.IndexOfAny(ReservedFileNameChars) >= 0)
-        {
-            throw new ArgumentException(
-                $"nodeId 含 Windows 保留字符(不能有 : * ? \" < > |)—— 当前值:'{node}'",
-                nameof(nodeId));
-        }
-
-        foreach (var ch in node)
-        {
-            if (char.IsControl(ch))
-            {
-                throw new ArgumentException(
-                    $"nodeId 含控制字符 —— 当前值:{DescribeControlChar(node)}",
-                    nameof(nodeId));
-            }
-        }
-
-        return node;
-    }
-
-    /// <summary>nodeId 的长度上限 —— 远超 ComfyUI 生态实际 nodeId 长度。</summary>
-    private const int MaxNodeIdLength = 64;
-
-    /// <summary>路径分隔符 —— Windows 的 <c>\</c> 与 POSIX 的 <c>/</c> 都要挡。</summary>
-    private static readonly char[] PathSeparators = { '\\', '/' };
-
-    /// <summary>Windows 文件名保留字符 —— 同时挡掉 <c>:</c>(盘符 / ADS)。</summary>
-    private static readonly char[] ReservedFileNameChars = { ':', '*', '?', '"', '<', '>', '|' };
-
-    /// <summary>
-    /// 把控制字符描述成可读形式(不直接回显原字符)—— 避免把不可见字符塞进 JSON。
-    /// </summary>
-    private static string DescribeControlChar(string value)
-    {
-        foreach (var ch in value)
-        {
-            if (char.IsControl(ch))
-            {
-                return $"U+{(int)ch:X4}";
-            }
-        }
-
-        return "(不可见字符)";
-    }
+        => McpNodeIdValidator.Require(nodeId);
 
     /// <summary>
     /// 校验 repoUrl —— 空串 / 空白算「没给参数」(INVALID_ARGUMENT)。

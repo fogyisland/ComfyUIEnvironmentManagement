@@ -63,6 +63,19 @@ public sealed class McpConfirmStore
     private readonly TimeSpan _ttl;
     private readonly TimeProvider _timeProvider;
 
+    /// <summary>
+    /// 票据有效期 —— 只读。
+    ///
+    /// <para><b>为什么要暴露它</b>(T9 review Minor #6):
+    /// preview 的返回体里有一项 <c>expires_in_seconds</c> —— 那是<b>给 AI 看的</b>:
+    /// AI 据此决定「还来不来得及让用户点确认」。若它写的是常量
+    /// <see cref="DefaultTtl"/>(5 分钟),而实际注入的 store 用的是别的 TTL
+    /// (比如测试里为了加速而给的 30 秒,或将来做成可配置项),
+    /// AI 看到的期限就是<b>假的</b> ⇒ 可能让用户慢慢确认,回来发现票已过期。
+    /// ⇒ 一律读<b>实例自己的</b> TTL。</para>
+    /// </summary>
+    public TimeSpan Ttl => _ttl;
+
     /// <summary>创建票据存储。</summary>
     /// <param name="ttl">
     /// 票据有效期。<b>null ⇒ <see cref="DefaultTtl"/>(5 分钟)</b>。

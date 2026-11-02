@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -144,27 +145,65 @@ public class GitRunner
         {
             await process.WaitForExitAsync(linkedCts.Token);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException cancelEx)
         {
             TryKill(process);
-            if (onStderrLine is not null) { try { process.CancelErrorRead(); } catch { } }
+            if (onStderrLine is not null)
+            {
+                try
+                {
+                    process.CancelErrorRead();
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+                {
+                    // 取消 stderr 读取失败**不改变**「操作被取消」这个结论 ——
+                    // 但原因不能悄悄丢:挂到即将抛出的异常上,上层日志看得见。
+                    cancelEx.Data["GitRunner.CancelErrorRead"] = ex.Message;
+                }
+            }
+
             throw;
         }
 
         // streaming 模式: flush stderr reader
+        //
+        // 🔴 不许空 catch(CLAUDE.md「拒绝静默失败」):
+        // `WaitForExit()` 抛异常说明进程已被释放 / 没有关联进程 ——
+        // 那时 stderr 的尾巴可能没被 flush 完,但 git 的 exit code 与 stdout 仍然有效
+        // ⇒ 不该让整个调用失败,也不该假装什么都没发生 ⇒ 原因落进 stderr。
+        var stderrFlushError = string.Empty;
         if (onStderrLine is not null)
         {
-            try { process.WaitForExit(); } catch { } // flush BeginErrorReadLine buffer
+            try
+            {
+                process.WaitForExit();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or SystemException)
+            {
+                stderrFlushError =
+                    $"[gitrunner] flush stderr 失败(进程可能已被释放): {ex.Message}{Environment.NewLine}";
+            }
         }
 
-        // 🔴 stdout 已在 WaitForExitAsync 之前启动读取 ⇒ 这里只是等它读完。
-        // 仍包 try/catch:进程被 kill 时管道可能异常结束,不该让整个 tool 挂掉。
-        var stdout = "";
-        try { stdout = await stdoutT; } catch { }
-
-        var stderr = onStderrLine is null
+        // ⚠️ 顺序要紧:stderr 必须在 flush **之后**才算 ——
+        // 否则 `capturedStderr` 会少掉最后几行。
+        var stderr = stderrFlushError + (onStderrLine is null
             ? await ((Task<string>)stderrT)
-            : capturedStderr.ToString();
+            : capturedStderr.ToString());
+
+        // 🔴 stdout 已在 WaitForExitAsync 之前启动读取 ⇒ 这里只是等它读完。
+        // 仍包 try/catch:进程被 kill 时管道可能异常结束,不该让整个 tool 挂掉 ——
+        // 但原因同样要留下来,不能静默吞掉。
+        var stdout = "";
+        try
+        {
+            stdout = await stdoutT;
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            stderr += $"[gitrunner] 读取 stdout 失败: {ex.Message}{Environment.NewLine}";
+        }
+
         return new GitResult(process.ExitCode, stdout, stderr);
     }
 

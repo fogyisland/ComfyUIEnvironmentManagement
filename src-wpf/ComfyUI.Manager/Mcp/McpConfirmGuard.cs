@@ -20,6 +20,11 @@ namespace ComfyUI.Manager.Mcp;
 /// execute 一直报 CONFIRM_INVALID」),而且这种偏差<b>极难排查</b>。
 /// ⇒ targetId 的算法<b>只写一次</b>,就放在这里,两边都调。</para>
 ///
+/// <para><b>🔴 绑定范围 = 「用户批准的那件事」的全部决定性参数</b>
+/// (T9 review Important #1):票据绑什么,用户批准的就是什么。
+/// ⇒ 节点回滚除了 (env, node) 还必须绑 <b>sha</b> —— 否则 AI 能拿「批准回滚到 X」
+/// 的票去执行「回滚到 Y」,而 Y 从未被用户看过。</para>
+///
 /// <para><b>🔴 票据绑定的是「工具名 + 目标 id」</b> ⇒ 票据<b>不能跨工具串用</b>:
 /// 用 <c>env_delete_preview</c> 的票去调 <c>node_uninstall</c> 会失败
 /// (spec §7.4 陷阱 #2)。这正是我们要的:「我要删的是整个环境」这件事
@@ -85,6 +90,38 @@ public static class McpConfirmGuard
     }
 
     /// <summary>
+    /// 节点回滚级目标 id —— <c>envId + 0x1F + nodeId + 0x1F + sha</c>。
+    ///
+    /// <para><b>🔴 为什么回滚必须多绑一个 sha</b>(T9 review Important #1):
+    /// <c>git reset --hard <sha></c> 的决定性参数是 <b>(env, node, sha)</b>。
+    /// 节点回滚的 preview 会把 <c>target_sha</c> 念给用户,用户点头批准的是
+    /// 「<b>回滚到 X</b>」这件事。
+    /// ⇒ 若票据只绑 (env, node),AI 就能拿**同一张票**把 sha 换成 **Y** 一样通过校验,
+    /// 执行 <c>git reset --hard Y</c> —— 而 **Y 从未被用户看过**。
+    /// ⇒ 这违反了整个特性的核心前提:「confirmToken 让用户批准的就是被执行的那一件事」。
+    ///
+    /// <para>⚠️ <b>规范化规则只做 trim,不改大小写</b> —— git 的 commit id 十六进制
+    /// 大小写不敏感,但 <b>tag 名大小写敏感</b>(<c>v1.0</c> ≠ <c>V1.0</c>)⇒
+    /// 统一改小写会把「回滚到 tag <c>V1.0</c>」误认成「回滚到 tag <c>v1.0</c>」。
+    /// ⇒ 只 trim,大小写原样保留,两边用**同一个函数**做规范化即可保证一致。</para>
+    /// </summary>
+    /// <param name="envId">环境 id。</param>
+    /// <param name="nodeId">节点 id。</param>
+    /// <param name="sha">要回滚到的提交 id 或 tag。</param>
+    /// <returns>目标 id。</returns>
+    /// <exception cref="ArgumentException">三者之一为 null / 空白。</exception>
+    public static string NodeRollbackTargetId(string envId, string nodeId, string sha)
+    {
+        if (string.IsNullOrWhiteSpace(sha))
+        {
+            throw new ArgumentException("sha 不能为空", nameof(sha));
+        }
+
+        // NodeTargetId 内部已校验 envId / nodeId 并做 trim ⇒ 直接复用,保证「只写一次」。
+        return NodeTargetId(envId, nodeId) + TargetSeparator + sha.Trim();
+    }
+
+    /// <summary>
     /// 批量更新目标 id —— 由 job 列表规范化后拼出。
     ///
     /// <para><b>🔴 必须是「规范化」的</b>:AI 调用 preview 与 execute 时
@@ -94,8 +131,14 @@ public static class McpConfirmGuard
     /// CONFIRM_INVALID,而 AI 完全不知道为什么。
     /// ⇒ 这里<b>先排序</b>再拼 ⇒ 同内容不同顺序得到同一个 targetId。</para>
     ///
-    /// <para>排序键用 <c>(envId, targetKind, nodeId)</c> 的字典序 ——
+    /// <para>排序键 = <c>envId + 分隔符 + targetKind + 分隔符 + nodeId</c>
+    /// 拼成<b>整串</b>后的字典序(<c>StringComparer.Ordinal</c>)——
     /// 顺序稳定且与输入顺序无关。</para>
+    ///
+    /// <para>⚠️ <b>排的是「拼好的整串」,不是「三元组」</b>(T9 review Minor #7):
+    /// 两者在绝大多数情况下结论一致(分隔符 0x1F 比任何可见字符都小,起终止符作用),
+    /// 但严格来说不是同一件事 ⇒ 实现与文档统一按「整串」表述,避免后来者
+    /// 按「三元组」去理解或改写这段代码。</para>
     /// </summary>
     /// <param name="jobs">
     /// job 列表。<b>必须非空</b> —— 空列表没有「目标」可言,

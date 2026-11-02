@@ -139,8 +139,11 @@ public sealed class McpToolRegistryTests
     /// <item><description>execute tool 的<b>其它</b>参数(id / jobs 等)仍是必填
     /// —— 否则 AI 可以不带目标就调执行 tool。</description></item>
     /// <item><description><c>bulk_update</c> 的 <c>jobs</c> 是数组,其 item 的属性名
-    /// 必须是 <c>env_id</c> / <c>target_kind</c> / <c>node_id</c>
-    /// —— 与 description 里点名的字段一致,AI 才知道该填什么。</description></item>
+    /// 必须是 <c>envId</c> / <c>targetKind</c> / <c>nodeId</c>
+    /// —— 与 description 里点名的字段一致,AI 才知道该填什么。
+    /// ⚠️ <b>是 camelCase,不是 snake_case</b>:MCP SDK 2.3.0 生成 schema 与绑定入参
+    /// 用的是它自己的 serializer options,<c>[JsonPropertyName]</c> 只影响<b>输出</b>
+    /// ⇒ 填 snake_case 会<b>静默绑不上</b>(字段全 null,不报错)。</description></item>
     /// </list>
     /// </summary>
     [Fact]

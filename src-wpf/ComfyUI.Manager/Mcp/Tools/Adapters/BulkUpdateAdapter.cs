@@ -18,7 +18,8 @@ namespace ComfyUI.Manager.Mcp.Tools.Adapters;
 /// 本类只做一件事:<b>把 DTO 形状的 job 列表转成服务层的元组列表</b>并转调。</para>
 ///
 /// <para><b>🔴 字符串 → 枚举的映射在这里做</b>(Ruling 89):
-/// 对外契约是 <c>target_kind</c> 的小写字符串,服务层要的是
+/// 对外契约是 <c>targetKind</c> 字段上的<b>小写字符串</b>(comfyui / node …),
+/// 服务层要的是
 /// <see cref="BulkUpdateTargetKind"/> 枚举 ⇒ 转换点<b>只此一处</b>,
 /// 避免每个 tool 各写一份映射表。</para>
 /// </summary>

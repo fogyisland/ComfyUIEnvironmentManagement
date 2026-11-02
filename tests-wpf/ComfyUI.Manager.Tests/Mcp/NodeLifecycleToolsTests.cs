@@ -244,16 +244,21 @@ public sealed class NodeLifecycleToolsTests : IDisposable
 
     /// <summary>
     /// 造一张<b>有效的</b> rollback 票据 —— 与 <c>DestructiveTools.NodeRollbackPreviewAsync</c>
-    /// 用<b>同一个</b>目标 id 算法(通过 <c>McpConfirmGuard.NodeTargetId</c>)。
+    /// 用<b>同一个</b>目标 id 算法(通过 <c>McpConfirmGuard.NodeRollbackTargetId</c>)。
+    ///
+    /// <para>🔴 sha <b>必须</b>进目标 id(T9 review Important #1):
+    /// 票据绑的是「用户批准的那件事」—— 「回滚到哪个提交」是决定性参数。
+    /// ⇒ 这里必须传<b>与执行时完全相同</b>的 sha,否则票据对不上。</para>
     /// </summary>
     /// <param name="store">票据存储。</param>
     /// <param name="envId">环境 id。</param>
     /// <param name="nodeId">节点 id。</param>
+    /// <param name="sha">要回滚到的提交 id 或 tag(必须与执行时一致)。</param>
     /// <returns>可直接传给 <c>NodeRollbackAsync</c> 的票据。</returns>
-    private static string IssueRollbackToken(McpConfirmStore store, string envId, string nodeId)
+    private static string IssueRollbackToken(McpConfirmStore store, string envId, string nodeId, string sha)
         => store.Issue(
             NodeLifecycleTools.NodeRollbackToolName,
-            McpConfirmGuard.NodeTargetId(envId, nodeId));
+            McpConfirmGuard.NodeRollbackTargetId(envId, nodeId, sha));
 
     // —— 断言 / 解析辅助 ————————————————————————————————————————
 
@@ -760,7 +765,7 @@ public sealed class NodeLifecycleToolsTests : IDisposable
             store);
 
         var json = await tool.NodeRollbackAsync(
-            "env-1", "my-node", "deadbeef", IssueRollbackToken(store, "env-1", "my-node"));
+            "env-1", "my-node", "deadbeef", IssueRollbackToken(store, "env-1", "my-node", "deadbeef"));
 
         var root = AssertSuccess(json);
         Assert.True(root.TryGetProperty("success", out var success), $"JSON 里没有 success 字段:{json}");
@@ -786,7 +791,7 @@ public sealed class NodeLifecycleToolsTests : IDisposable
             store);
 
         var json = await tool.NodeRollbackAsync(
-            "env-1", "my-node", "   ", IssueRollbackToken(store, "env-1", "my-node"));
+            "env-1", "my-node", "   ", IssueRollbackToken(store, "env-1", "my-node", "deadbeef"));
 
         Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
         Assert.Equal(0, ops.RollbackCallCount);
@@ -841,7 +846,7 @@ public sealed class NodeLifecycleToolsTests : IDisposable
             store);
 
         var json = await tool.NodeRollbackAsync(
-            "env-missing", "my-node", "deadbeef", IssueRollbackToken(store, "env-missing", "my-node"));
+            "env-missing", "my-node", "deadbeef", IssueRollbackToken(store, "env-missing", "my-node", "deadbeef"));
 
         Assert.Equal(McpErrorMapper.EnvNotFound, ReadErrorCode(json));
         Assert.Equal(0, ops.RollbackCallCount);
@@ -859,7 +864,7 @@ public sealed class NodeLifecycleToolsTests : IDisposable
             store);
 
         var json = await tool.NodeRollbackAsync(
-            "env-1", "missing-node", "deadbeef", IssueRollbackToken(store, "env-1", "missing-node"));
+            "env-1", "missing-node", "deadbeef", IssueRollbackToken(store, "env-1", "missing-node", "deadbeef"));
 
         Assert.Equal(McpErrorMapper.NodeNotFound, ReadErrorCode(json));
         Assert.Equal(0, ops.RollbackCallCount);
@@ -906,7 +911,7 @@ public sealed class NodeLifecycleToolsTests : IDisposable
             store);
 
         var json = await tool.NodeRollbackAsync(
-            "env-1", "my-node", "deadbeef", IssueRollbackToken(store, "env-1", "my-node"));
+            "env-1", "my-node", "deadbeef", IssueRollbackToken(store, "env-1", "my-node", "deadbeef"));
 
         Assert.Equal(McpErrorMapper.GitFailed, ReadErrorCode(json));
         Assert.Contains("退出码 128", ReadErrorMessage(json), StringComparison.Ordinal);
@@ -968,7 +973,7 @@ public sealed class NodeLifecycleToolsTests : IDisposable
             ops,
             store);
 
-        var token = IssueRollbackToken(store, "env-1", "my-node");
+        var token = IssueRollbackToken(store, "env-1", "my-node", "deadbeef");
 
         var first = await tool.NodeRollbackAsync("env-1", "my-node", "deadbeef", token);
         AssertSuccess(first);
@@ -999,7 +1004,7 @@ public sealed class NodeLifecycleToolsTests : IDisposable
             store);
 
         // 票是给 env-1 的,却拿去回滚 env-2 的节点。
-        var token = IssueRollbackToken(store, "env-1", "my-node");
+        var token = IssueRollbackToken(store, "env-1", "my-node", "deadbeef");
 
         var json = await tool.NodeRollbackAsync("env-2", "my-node", "deadbeef", token);
 
@@ -1039,7 +1044,7 @@ public sealed class NodeLifecycleToolsTests : IDisposable
             await tool.NodeInstallAsync("env-1", "my-node", "https://example.invalid/repo.git"),
             await tool.NodeUpgradeAsync("env-1", "my-node"),
             await tool.NodeRollbackAsync(
-                "env-1", "my-node", "deadbeef", IssueRollbackToken(store, "env-1", "my-node")),
+                "env-1", "my-node", "deadbeef", IssueRollbackToken(store, "env-1", "my-node", "deadbeef")),
         };
 
         var promised = new[] { "success", "operation", "env_id", "node_id", "version" };

@@ -431,7 +431,7 @@ public sealed class DestructiveToolsTests : IDisposable
         Assert.True(root.GetProperty("success").GetBoolean());
         Assert.Equal("env_delete", root.GetProperty("operation").GetString());
         Assert.Equal("env-1", root.GetProperty("env_id").GetString());
-        Assert.Equal(@"D:\envs\Alpha", root.GetProperty("target").GetString());
+        Assert.Equal(@"D:\envs\Alpha", root.GetProperty("deleted_root_path").GetString());
 
         Assert.Equal(1, harness.EnvDeleter.DeleteCallCount);
         Assert.Equal("env-1", harness.EnvDeleter.LastEnvId);
@@ -606,8 +606,8 @@ public sealed class DestructiveToolsTests : IDisposable
         Assert.True(root.GetProperty("success").GetBoolean());
         Assert.Equal("node_uninstall", root.GetProperty("operation").GetString());
         Assert.Equal("env-1", root.GetProperty("env_id").GetString());
-        // 目标(节点 id)放在 target 字段里 —— 与 env_delete 共用同一个 outcome 形状。
-        Assert.Equal("my-node", root.GetProperty("target").GetString());
+        // 节点 id 放在自己的语义字段 node_id 里 —— 不与 env_delete 共用多义的 target。
+        Assert.Equal("my-node", root.GetProperty("node_id").GetString());
 
         Assert.Equal(1, harness.Ops.UninstallCallCount);
         Assert.Equal("my-node", harness.Ops.LastUninstallNodeId);
@@ -967,7 +967,179 @@ public sealed class DestructiveToolsTests : IDisposable
         Assert.Equal(1, harness.Ops.RollbackCallCount);
     }
 
+    /// <summary>
+    /// 🔴 T9 review Important #1:<b>sha 必须进票据</b>。
+    ///
+    /// <para>用户在 preview 里批准的是「<b>回滚到 deadbeef</b>」这件事 ——
+    /// preview 的摘要里明确念出了 <c>target_sha = deadbeef</c>。
+    /// 若票据只绑 (env, node),AI 就能拿<b>同一张票</b>把 sha 换成
+    /// <b>cafebabe</b> 一样通过校验,执行 <c>git reset --hard cafebabe</c> ——
+    /// 而 <b>cafebabe 从未被用户看过</b> ⇒ 整个「二次确认」形同虚设。</para>
+    ///
+    /// <para>断言两条:① 错误码是 CONFIRM_INVALID;
+    /// ② <b>服务层调用次数 == 0</b>(证明不是「执行了但报错」而是「根本没执行」)。</para>
+    /// </summary>
+    [Fact]
+    public async Task NodeRollbackPreview_TokenForDifferentSha_IsRejected_AndDoesNotRollback()
+    {
+        var harness = MakeHarness(MakeEnv("env-1", "Alpha"));
+        harness.NodeRepo.Upsert(MakeNode("env-1", "my-node"));
+
+        // 用户批准的是「回滚到 deadbeef」。
+        var previewJson = await harness.Tool.NodeRollbackPreviewAsync("env-1", "my-node", "deadbeef");
+        var token = ReadConfirmToken(previewJson);
+
+        var rollbackTool = new NodeLifecycleTools(
+            harness.EnvRepo, harness.NodeRepo, harness.Ops, harness.Store);
+
+        // AI 拿同一张票换一个 sha 执行 —— 必须被拒,且绝不能真的回滚。
+        var json = await rollbackTool.NodeRollbackAsync("env-1", "my-node", "cafebabe", token);
+
+        Assert.Equal(McpErrorMapper.ConfirmInvalid, ReadErrorCode(json));
+        Assert.Equal(0, harness.Ops.RollbackCallCount);
+    }
+
+    /// <summary>
+    /// 🔴 T9 review Important #3:<b>preview 与 execute 的 nodeId 校验必须一致</b>。
+    ///
+    /// <para>以前 <c>DestructiveTools.RequireNodeId</c> 只做「trim + 判空」,
+    /// <c>NodeLifecycleTools.RequireNodeId</c> 却有完整白名单 ⇒
+    /// preview 会给 <c>..</c> 签一张票,execute 却报 INVALID_ARGUMENT ——
+    /// AI 拿到的是一个自相矛盾的结果(「票无效」的真实原因其实是「id 不合法」),
+    /// 永远无法据此恢复。</para>
+    ///
+    /// <para>⇒ 现在两边共用 <c>McpNodeIdValidator</c> ⇒ preview 阶段就应当拒掉。</para>
+    /// </summary>
+    [Theory]
+    [InlineData("..")]
+    [InlineData("../escape")]
+    [InlineData("a/b")]
+    [InlineData(".hidden")]
+    [InlineData("")]
+    public async Task NodeRollbackPreview_IllegalNodeId_ReturnsInvalidArgument_AndIssuesNoTicket(
+        string nodeId)
+    {
+        var harness = MakeHarness(MakeEnv("env-1", "Alpha"));
+        harness.NodeRepo.Upsert(MakeNode("env-1", "my-node"));
+
+        var json = await harness.Tool.NodeRollbackPreviewAsync("env-1", nodeId, "deadbeef");
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
+    }
+
+    /// <summary>
+    /// 🔴 T9 review Important #3 的另一半:<b>execute 侧也必须用同一份白名单</b> ——
+    /// 不许因为两边校验不一致而让 preview 签出「永远用不了的票」。
+    /// </summary>
+    [Fact]
+    public async Task NodeUninstallPreview_IllegalNodeId_ReturnsInvalidArgument_AndIssuesNoTicket()
+    {
+        var harness = MakeHarness(MakeEnv("env-1", "Alpha"));
+        harness.NodeRepo.Upsert(MakeNode("env-1", "my-node"));
+
+        var json = await harness.Tool.NodeUninstallPreviewAsync("env-1", "..");
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
+    }
+
     // —— description 契约 ————————————————————————————————————————
+
+    /// <summary>
+    /// 🔴 T9 review Important #2:<b>description 里点名的字段必须真的存在</b>。
+    ///
+    /// <para>description 是 AI 唯一的「字段名说明书」—— AI 照它点名的字段取值。
+    /// 若实现里的字段名与 description 不一致(例如 description 写 <c>deleted_root_path</c>,
+    /// 实现却只给 <c>target</c>),AI 会拿到 null 却完全不知道为什么
+    /// ⇒ 这条测试<b>直接从 description 里把字段名解析出来</b>再逐个核对,
+    /// 以后谁改了 description 或改了 record 而忘了改另一边,立刻红。</para>
+    /// </summary>
+    [Fact]
+    public async Task EnvDeleteAsync_ResponseContainsEveryFieldNamedInItsDescription()
+    {
+        var harness = MakeHarness(MakeEnv("env-1", "Alpha"));
+        var token = ReadConfirmToken(await harness.Tool.EnvDeletePreviewAsync("env-1"));
+
+        var json = await harness.Tool.EnvDeleteAsync("env-1", token);
+        var root = AssertSuccess(json);
+
+        foreach (var field in ParseNamedFields(DestructiveTools.EnvDeleteToolDescription))
+        {
+            Assert.True(
+                root.TryGetProperty(field, out _),
+                $"env_delete 返回体缺字段 '{field}' —— description 承诺过它。返回体:{json}");
+        }
+    }
+
+    /// <summary>与上面同一条契约,针对 <c>node_uninstall</c>。</summary>
+    [Fact]
+    public async Task NodeUninstallAsync_ResponseContainsEveryFieldNamedInItsDescription()
+    {
+        var harness = MakeHarness(MakeEnv("env-1", "Alpha"));
+        harness.NodeRepo.Upsert(MakeNode("env-1", "my-node"));
+        var token = ReadConfirmToken(await harness.Tool.NodeUninstallPreviewAsync("env-1", "my-node"));
+
+        var json = await harness.Tool.NodeUninstallAsync("env-1", "my-node", token);
+        var root = AssertSuccess(json);
+
+        foreach (var field in ParseNamedFields(DestructiveTools.NodeUninstallToolDescription))
+        {
+            Assert.True(
+                root.TryGetProperty(field, out _),
+                $"node_uninstall 返回体缺字段 '{field}' —— description 承诺过它。返回体:{json}");
+        }
+    }
+
+    /// <summary>与上面同一条契约,针对 <c>bulk_update</c>。</summary>
+    [Fact]
+    public async Task BulkUpdateAsync_ResponseContainsEveryFieldNamedInItsDescription()
+    {
+        var harness = MakeHarness(MakeEnv("env-1", "Alpha"));
+        var jobs = new[]
+        {
+            new BulkUpdateJob("env-1", "comfyui", null),
+        };
+        var token = ReadConfirmToken(await harness.Tool.BulkUpdatePreviewAsync(jobs));
+
+        var json = await harness.Tool.BulkUpdateAsync(jobs, token);
+        var root = AssertSuccess(json);
+
+        foreach (var field in ParseNamedFields(DestructiveTools.BulkUpdateToolDescription))
+        {
+            Assert.True(
+                root.TryGetProperty(field, out _),
+                $"bulk_update 返回体缺字段 '{field}' —— description 承诺过它。返回体:{json}");
+        }
+    }
+
+    /// <summary>
+    /// 从 description 的「含:a、b、c」片段里抽出字段名。
+    ///
+    /// <para>格式约定:description 里用「返回 JSON 字符串,含:&lt;字段1&gt;、&lt;字段2&gt;。」这一段
+    /// 点名返回体的字段。括号里的说明(如 <c>deleted_root_path(被删除的环境根路径)</c>)
+    /// 只是给人看的,解析时剥掉。</para>
+    /// </summary>
+    /// <param name="description">tool description。</param>
+    /// <returns>description 里点名的字段名。</returns>
+    private static IReadOnlyList<string> ParseNamedFields(string description)
+    {
+        var start = description.IndexOf("含:", StringComparison.Ordinal);
+        Assert.True(start >= 0, $"description 里找不到「含:」字段清单: {description}");
+        start += 2;
+
+        var end = description.IndexOf('。', start);
+        if (end < 0)
+        {
+            end = description.Length;
+        }
+
+        return description
+            .Substring(start, end - start)
+            .Split('、', StringSplitOptions.RemoveEmptyEntries)
+            .Select(item => item.Split('(')[0].Trim())
+            .Where(item => item.Length > 0)
+            .ToList();
+    }
+
 
     /// <summary>
     /// 每个 description 都必须非空(Ruling 7),且<b>破坏性 tool 必须明写 confirmToken 流程</b>

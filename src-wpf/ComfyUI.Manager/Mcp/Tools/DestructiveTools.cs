@@ -87,7 +87,7 @@ public sealed class DestructiveTools
     public const string EnvDeleteToolDescription =
         "删除一个环境及其根目录(不可逆:会递归删除环境目录,并移除本地记录)。"
         + "参数:envId(必填,环境 id);confirmToken(必填,来自 env_delete_preview)。"
-        + "返回 JSON 字符串,含:success、env_id、deleted_root_path。"
+        + "返回 JSON 字符串,含:success、operation、env_id、deleted_root_path(被删除的环境根路径)。"
         + "confirmToken 缺失时返回 CONFIRM_REQUIRED;无效或已过期时返回 CONFIRM_INVALID;"
         + "环境不存在时返回 ENV_NOT_FOUND;删除失败时返回 ENV_DELETE_FAILED。";
 
@@ -103,7 +103,7 @@ public sealed class DestructiveTools
     public const string NodeUninstallToolDescription =
         "卸载某个环境里的一个自定义节点(不可逆:会递归删除该节点的目录,并移除本地节点记录)。"
         + "参数:envId(必填,环境 id);nodeId(必填,节点 id);confirmToken(必填,来自 node_uninstall_preview)。"
-        + "返回 JSON 字符串,含:success、env_id、node_id、version。"
+        + "返回 JSON 字符串,含:success、operation、env_id、node_id、version。"
         + "confirmToken 缺失时返回 CONFIRM_REQUIRED;无效或已过期时返回 CONFIRM_INVALID;"
         + "环境不存在时返回 ENV_NOT_FOUND;节点不存在时返回 NODE_NOT_FOUND;卸载失败时返回 GIT_FAILED。";
 
@@ -205,7 +205,7 @@ public sealed class DestructiveTools
                     string.IsNullOrWhiteSpace(env.ModelsDirectory) ? null : env.ModelsDirectory),
                 DescribeEnvRisks(env, nodeCount));
 
-            return SerializePreview(summary, _confirmStore.Issue(EnvDeleteToolName, targetId));
+            return SerializePreview(summary, _confirmStore.Issue(EnvDeleteToolName, targetId), _confirmStore.Ttl);
         }, ct);
 
     /// <summary>
@@ -251,7 +251,7 @@ public sealed class DestructiveTools
             await _envDeleter.DeleteAsync(env, ct).ConfigureAwait(false);
 
             return JsonSerializer.Serialize(
-                new DestructiveOutcome(true, EnvDeleteToolName, id, env.RootPath, null),
+                new EnvDeleteOutcome(true, EnvDeleteToolName, id, env.RootPath),
                 McpToolRunner.JsonOpts);
         }, ct);
 
@@ -293,7 +293,7 @@ public sealed class DestructiveTools
                     Directory.Exists(scanned.PackagePath)),
                 "卸载会递归删除该节点的目录,并移除本地节点库里的记录 —— 不可撤销。");
 
-            return SerializePreview(summary, _confirmStore.Issue(NodeUninstallToolName, targetId));
+            return SerializePreview(summary, _confirmStore.Issue(NodeUninstallToolName, targetId), _confirmStore.Ttl);
         }, ct);
 
     /// <summary>
@@ -338,7 +338,7 @@ public sealed class DestructiveTools
             }
 
             return JsonSerializer.Serialize(
-                new DestructiveOutcome(true, NodeUninstallToolName, id, node, result.Version),
+                new NodeUninstallOutcome(true, NodeUninstallToolName, id, node, result.Version),
                 McpToolRunner.JsonOpts);
         }, ct);
 
@@ -381,7 +381,7 @@ public sealed class DestructiveTools
                 "批量更新会在每个目标目录里执行 git pull —— 会改动本地仓库内容,"
                 + "目标缺失的项会被跳过(skipped),git 失败的项会记为 failed。");
 
-            return SerializePreview(summary, _confirmStore.Issue(BulkUpdateToolName, targetId));
+            return SerializePreview(summary, _confirmStore.Issue(BulkUpdateToolName, targetId), _confirmStore.Ttl);
         }, ct);
 
     /// <summary>
@@ -464,8 +464,13 @@ public sealed class DestructiveTools
             var scanned = RequireNodeInEnv(node, id);
 
             // 🔴 目标 id 必须与 NodeLifecycleTools.NodeRollbackAsync 算的一致 ——
-            // 两边都调 McpConfirmGuard.NodeTargetId(envId, nodeId)。
-            var targetId = McpConfirmGuard.NodeTargetId(id, node);
+            // 两边都调 McpConfirmGuard.NodeRollbackTargetId(envId, nodeId, sha)。
+            //
+            // 🔴🔴 sha **必须**进 targetId(T9 review Important #1):
+            // preview 把 target_sha 念给用户,用户批准的是「回滚到 X」;
+            // 若票据只绑 (env, node),AI 拿同一张票把 sha 换成 Y 一样能过校验
+            // ⇒ 执行的是用户**从未看过**的 Y ⇒ 整个「二次确认」的意义就没了。
+            var targetId = McpConfirmGuard.NodeRollbackTargetId(id, node, target);
 
             var summary = new DestructivePreviewSummary(
                 NodeLifecycleTools.NodeRollbackToolName,
@@ -480,7 +485,7 @@ public sealed class DestructiveTools
                     scanned.PackagePath),
                 "回滚会在节点目录里执行 git reset --hard —— 会丢弃该目录里所有未提交的改动,不可撤销。");
 
-            return SerializePreview(summary, _confirmStore.Issue(NodeLifecycleTools.NodeRollbackToolName, targetId));
+            return SerializePreview(summary, _confirmStore.Issue(NodeLifecycleTools.NodeRollbackToolName, targetId), _confirmStore.Ttl);
         }, ct);
 
     // —— 内部实现 ————————————————————————————————————————————————
@@ -497,17 +502,21 @@ public sealed class DestructiveTools
         return id;
     }
 
-    /// <summary>校验 nodeId —— 空串 / 空白算「没给参数」(INVALID_ARGUMENT),不是「没找到」。</summary>
+    /// <summary>
+    /// 校验 nodeId —— 走<b>共享白名单</b>(T9 review Important #3)。
+    ///
+    /// <para><b>🔴 为什么不能在这里只做「trim + 判空」</b>:
+    /// <c>node_rollback_preview</c> / <c>node_uninstall_preview</c> 与
+    /// <c>node_install</c> / <c>node_rollback</c> 走的是<b>同一个参数</b>,
+    /// 但两边的合法性判定一旦不一致,就会出现「preview 给 <c>..</c> 签了票,
+    /// execute 却报 CONFIRM_INVALID」这种自相矛盾的结果 ——
+    /// AI 完全无法据此恢复。
+    /// ⇒ 白名单规则<b>只写一次</b>(<see cref="McpNodeIdValidator"/>),两边共用。</para>
+    /// </summary>
+    /// <param name="nodeId">待校验的节点 id。</param>
+    /// <returns>规范化后的 nodeId。</returns>
     private static string RequireNodeId(string nodeId)
-    {
-        var node = (nodeId ?? string.Empty).Trim();
-        if (node.Length == 0)
-        {
-            throw new ArgumentException("nodeId 不能为空 —— 请提供节点 id", nameof(nodeId));
-        }
-
-        return node;
-    }
+        => McpNodeIdValidator.Require(nodeId);
 
     /// <summary>校验 sha —— 空串 / 空白算「没给参数」(INVALID_ARGUMENT)。</summary>
     private static string RequireSha(string sha)
@@ -551,10 +560,10 @@ public sealed class DestructiveTools
     }
 
     /// <summary>
-    /// 归一化 job 列表 —— 校验 envId / target_kind / node_id 的组合是否合法。
+    /// 归一化 job 列表 —— 校验 envId / targetKind / nodeId 的组合是否合法。
     ///
     /// <para><b>🔴 校验顺序很重要</b>:<c>target_kind = "node"</c> 时
-    /// <b>必须</b>给 <c>node_id</c> —— 服务层若拿到 null,会在那一行
+    /// <b>必须</b>给 <c>nodeId</c> —— 服务层若拿到 null,会在那一行
     /// 直接记 skipped(而不是失败)⇒ AI 看到「更新完成」,实际那个节点
     /// <b>根本没被更新</b> ⇒ 静默的漏做。
     /// ⇒ 在 tool 层就判为 <c>INVALID_ARGUMENT</c>。</para>
@@ -583,13 +592,13 @@ public sealed class DestructiveTools
             var envId = (job.EnvId ?? string.Empty).Trim();
             if (envId.Length == 0)
             {
-                throw new ArgumentException($"jobs[{i}].env_id 不能为空", nameof(jobs));
+                throw new ArgumentException($"jobs[{i}].envId 不能为空", nameof(jobs));
             }
 
             var targetKind = (job.TargetKind ?? string.Empty).Trim().ToLowerInvariant();
             if (targetKind.Length == 0)
             {
-                throw new ArgumentException($"jobs[{i}].target_kind 不能为空", nameof(jobs));
+                throw new ArgumentException($"jobs[{i}].targetKind 不能为空", nameof(jobs));
             }
 
             // 提前用适配器同款的映射校验取值 —— 非法值必须在 preview 阶段就暴露,
@@ -600,14 +609,14 @@ public sealed class DestructiveTools
             if (targetKind == "node" && nodeId is null)
             {
                 throw new ArgumentException(
-                    $"jobs[{i}].node_id 不能为空 —— target_kind 为 node 时必须指定节点 id",
+                    $"jobs[{i}].nodeId 不能为空 —— targetKind 为 node 时必须指定节点 id",
                     nameof(jobs));
             }
 
             if (targetKind != "node" && nodeId is not null)
             {
                 throw new ArgumentException(
-                    $"jobs[{i}].node_id 只在 target_kind 为 node 时才有意义 —— 当前 target_kind='{targetKind}'",
+                    $"jobs[{i}].nodeId 只在 targetKind 为 node 时才有意义 —— 当前 targetKind='{targetKind}'",
                     nameof(jobs));
             }
 
@@ -644,12 +653,15 @@ public sealed class DestructiveTools
     }
 
     /// <summary>把 preview 摘要序列化成对外 JSON(含票据)。</summary>
-    private static string SerializePreview(DestructivePreviewSummary summary, string confirmToken)
+    /// <param name="summary">预览摘要。</param>
+    /// <param name="confirmToken">刚签发的票据。</param>
+    /// <param name="ttl">票据有效期 —— <b>读 store 实例的真实 TTL</b>,不写死常量。</param>
+    private static string SerializePreview(DestructivePreviewSummary summary, string confirmToken, TimeSpan ttl)
         => JsonSerializer.Serialize(
             new DestructivePreviewEnvelope(
                 summary,
                 confirmToken,
-                (int)McpConfirmStore.DefaultTtl.TotalSeconds,
+                (int)ttl.TotalSeconds,
                 summary.Tool switch
                 {
                     EnvDeleteToolName => "调用 env_delete(envId, confirmToken) 执行删除",
@@ -759,18 +771,42 @@ public sealed record NodeRollbackPreviewDetail(
     [property: JsonPropertyName("package_path")] string PackagePath);
 
 /// <summary>
-/// v1.0.0.x (2026-11-02) T9:破坏性操作<b>执行成功</b>时的对外 JSON 形状。
+/// v1.0.0.x (2026-11-02) T9 fix:<c>env_delete</c> 执行成功时的对外 JSON 形状。
+///
+/// <para><b>🔴 为什么要拆成两个 record</b>(T9 review Important #2):
+/// 之前 <c>env_delete</c> 与 <c>node_uninstall</c> 共用一个 outcome record,
+/// 里面的 <c>target</c> 字段<b>在两个 tool 里含义完全不同</b>
+/// (<c>env_delete</c> 是「被递归删除的根路径」,<c>node_uninstall</c> 是「节点 id」),
+/// 而两个 tool 的 description 又分别写着 <c>deleted_root_path</c> / <c>node_id</c>
+/// ⇒ <b>描述与实现对不上</b>:AI 照 description 去取 <c>deleted_root_path</c>,
+/// 拿到的却是 <c>target</c>(或者反过来取不到)。
+/// ⇒ 拆成两个<b>语义各自明确</b>的 record,让 description 与实现<b>一字不差</b>。</para>
 /// </summary>
 /// <param name="Success">恒为 true(失败会走错误 envelope)。</param>
 /// <param name="Operation">操作名。</param>
 /// <param name="EnvId">环境 id。</param>
-/// <param name="Target">被操作的目标(env 根路径 / 节点 id)。</param>
-/// <param name="Version">操作后的版本(拿不到时为 null)。</param>
-public sealed record DestructiveOutcome(
+/// <param name="DeletedRootPath">被递归删除的环境根路径。</param>
+public sealed record EnvDeleteOutcome(
     [property: JsonPropertyName("success")] bool Success,
     [property: JsonPropertyName("operation")] string Operation,
     [property: JsonPropertyName("env_id")] string EnvId,
-    [property: JsonPropertyName("target")] string? Target,
+    [property: JsonPropertyName("deleted_root_path")] string DeletedRootPath);
+
+/// <summary>
+/// v1.0.0.x (2026-11-02) T9 fix:<c>node_uninstall</c> 执行成功时的对外 JSON 形状。
+///
+/// <para>与 <see cref="EnvDeleteOutcome"/> 分开的原因见那里的说明(Important #2)。</para>
+/// </summary>
+/// <param name="Success">恒为 true(失败会走错误 envelope)。</param>
+/// <param name="Operation">操作名。</param>
+/// <param name="EnvId">环境 id。</param>
+/// <param name="NodeId">被卸载的节点 id。</param>
+/// <param name="Version">卸载后节点库里的版本(拿不到时为 null)。</param>
+public sealed record NodeUninstallOutcome(
+    [property: JsonPropertyName("success")] bool Success,
+    [property: JsonPropertyName("operation")] string Operation,
+    [property: JsonPropertyName("env_id")] string EnvId,
+    [property: JsonPropertyName("node_id")] string NodeId,
     [property: JsonPropertyName("version")] string? Version);
 
 /// <summary>
