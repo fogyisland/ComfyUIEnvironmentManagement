@@ -17,6 +17,7 @@ using ComfyUI.Manager.Services;
 using ComfyUI.Manager.Services.ModelSources;
 using ComfyUI.Manager.ViewModels;
 using ComfyUI.Manager.Tests.Fakes;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using Environment = ComfyUI.Manager.Models.Environment;
@@ -307,6 +308,65 @@ public sealed class McpLifecycleTests : IDisposable
 
         Assert.NotNull(instance);
         Assert.IsAssignableFrom(toolType, instance);
+    }
+
+    // —— Ruling 32:启动期依赖自检 ————————————————————————————————————
+    // DI 是惰性解析的 ⇒ 漏注册只有等 AI 首次调那个 tool 才炸。
+    // 自检把这件事提前到「启动就报」。
+
+    [Fact]
+    public void StartupSelfCheck_FindsNoMissingDependency()
+    {
+        var services = new ServiceCollection();
+        McpServiceRegistration.Register(services, _app);
+
+        Assert.Empty(McpServiceRegistration.FindMissingToolDependencies(services));
+    }
+
+    [Fact]
+    public void StartupSelfCheck_CoversEveryToolClass()
+    {
+        // ⚠️ 防「UnderlyingMethod 取不到 ⇒ 自检静默跳过一切」的假绿 ——
+        // 必须确认自检**真的**看得见每个 tool 类。
+        var toolTypes = McpToolRegistry.CreateAll()
+            .Select(t =>
+            {
+                var property = t.GetType().GetProperty(
+                    "AIFunction",
+                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                var aiFunction = property?.GetValue(t) as AIFunction;
+                return aiFunction?.UnderlyingMethod?.DeclaringType;
+            })
+            .Where(t => t is not null)
+            .Distinct()
+            .ToList();
+
+        var expected = new[]
+        {
+            typeof(SystemTools), typeof(MarketTools), typeof(EnvTools), typeof(NodeTools),
+            typeof(EnvLifecycleTools), typeof(NodeLifecycleTools), typeof(DestructiveTools),
+            typeof(DependencyTools), typeof(DownloadTools), typeof(SettingsTools),
+        };
+
+        foreach (var toolType in expected)
+        {
+            Assert.Contains(toolType, toolTypes);
+        }
+    }
+
+    [Fact]
+    public void StartupSelfCheck_DetectsAMissingRegistration()
+    {
+        var services = new ServiceCollection();
+        McpServiceRegistration.Register(services, _app);
+
+        // 模拟「漏注册 IEnvLauncher」(历史上有过 T5/T9 的端口登记遗漏)。
+        var descriptor = services.Last(d => d.ServiceType == typeof(IEnvLauncher));
+        services.Remove(descriptor);
+
+        var missing = McpServiceRegistration.FindMissingToolDependencies(services);
+
+        Assert.Contains(missing, m => m.Contains("EnvLifecycleTools") && m.Contains("IEnvLauncher"));
     }
 
     // —— Ruling 12:Settings 实例不能分叉 ————————————————————————————

@@ -758,6 +758,10 @@ public partial class App : Application
                 // T12 自己持有一份短命 ModelDownloader:app 侧没有 ModelDownloader 单例
                 // (MainViewModel 里有 5 处短命 new)⇒ MCP 侧自己 new。
                 // ⚠️ 只把窄端口 IModelDownloader 注册进容器 ⇒ 容器不会 Dispose 它。
+                // ⚠️ HttpClient 用**独立的 30min timeout**,不用 app 共享那个 `http`
+                //    (它只有 60s timeout —— 见 App.xaml.cs:385 的 BuildHttpClient)。
+                //    大模型下载动辄几 GB ⇒ 60s 必超时。
+                //    ⇒ 与 app 的下载队列走同一个配方(MainViewModel.cs:612 的 downloadAsync)。
                 ModelDownloader = new ModelDownloaderAdapter(
                     new ModelDownloader(
                         new HttpClient { Timeout = TimeSpan.FromMinutes(30) },

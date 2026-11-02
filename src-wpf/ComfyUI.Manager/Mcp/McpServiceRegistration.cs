@@ -1,11 +1,16 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using ComfyUI.Manager.Data;
 using ComfyUI.Manager.Mcp.Tools;
 using ComfyUI.Manager.Mcp.Tools.Adapters;
 using ComfyUI.Manager.Mcp.Tools.Ports;
 using ComfyUI.Manager.Models;
 using ComfyUI.Manager.Services;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol.Server;
 
 namespace ComfyUI.Manager.Mcp;
 
@@ -188,5 +193,135 @@ public static class McpServiceRegistration
         // —— 6. 🔴 confirm store 必须单例(Ruling 87)——
         //    preview 签的票要能被 execute 消费 ⇒ 两者必须拿到同一个 store。
         services.AddSingleton<McpConfirmStore>();
+
+        // —— 7. 🔴 启动期依赖自检(Ruling 32)——
+        //    DI 是**惰性**解析的 ⇒ 漏注册**不会**在启动时报错,
+        //    而是「AI 第一次调那个 tool 时」才炸 —— 对 MCP server 这种
+        //    「故障发生在另一个进程里、用户毫无察觉」的场景是刚需。
+        //    ⇒ 在这里把「漏注册」提前到「启动就报(只 warn,不阻断启动)」。
+        foreach (var missing in FindMissingToolDependencies(services))
+        {
+            app.Logger.Warn(
+                McpServerHost.LogSubsystem,
+                $"MCP 启动自检:tool 的构造依赖未注册(该 tool 首次被调用时会失败):{missing}");
+        }
+    }
+
+    /// <summary>
+    /// 启动期依赖自检 —— 找出「tool 类的构造函数依赖没被注册」的情况。
+    ///
+    /// <para><b>为什么需要</b>(Ruling 32):<c>McpToolFactory.CreateInstance</c> 用
+    /// <c>ctx =&gt; ActivatorUtilities.CreateInstance&lt;TTool&gt;(ctx.Services)</c>
+    /// ⇒ tool 实例是**每次调用时**才从容器造的 ⇒ 漏注册在**启动期完全看不出来**,
+    /// 只有等 AI 真去调那个 tool 时才抛 <c>InvalidOperationException</c>。
+    /// 对 MCP server 那种「用户在 UI 上什么都看不到」的故障场景是刚需。</para>
+    ///
+    /// <para><b>判定规则</b>(刻意保守 —— 只报「肯定缺」的,不报「可能缺」的):
+    /// <list type="number">
+    /// <item><description>tool 类从 <see cref="McpToolRegistry.CreateAll"/> 的
+    /// <c>AIFunction.UnderlyingMethod.DeclaringType</c> 反推 ⇒ <b>不需要</b>维护
+    /// 一份「tool 类清单」⇒ 以后加了新 tool 类不会漏检。</description></item>
+    /// <item><description>构造函数参数<b>有默认值</b> ⇒ 容器取不到时 DI 会回落到默认值
+    /// ⇒ 不算缺失(如 <c>SettingsTools</c> 的 <c>Dispatcher?</c>)。</description></item>
+    /// <item><description>参数类型出现在注册表里 ⇒ 不算缺失。</description></item>
+    /// <item><description>一个类有多个构造函数时,只要<b>存在一个</b>能全部满足的就算 OK
+    /// (与 <c>ActivatorUtilities</c> 的选择逻辑一致)。</description></item>
+    /// </list></para>
+    /// </summary>
+    /// <param name="services">已经完成全部注册的 <see cref="IServiceCollection"/>。</param>
+    /// <returns>缺失依赖的描述列表(空 = 全部可解析)。</returns>
+    public static IReadOnlyList<string> FindMissingToolDependencies(IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        var registered = new HashSet<Type>(services.Select(d => d.ServiceType));
+        var missing = new List<string>();
+
+        foreach (var tool in McpToolRegistry.CreateAll())
+        {
+            var toolType = GetToolType(tool);
+            if (toolType is null)
+            {
+                // 拿不到 target 类型(理论上不会发生)⇒ 跳过,不去误报。
+                continue;
+            }
+
+            var constructors = toolType.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
+            if (constructors.Length == 0)
+            {
+                continue;
+            }
+
+            // 逐个构造函数算「缺哪些」;存在一个完全不缺的 ⇒ 这个类型没问题。
+            var perConstructor = constructors
+                .Select(ctor => FindMissingParameters(ctor, registered))
+                .ToList();
+
+            if (perConstructor.Any(missingParams => missingParams.Count == 0))
+            {
+                continue;
+            }
+
+            // 所有构造函数都缺 ⇒ 报最「轻」的那个(缺的项最少)——
+            // 这样信息量最大、误报最少。
+            var best = perConstructor.OrderBy(m => m.Count).First();
+            foreach (var item in best)
+            {
+                missing.Add($"{toolType.Name}:{item}");
+            }
+        }
+
+        return missing;
+    }
+
+    /// <summary>
+    /// 从一个 tool 描述符反推出它承载的 tool 类。
+    /// <para>⚠️ <c>McpServerTool.ProtocolTool</c> 是**协议层**的 <c>Tool</c> 类型(不含方法信息);
+    /// 方法信息在实现类(SDK 内部)的 <c>AIFunction</c> 属性上,而那个实现类是
+    /// <c>internal</c> ⇒ 只能用反射取。</para>
+    /// </summary>
+    private static Type? GetToolType(McpServerTool tool)
+    {
+        var aiFunction = ExtractAIFunction(tool);
+        return aiFunction?.UnderlyingMethod?.DeclaringType;
+    }
+
+    /// <summary>
+    /// 从 tool 描述符的实现类里反射出 <see cref="AIFunction"/>。
+    /// <para>⚠️ SDK 的实现类(<c>AIFunctionMcpServerTool</c>)是 <c>internal</c> ⇒ 只能反射;
+    /// 万一将来 SDK 改了实现形态 ⇒ 返回 null(自检静默跳过,而不是把 app 启动带崩)。</para>
+    /// </summary>
+    private static AIFunction? ExtractAIFunction(McpServerTool tool)
+    {
+        var property = tool.GetType().GetProperty(
+            "AIFunction",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+
+        return property?.GetValue(tool) as AIFunction;
+    }
+
+    /// <summary>算出某个构造函数里「既没注册、又没有默认值」的参数。</summary>
+    private static IReadOnlyList<string> FindMissingParameters(
+        ConstructorInfo constructor,
+        HashSet<Type> registered)
+    {
+        var missing = new List<string>();
+        foreach (var parameter in constructor.GetParameters())
+        {
+            // 可选参数 ⇒ DI 取不到时回落到默认值 ⇒ 不算缺失。
+            if (parameter.HasDefaultValue)
+            {
+                continue;
+            }
+
+            if (registered.Contains(parameter.ParameterType))
+            {
+                continue;
+            }
+
+            missing.Add($"{parameter.ParameterType.Name} {parameter.Name}");
+        }
+
+        return missing;
     }
 }
