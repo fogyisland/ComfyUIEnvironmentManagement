@@ -7,9 +7,12 @@ using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ComfyUI.Manager.Data;
 using ComfyUI.Manager.Mcp;
+using ComfyUI.Manager.Mcp.Tools;
 using ComfyUI.Manager.Mcp.Tools.Ports;
 using ComfyUI.Manager.Models;
+using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -351,6 +354,163 @@ public sealed class McpToolSchemaProbeTests
         /// <summary>回显收到的 job 列表 —— 让测试能看清 SDK 到底绑上了什么。</summary>
         public string Probe(IReadOnlyList<BulkUpdateJob> jobs)
             => JsonSerializer.Serialize(jobs);
+    }
+
+    /// <summary>
+    /// 🔴🔴 <b>探针第五问(2026-11-02 T10 追加):<c>settings_set</c> 的入参 schema 长什么样?</b>
+    ///
+    /// <para><b>要钉死的问题</b>:<c>settings_set</c> 的入参是
+    /// <c>IReadOnlyList&lt;SettingsPatchItem&gt;</c> —— 一个<b>数组的 DTO</b>。
+    /// 协调者要求<b>必须实证</b>四件事(而不是「按 SDK 惯例猜」):</para>
+    /// <list type="number">
+    /// <item><description>参数在 schema 里是不是 <c>array</c> + <c>items</c>;</description></item>
+    /// <item><description><c>items.properties</c> 里是不是有 <c>key</c> / <c>value</c>;</description></item>
+    /// <item><description>🔴 <c>value</c> 在不在 <c>items.required</c> 里
+    ///   (必须「在」—— 给了 C# 默认值就会被排除出 required ⇒ AI 会以为可以不发
+    ///   <c>value</c>,而实际不传就是无效调用);</description></item>
+    /// <item><description>属性名是不是 camelCase(与 T9 探针结论一致)。</description></item>
+    /// </list>
+    ///
+    /// <para><b>本探针跑的是真实 tool</b>(<see cref="SettingsTools"/>)而不是替身 ——
+    /// 只有真实 tool 的签名才决定 schema。依赖(<c>Settings</c> / <c>SettingsRepository</c>)
+    /// 经 <see cref="McpServerHost"/> 的 <c>configureServices</c> 接缝进 DI 容器。</para>
+    ///
+    /// <para><b>探针结果落盘</b>到 <c>%TEMP%/t10-probe-settings-set-schema.json</c>。</para>
+    /// </summary>
+    [Fact]
+    public async Task Probe_SettingsSet_SchemaShape_IsArrayOfRequiredKeyValueItems()
+    {
+        var port = FreePort();
+        var appSettings = new Settings
+        {
+            ThemeMode = "light",
+            McpToken = "probe-token-value-must-not-leak",
+        };
+        var repository = new ProbeSettingsRepository(appSettings);
+
+        var tools = new List<McpServerTool>
+        {
+            McpToolFactory.CreateInstance<SettingsTools>(
+                nameof(SettingsTools.SettingsSetAsync),
+                SettingsTools.SettingsSetToolName,
+                SettingsTools.SettingsSetToolDescription),
+        };
+
+        await using var host = new McpServerHost(
+            port,
+            "probe-token",
+            null,
+            tools,
+            services =>
+            {
+                services.AddSingleton(appSettings);
+                services.AddSingleton<SettingsRepository>(repository);
+            });
+        await host.StartAsync();
+
+        await using var client = await ConnectAsync(host.BaseUrl, "probe-token");
+
+        // —— ① schema 形状 ——
+        var list = await client.ListToolsAsync();
+        var tool = Assert.Single(list);
+        var schema = tool.JsonSchema;
+        var schemaText = schema.ToString();
+        File.WriteAllText(
+            Path.Combine(Path.GetTempPath(), "t10-probe-settings-set-schema.json"),
+            schemaText);
+
+        // 顶层属性:只有一个 —— patches。
+        var topLevelProperties = ReadPropertyNames(schema);
+        Assert.Contains("patches", topLevelProperties);
+
+        // patches 本身必须是必填(方法签名里没有 C# 默认值)。
+        var topLevelRequired = ReadRequiredNames(schema);
+        Assert.Contains("patches", topLevelRequired);
+
+        // patches 必须是 array + items。
+        // ⚠️ JSON Schema 的 "type" 是**字符串值**("array"),不是数组 —— 别拿 ValueKind 比。
+        var patchesProperty = schema.GetProperty("properties").GetProperty("patches");
+        Assert.Equal("array", patchesProperty.GetProperty("type").GetString());
+        Assert.True(patchesProperty.TryGetProperty("items", out var items));
+
+        // —— ② items.properties 里必须有 key / value ——
+        var itemProperties = items.GetProperty("properties");
+        var itemPropertyNames = new List<string>();
+        foreach (var property in itemProperties.EnumerateObject())
+        {
+            itemPropertyNames.Add(property.Name);
+        }
+
+        Assert.Contains("key", itemPropertyNames);
+        Assert.Contains("value", itemPropertyNames);
+
+        // —— ③ 🔴 value 必须在 items.required 里 ——
+        var itemRequired = new List<string>();
+        if (items.TryGetProperty("required", out var requiredElement)
+            && requiredElement.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in requiredElement.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    itemRequired.Add(item.GetString() ?? string.Empty);
+                }
+            }
+        }
+
+        Assert.Contains("value", itemRequired);
+
+        // —— ④ camelCase(单字属性名 ⇒ 就是小写)——
+        Assert.Contains("key", itemPropertyNames);
+        Assert.Contains("value", itemPropertyNames);
+
+        // —— 端到端:真实调用一次,camelCase 能绑上、且真的改了 app 那份实例 ——
+        var result = await client.CallToolAsync(new CallToolRequestParams
+        {
+            Name = SettingsTools.SettingsSetToolName,
+            Arguments = new Dictionary<string, JsonElement>
+            {
+                ["patches"] = JsonSerializer.SerializeToElement(new[]
+                {
+                    new { key = "theme_mode", value = "dark" },
+                }),
+            },
+        });
+
+        var text = Assert.Single(result.Content.OfType<TextContentBlock>()).Text;
+        using var doc = JsonDocument.Parse(text);
+        Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("dark", appSettings.ThemeMode);
+
+        // 只读字段没被动过(即使 AI 没传它们,还原逻辑也必须保证它们不变)。
+        Assert.Equal("probe-token-value-must-not-leak", appSettings.McpToken);
+
+        // 探针 schema 里绝不能出现凭据字段的**值**。
+        Assert.DoesNotContain("probe-token-value-must-not-leak", schemaText, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 探针用的设置仓库替身 —— <c>Save</c> 只记录不落盘(探针不能污染用户磁盘)。
+    /// </summary>
+    private sealed class ProbeSettingsRepository : SettingsRepository
+    {
+        public ProbeSettingsRepository(Settings backing)
+            : base(Path.Combine(Path.GetTempPath(), "t10-probe-settings.inf"))
+        {
+            Backing = backing;
+        }
+
+        public Settings Backing { get; private set; }
+
+        public int SaveCount { get; private set; }
+
+        public override Settings Load() => Backing;
+
+        public override void Save(Settings s)
+        {
+            SaveCount++;
+            Backing = s;
+        }
     }
 
     /// <summary>从 schema JSON 里读出 <c>properties</c> 的参数名(没有则返回空)。</summary>

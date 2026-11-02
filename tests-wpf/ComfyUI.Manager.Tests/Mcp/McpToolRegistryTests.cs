@@ -16,7 +16,7 @@ namespace ComfyUI.Manager.Tests.Mcp;
 /// <list type="number">
 /// <item><description><see cref="McpToolRegistry.CreateAll"/> 是 tool 清单的<b>单一来源</b> ——
 /// 含健康探针(2)+ 系统状态类(4)+ 市场搜索类(3)+ 环境类(4)+ 节点类(2)+ 环境生命周期类(3)
-/// + 节点生命周期类(3)+ 破坏性类(7)= 28 个;</description></item>
+/// + 节点生命周期类(3)+ 破坏性类(7)+ 依赖/基础环境类(3)+ 下载类(2)+ 设置类(2)= 35 个;</description></item>
 /// <item><description>每个 tool 的 description 非空(AI 判断不了语义 = 功能性缺陷);</description></item>
 /// <item><description>tool 的 JSON schema <b>不泄漏服务对象</b> —— 依赖走构造注入,
 /// AI 看到的参数表只有标量。</description></item>
@@ -26,8 +26,8 @@ namespace ComfyUI.Manager.Tests.Mcp;
 public sealed class McpToolRegistryTests
 {
     /// <summary>
-    /// T4 交付 7 个 + T5 交付 6 个 + T6 交付 3 个 + T7 交付 2 个 + T9 交付 8 个 = 26 个业务 tool 名
-    /// —— 与各 brief 的清单逐一对应。
+    /// T4 交付 7 个 + T5 交付 6 个 + T6 交付 3 个 + T7 交付 2 个 + T9 交付 8 个 + T10 交付 7 个
+    /// = 33 个业务 tool 名 —— 与各 brief 的清单逐一对应。
     /// </summary>
     private static readonly string[] ExpectedToolNames =
     {
@@ -58,6 +58,14 @@ public sealed class McpToolRegistryTests
         DestructiveTools.BulkUpdateToolName,
         DestructiveTools.NodeRollbackPreviewToolName,
         NodeLifecycleTools.NodeRollbackToolName,
+        // —— T10:依赖 / 基础环境(3)+ 下载(2)+ 设置(2)——
+        DependencyTools.RequirementsInstallToolName,
+        DependencyTools.RequirementsUninstallToolName,
+        DependencyTools.BaseEnvInstallToolName,
+        DownloadTools.ModelDownloadToolName,
+        DownloadTools.DownloadsEnqueueToolName,
+        SettingsTools.SettingsGetToolName,
+        SettingsTools.SettingsSetToolName,
     };
 
     [Fact]
@@ -76,7 +84,7 @@ public sealed class McpToolRegistryTests
             Assert.Contains(expected, names);
         }
 
-        Assert.Equal(28, tools.Count);
+        Assert.Equal(35, tools.Count);
     }
 
     /// <summary>

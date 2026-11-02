@@ -30,7 +30,8 @@ public static class McpToolRegistry
     /// </summary>
     /// <returns>
     /// tool 描述符列表:健康探针(2) + 系统状态类(4) + 市场搜索类(3) + 环境类(4) + 节点类(2)
-    /// + 环境生命周期类(3) + 节点生命周期类(3) + 破坏性类(7) = 28 个。
+    /// + 环境生命周期类(3) + 节点生命周期类(3) + 破坏性类(7)
+    /// + 依赖/基础环境类(3) + 下载类(2) + 设置类(2) = 35 个。
     ///
     /// <para><b>注意</b>:节点生命周期类注册 3 个(<c>node_install</c> / <c>node_upgrade</c> /
     /// <c>node_rollback</c>)—— <c>node_rollback</c>(<c>git reset --hard</c>,不可逆)
@@ -197,6 +198,44 @@ public static class McpToolRegistry
             nameof(NodeLifecycleTools.NodeRollbackAsync),
             NodeLifecycleTools.NodeRollbackToolName,
             NodeLifecycleTools.NodeRollbackToolDescription));
+
+        // —— L2 写 tool:依赖 / 基础环境类(3,T10 交付)——
+        tools.Add(McpToolFactory.CreateInstance<DependencyTools>(
+            nameof(DependencyTools.RequirementsInstallAsync),
+            DependencyTools.RequirementsInstallToolName,
+            DependencyTools.RequirementsInstallToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<DependencyTools>(
+            nameof(DependencyTools.RequirementsUninstallAsync),
+            DependencyTools.RequirementsUninstallToolName,
+            DependencyTools.RequirementsUninstallToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<DependencyTools>(
+            nameof(DependencyTools.BaseEnvInstallAsync),
+            DependencyTools.BaseEnvInstallToolName,
+            DependencyTools.BaseEnvInstallToolDescription));
+
+        // —— L2 写 tool:下载类(2,T10 交付)——
+        tools.Add(McpToolFactory.CreateInstance<DownloadTools>(
+            nameof(DownloadTools.ModelDownloadAsync),
+            DownloadTools.ModelDownloadToolName,
+            DownloadTools.ModelDownloadToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<DownloadTools>(
+            nameof(DownloadTools.DownloadsEnqueueAsync),
+            DownloadTools.DownloadsEnqueueToolName,
+            DownloadTools.DownloadsEnqueueToolDescription));
+
+        // —— L2 写 tool:设置类(2,T10 交付)——
+        tools.Add(McpToolFactory.CreateInstance<SettingsTools>(
+            nameof(SettingsTools.SettingsGetAsync),
+            SettingsTools.SettingsGetToolName,
+            SettingsTools.SettingsGetToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<SettingsTools>(
+            nameof(SettingsTools.SettingsSetAsync),
+            SettingsTools.SettingsSetToolName,
+            SettingsTools.SettingsSetToolDescription));
 
         return tools;
     }
