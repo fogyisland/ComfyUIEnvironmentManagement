@@ -30,7 +30,11 @@ public static class McpToolRegistry
     /// </summary>
     /// <returns>
     /// tool 描述符列表:健康探针(2) + 系统状态类(4) + 市场搜索类(3) + 环境类(4) + 节点类(2)
-    /// + 环境生命周期类(3) = 18 个。
+    /// + 环境生命周期类(3) + 节点生命周期类(2) = 20 个。
+    ///
+    /// <para><b>注意</b>:节点生命周期类只注册了 <c>node_install</c> / <c>node_upgrade</c> ——
+    /// <c>node_rollback</c>(<c>git reset --hard</c>,不可逆)<b>刻意不注册</b>,
+    /// 要等 T8 的 confirm 护栏落地后才暴露给 AI。</para>
     /// </returns>
     /// <exception cref="ArgumentException">
     /// 某个 tool 的 description 为空,或 tool 方法里混进了服务对象参数 ——
@@ -129,6 +133,21 @@ public static class McpToolRegistry
             nameof(EnvLifecycleTools.EnvStopAsync),
             EnvLifecycleTools.EnvStopToolName,
             EnvLifecycleTools.EnvStopToolDescription));
+
+        // —— L2 写 tool:节点生命周期类(注册 2 个)——
+        tools.Add(McpToolFactory.CreateInstance<NodeLifecycleTools>(
+            nameof(NodeLifecycleTools.NodeInstallAsync),
+            NodeLifecycleTools.NodeInstallToolName,
+            NodeLifecycleTools.NodeInstallToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<NodeLifecycleTools>(
+            nameof(NodeLifecycleTools.NodeUpgradeAsync),
+            NodeLifecycleTools.NodeUpgradeToolName,
+            NodeLifecycleTools.NodeUpgradeToolDescription));
+
+        // 🔴 node_rollback 刻意【不注册】:它是 `git reset --hard`(不可逆),
+        // 归 T8 的 confirm 护栏范围 —— 护栏落地后才暴露给 AI。
+        // T8 接手时在这里追加一次注册即可(方法已实现,见 NodeLifecycleTools.NodeRollbackAsync)。
 
         return tools;
     }

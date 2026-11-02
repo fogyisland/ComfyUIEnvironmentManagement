@@ -15,7 +15,8 @@ namespace ComfyUI.Manager.Tests.Mcp;
 /// <para><b>本测试锁死三件事</b>(conventions §5 / Ruling 14 + Ruling 7):
 /// <list type="number">
 /// <item><description><see cref="McpToolRegistry.CreateAll"/> 是 tool 清单的<b>单一来源</b> ——
-/// 含健康探针(2)+ 系统状态类(4)+ 市场搜索类(3)+ 环境类(4)+ 节点类(2)+ 环境生命周期类(3)= 18 个;</description></item>
+/// 含健康探针(2)+ 系统状态类(4)+ 市场搜索类(3)+ 环境类(4)+ 节点类(2)+ 环境生命周期类(3)
+/// + 节点生命周期类(2)= 20 个;</description></item>
 /// <item><description>每个 tool 的 description 非空(AI 判断不了语义 = 功能性缺陷);</description></item>
 /// <item><description>tool 的 JSON schema <b>不泄漏服务对象</b> —— 依赖走构造注入,
 /// AI 看到的参数表只有标量。</description></item>
@@ -25,7 +26,8 @@ namespace ComfyUI.Manager.Tests.Mcp;
 public sealed class McpToolRegistryTests
 {
     /// <summary>
-    /// T4 交付 7 个 + T5 交付 6 个 + T6 交付 3 个 = 16 个业务 tool 名 —— 与各 brief 的清单逐一对应。
+    /// T4 交付 7 个 + T5 交付 6 个 + T6 交付 3 个 + T7 交付 2 个 = 18 个业务 tool 名
+    /// —— 与各 brief 的清单逐一对应。
     /// </summary>
     private static readonly string[] ExpectedToolNames =
     {
@@ -45,6 +47,8 @@ public sealed class McpToolRegistryTests
         EnvLifecycleTools.EnvCreateToolName,
         EnvLifecycleTools.EnvStartToolName,
         EnvLifecycleTools.EnvStopToolName,
+        NodeLifecycleTools.NodeInstallToolName,
+        NodeLifecycleTools.NodeUpgradeToolName,
     };
 
     [Fact]
@@ -63,7 +67,24 @@ public sealed class McpToolRegistryTests
             Assert.Contains(expected, names);
         }
 
-        Assert.Equal(18, tools.Count);
+        Assert.Equal(20, tools.Count);
+    }
+
+    /// <summary>
+    /// 🔴 Ruling 48 / 顺序约束:<c>node_rollback</c>(<c>git reset --hard</c>,不可逆)
+    /// <b>刻意不注册</b> —— 要等 T8 的 confirm 护栏落地后才暴露给 AI。
+    /// 这条断言把「不注册」钉死,防止有人顺手把它加进去。
+    /// </summary>
+    [Fact]
+    public void CreateAll_NodeRollback_IsNotRegistered()
+    {
+        var tools = McpToolRegistry.CreateAll();
+
+        var names = tools.Select(t => t.ProtocolTool.Name).ToList();
+
+        Assert.DoesNotContain(NodeLifecycleTools.NodeRollbackToolName, names);
+        Assert.Contains(NodeLifecycleTools.NodeInstallToolName, names);
+        Assert.Contains(NodeLifecycleTools.NodeUpgradeToolName, names);
     }
 
     [Fact]
@@ -167,6 +188,35 @@ public sealed class McpToolRegistryTests
         var envStopRequired = ReadRequiredNames(envStop.ProtocolTool.InputSchema);
         Assert.Contains("envId", envStopRequired);
         Assert.DoesNotContain("timeoutSeconds", envStopRequired);
+
+        // —— T7 的节点生命周期 tool 同样遵守这条:带默认值的参数不进 required ——
+        var nodeInstall = tools.Single(t => t.ProtocolTool.Name == NodeLifecycleTools.NodeInstallToolName);
+        var nodeInstallRequired = ReadRequiredNames(nodeInstall.ProtocolTool.InputSchema);
+        Assert.Contains("envId", nodeInstallRequired);
+        Assert.Contains("nodeId", nodeInstallRequired);
+        Assert.Contains("repoUrl", nodeInstallRequired);
+        Assert.DoesNotContain("targetTag", nodeInstallRequired);
+
+        var nodeUpgrade = tools.Single(t => t.ProtocolTool.Name == NodeLifecycleTools.NodeUpgradeToolName);
+        Assert.Contains("envId", ReadRequiredNames(nodeUpgrade.ProtocolTool.InputSchema));
+        Assert.Contains("nodeId", ReadRequiredNames(nodeUpgrade.ProtocolTool.InputSchema));
+    }
+
+    /// <summary>
+    /// 🔴 Ruling 46:<c>node_install</c> 的 JSON schema 里<b>不能出现 <c>pipRequirements</c></b> ——
+    /// 服务层拿到非空的 pip 依赖会弹<b>同步 WPF modal</b>,把 MCP server 卡死。
+    /// 暴露这个参数等于给 AI 一个能触发同步弹窗的开关。
+    /// </summary>
+    [Fact]
+    public void CreateAll_NodeInstallSchema_HasNoPipRequirementsProperty()
+    {
+        var tools = McpToolRegistry.CreateAll();
+
+        var nodeInstall = tools.Single(t => t.ProtocolTool.Name == NodeLifecycleTools.NodeInstallToolName);
+        var schema = nodeInstall.ProtocolTool.InputSchema.ToString();
+
+        Assert.DoesNotContain("pipRequirements", schema, StringComparison.Ordinal);
+        Assert.DoesNotContain("pip_requirements", schema, StringComparison.Ordinal);
     }
 
     /// <summary>读 schema 的 <c>required</c> 数组(没有则返回空)。</summary>
