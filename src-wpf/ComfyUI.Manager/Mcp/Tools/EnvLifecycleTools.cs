@@ -187,7 +187,7 @@ public sealed class EnvLifecycleTools
         {
             ct.ThrowIfCancellationRequested();
 
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var env = RequireEnv(id);
 
             await _envLauncher.StartAsync(env, ct).ConfigureAwait(false);
@@ -216,7 +216,7 @@ public sealed class EnvLifecycleTools
         {
             ct.ThrowIfCancellationRequested();
 
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var env = RequireEnv(id);
             var timeout = ValidateTimeout(timeoutSeconds);
 
@@ -239,18 +239,6 @@ public sealed class EnvLifecycleTools
         }
 
         return value;
-    }
-
-    /// <summary>校验 envId —— 空串 / 空白算「没给参数」(INVALID_ARGUMENT)。</summary>
-    private static string RequireEnvId(string envId)
-    {
-        var id = (envId ?? string.Empty).Trim();
-        if (id.Length == 0)
-        {
-            throw new ArgumentException("envId 不能为空 —— 请提供环境 id", nameof(envId));
-        }
-
-        return id;
     }
 
     /// <summary>取环境 —— 不存在则抛 <c>ENV_NOT_FOUND</c>。</summary>

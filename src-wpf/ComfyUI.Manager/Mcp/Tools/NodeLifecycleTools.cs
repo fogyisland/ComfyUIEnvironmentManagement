@@ -161,7 +161,7 @@ public sealed class NodeLifecycleTools
         {
             ct.ThrowIfCancellationRequested();
 
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var node = RequireNodeId(nodeId);
             var repo = RequireRepoUrl(repoUrl);
             var tag = NormalizeOptionalText(targetTag);
@@ -193,7 +193,7 @@ public sealed class NodeLifecycleTools
         {
             ct.ThrowIfCancellationRequested();
 
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var node = RequireNodeId(nodeId);
 
             _ = RequireEnv(id);
@@ -236,7 +236,7 @@ public sealed class NodeLifecycleTools
         {
             ct.ThrowIfCancellationRequested();
 
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var node = RequireNodeId(nodeId);
             var target = RequireSha(sha);
 
@@ -269,18 +269,6 @@ public sealed class NodeLifecycleTools
         }, ct);
 
     // —— 内部实现 ————————————————————————————————————————————————
-
-    /// <summary>校验 envId —— 空串 / 空白算「没给参数」(INVALID_ARGUMENT),不是「没找到」。</summary>
-    private static string RequireEnvId(string envId)
-    {
-        var id = (envId ?? string.Empty).Trim();
-        if (id.Length == 0)
-        {
-            throw new ArgumentException("envId 不能为空 —— 请提供环境 id", nameof(envId));
-        }
-
-        return id;
-    }
 
     /// <summary>
     /// 校验 nodeId —— 空串 / 空白算「没给参数」(INVALID_ARGUMENT),不是「没找到」。

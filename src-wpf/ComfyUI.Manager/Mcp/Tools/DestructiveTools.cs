@@ -185,7 +185,7 @@ public sealed class DestructiveTools
         {
             ct.ThrowIfCancellationRequested();
 
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var env = RequireEnv(id);
 
             var nodeCount = _nodeRepo.ListByEnv(id).Count;
@@ -230,7 +230,7 @@ public sealed class DestructiveTools
         {
             ct.ThrowIfCancellationRequested();
 
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var targetId = McpConfirmGuard.EnvTargetId(id);
 
             // 🔴 先查目标存在性,再校验票据 —— 错误码的「可行动性」优先级:
@@ -272,7 +272,7 @@ public sealed class DestructiveTools
         {
             ct.ThrowIfCancellationRequested();
 
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var node = RequireNodeId(nodeId);
 
             var env = RequireEnv(id);
@@ -313,7 +313,7 @@ public sealed class DestructiveTools
         {
             ct.ThrowIfCancellationRequested();
 
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var node = RequireNodeId(nodeId);
             var targetId = McpConfirmGuard.NodeTargetId(id, node);
 
@@ -456,7 +456,7 @@ public sealed class DestructiveTools
         {
             ct.ThrowIfCancellationRequested();
 
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var node = RequireNodeId(nodeId);
             var target = RequireSha(sha);
 
@@ -489,18 +489,6 @@ public sealed class DestructiveTools
         }, ct);
 
     // —— 内部实现 ————————————————————————————————————————————————
-
-    /// <summary>校验 envId —— 空串 / 空白算「没给参数」(INVALID_ARGUMENT),不是「没找到」。</summary>
-    private static string RequireEnvId(string envId)
-    {
-        var id = (envId ?? string.Empty).Trim();
-        if (id.Length == 0)
-        {
-            throw new ArgumentException("envId 不能为空 —— 请提供环境 id", nameof(envId));
-        }
-
-        return id;
-    }
 
     /// <summary>
     /// 校验 nodeId —— 走<b>共享白名单</b>(T9 review Important #3)。

@@ -158,7 +158,7 @@ public sealed class EnvTools
     public Task<string> EnvGetAsync(string envId, CancellationToken ct = default)
         => McpToolRunner.RunAsync(() =>
         {
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var env = _envRepo.Get(id)
                       ?? throw new McpToolException(McpErrorMapper.EnvNotFound, $"环境 {id} 不存在");
 
@@ -174,7 +174,7 @@ public sealed class EnvTools
     public Task<string> EnvComponentReportAsync(string envId, CancellationToken ct = default)
         => McpToolRunner.RunAsync(async () =>
         {
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var env = _envRepo.Get(id)
                       ?? throw new McpToolException(McpErrorMapper.EnvNotFound, $"环境 {id} 不存在");
 
@@ -199,7 +199,7 @@ public sealed class EnvTools
         CancellationToken ct = default)
         => McpToolRunner.RunAsync(() =>
         {
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
 
             if (maxBytes < 1 || maxBytes > MaxLogTailMaxBytes)
             {
@@ -220,21 +220,6 @@ public sealed class EnvTools
         }, ct);
 
     // —— 内部实现 ————————————————————————————————————————————————
-
-    /// <summary>
-    /// 校验 <paramref name="envId"/> —— 空串 / 空白都算「没给」,不是「没找到」,
-    /// 所以报 <c>INVALID_ARGUMENT</c> 而不是 <c>ENV_NOT_FOUND</c>。
-    /// </summary>
-    private static string RequireEnvId(string envId)
-    {
-        var id = (envId ?? string.Empty).Trim();
-        if (id.Length == 0)
-        {
-            throw new ArgumentException("envId 不能为空 —— 请提供环境 id", nameof(envId));
-        }
-
-        return id;
-    }
 
     /// <summary>状态是否是「已停止」。</summary>
     private static bool IsStopped(string? status)

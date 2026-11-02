@@ -97,7 +97,7 @@ public sealed class NodeTools
         {
             ct.ThrowIfCancellationRequested();
 
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             _ = RequireEnv(id);
 
             var items = _nodeRepo.ListByEnv(id)
@@ -118,7 +118,7 @@ public sealed class NodeTools
     public Task<string> NodeRescanAsync(string envId, CancellationToken ct = default)
         => McpToolRunner.RunAsync(async () =>
         {
-            var id = RequireEnvId(envId);
+            var id = McpEnvIdValidator.Require(envId);
             var env = RequireEnv(id);
 
             var scanned = await _nodeOperations.RescanAsync(id, ct).ConfigureAwait(false);
@@ -136,21 +136,6 @@ public sealed class NodeTools
         }, ct);
 
     // —— 内部实现 ————————————————————————————————————————————————
-
-    /// <summary>
-    /// 校验 <paramref name="envId"/> —— 空串 / 空白算「没给参数」(INVALID_ARGUMENT),
-    /// 不是「没找到」(ENV_NOT_FOUND)。
-    /// </summary>
-    private static string RequireEnvId(string envId)
-    {
-        var id = (envId ?? string.Empty).Trim();
-        if (id.Length == 0)
-        {
-            throw new ArgumentException("envId 不能为空 —— 请提供环境 id", nameof(envId));
-        }
-
-        return id;
-    }
 
     /// <summary>取环境 —— 不存在则抛 <c>ENV_NOT_FOUND</c>。</summary>
     private Models.Environment RequireEnv(string envId)
