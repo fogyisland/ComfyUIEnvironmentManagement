@@ -371,6 +371,10 @@ public class SettingsRepository
     /// 用户手写的值)**逐行保留**,不做「读成对象 → 整对象序列化写回」的往返
     /// (那会丢掉手写注释与未知键)。</para>
     ///
+    /// <para>🔴 <b>重复键(M-2)</b>:该键若在文件里出现多次,**所有**命中行都改成同一个值
+    /// ⇒ 与 <see cref="Services.Inf.InfParser"/> 的 last-wins 语义对齐
+    /// (只改第一行会让解析结果取到最后一行没被改到的旧值 ⇒ 窄写「报告成功」但值没生效)。</para>
+    ///
     /// <para>⚠️ <b>必须 virtual</b>:单测用子类 fake 覆写它 —— 否则 fake 拦不住写盘,
     /// 既有用例对 SaveCount / LastSavedMcpEnabled / SaveException 的断言会全部失效。</para>
     /// </summary>
@@ -399,7 +403,9 @@ public class SettingsRepository
 
         var lines = File.ReadAllLines(_settingsInfPath);
         var pending = new Dictionary<string, string>(updates, StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < lines.Length && pending.Count > 0; i++)
+        // 🔴 M-2:命中过的键(用来区分「要追加」和「已改写」)。
+        var rewritten = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < lines.Length; i++)
         {
             var trimmed = lines[i].Trim();
             if (trimmed.Length == 0 || trimmed.StartsWith("#")) continue;
@@ -408,14 +414,21 @@ public class SettingsRepository
             if (sep <= 0) continue;
             var key = trimmed.Substring(0, sep).Trim();
             if (!pending.TryGetValue(key, out var value)) continue;
+            // 🔴 M-2:该键的**所有**命中行都改成同一个值。
+            //    为什么不是「只改第一行」:InfParser 是 last-wins(重复 key → 后出现覆盖前值,
+            //    见 Services/Inf/InfParser.cs 的 mutableResult[normalizedKey] = rawVal),
+            //    若只改第一行,解析时取到的是**最后一行**的旧值 ⇒ 窄写「报告成功」但下次启动
+            //    仍用旧值(端口 / 开关 / token 全部对不上)。改全部 ⇒ 无论哪一行赢,结果都一样。
             lines[i] = $"{key} = {value}";
-            pending.Remove(key);
+            rewritten.Add(key);
         }
 
         var sb = new StringBuilder();
         foreach (var line in lines) sb.AppendLine(line);
         // 磁盘上原本没有的键 → 追加到末尾(顺序稳定,便于 git diff)。
-        foreach (var kvp in pending.OrderBy(k => k.Key, StringComparer.Ordinal))
+        foreach (var kvp in pending
+                     .Where(kvp => !rewritten.Contains(kvp.Key))
+                     .OrderBy(k => k.Key, StringComparer.Ordinal))
             sb.AppendLine($"{kvp.Key} = {kvp.Value}");
 
         File.WriteAllText(_settingsInfPath, sb.ToString());

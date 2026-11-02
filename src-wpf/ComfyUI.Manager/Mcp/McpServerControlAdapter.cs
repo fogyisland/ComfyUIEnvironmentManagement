@@ -28,6 +28,19 @@ public sealed class McpServerControlAdapter : IMcpServerControl, IAsyncDisposabl
     /// <summary>造 host 的工厂 —— 由 T12 在 <c>App.xaml.cs</c> 装配时提供。</summary>
     private readonly Func<int, McpServerHost> _hostFactory;
 
+    /// <summary>
+    /// 🔴 测试 seam:替换「造 host」的动作 —— 为 null 时走构造函数传入的
+    /// <see cref="_hostFactory"/> 造**真的** <see cref="McpServerHost"/>(生产路径)。
+    ///
+    /// <para><b>为什么需要这个缝</b>:<see cref="McpServerHost"/> 是 <c>public sealed class</c>
+    /// 且 <c>StartAsync</c> / <c>IsRunning</c> 非 virtual ⇒ 单测**打桩不了** ⇒
+    /// 「恢复旧端口时的 bind 重试」(M-6)这条路径在单测里永远走不到
+    /// ⇒ 只能靠 <see cref="IMcpServerHostHandle"/> 这个窄句柄把 host 抽象掉。</para>
+    ///
+    /// <para>⚠️ 生产代码**不设置**本属性 ⇒ 行为与没有这个缝时逐字一致。</para>
+    /// </summary>
+    internal Func<int, IMcpServerHostHandle>? HostFactoryOverride { get; set; }
+
     /// <summary>当前期望端口的读取器 —— 生产环境读共享的 <c>Settings.McpPort</c>。</summary>
     private readonly Func<int> _portProvider;
 
@@ -37,7 +50,7 @@ public sealed class McpServerControlAdapter : IMcpServerControl, IAsyncDisposabl
     /// <summary>串行化 start / stop / restart —— 避免并发操作撞端口。</summary>
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
-    private McpServerHost? _host;
+    private IMcpServerHostHandle? _host;
     private int _currentPort;
     private bool _isDisposed;
 
@@ -104,11 +117,12 @@ public sealed class McpServerControlAdapter : IMcpServerControl, IAsyncDisposabl
                 return;
             }
             await DisposeHostAsync();
-            _host = _hostFactory(port);
+            var host = CreateHost(port);
+            _host = host;
             _currentPort = port;
             try
             {
-                await StartHostWithRetryAsync(_host, ct);
+                await StartHostWithRetryAsync(host, ct);
             }
             catch
             {
@@ -153,7 +167,7 @@ public sealed class McpServerControlAdapter : IMcpServerControl, IAsyncDisposabl
             await DisposeHostAsync();
             try
             {
-                var newHost = _hostFactory(port);
+                var newHost = CreateHost(port);
                 _host = newHost;
                 _currentPort = port;
                 await StartHostWithRetryAsync(newHost, ct);
@@ -168,8 +182,15 @@ public sealed class McpServerControlAdapter : IMcpServerControl, IAsyncDisposabl
                 {
                     try
                     {
-                        var restored = _hostFactory(oldPort);
-                        await restored.StartAsync(ct);
+                        var restored = CreateHost(oldPort);
+                        // 🔴 M-6:恢复旧端口**同样要走 bind 重试** ——
+                        //    旧端口刚被释放(换端口时 dispose 掉了),最可能还处于 TIME_WAIT
+                        //    ⇒ 第一次 bind 极可能撞「地址已在使用」(SocketException)。
+                        //    这条路径本来是可恢复的(重建成功即可),不该因为一次偶发的
+                        //    bind 失败就判定「服务已停」⇒ 走进 restoreEx 分支把开关关掉。
+                        //    ⚠️ 重试期间 _host 仍然是 null(赋值在下面)⇒ 失败时 IsRunning=false
+                        //    与事实一致(与修复前的语义一致)。
+                        await StartHostWithRetryAsync(restored, ct);
                         _host = restored;
                         _currentPort = oldPort;
                     }
@@ -208,7 +229,7 @@ public sealed class McpServerControlAdapter : IMcpServerControl, IAsyncDisposabl
     /// <para>⚠️ <b>绝不放宽成裸 catch(Exception)</b> —— 那会把「token 为空」「tools 没装配」
     /// 这类真错误也重试 3 次,掩盖真正的失败原因。</para>
     /// </summary>
-    private async Task StartHostWithRetryAsync(McpServerHost host, CancellationToken ct)
+    private async Task StartHostWithRetryAsync(IMcpServerHostHandle host, CancellationToken ct)
     {
         const int maxAttempts = 3;
         for (var attempt = 1; ; attempt++)
@@ -253,6 +274,13 @@ public sealed class McpServerControlAdapter : IMcpServerControl, IAsyncDisposabl
         }
     }
 
+    /// <summary>
+    /// 造一个 host 句柄 —— 测试 seam(<see cref="HostFactoryOverride"/>)优先,
+    /// 否则走构造函数注入的工厂造真的 <see cref="McpServerHost"/>。
+    /// </summary>
+    private IMcpServerHostHandle CreateHost(int port) =>
+        HostFactoryOverride?.Invoke(port) ?? new RealMcpServerHostHandle(_hostFactory(port));
+
     private void ThrowIfDisposed()
     {
         if (_isDisposed)
@@ -274,4 +302,55 @@ public sealed class McpServerControlAdapter : IMcpServerControl, IAsyncDisposabl
             _lifecycleLock.Release();
         }
     }
+}
+
+/// <summary>
+/// 🔴 测试 seam:适配器真正依赖的 host 的<b>窄句柄</b>。
+///
+/// <para><b>为什么需要</b>:<see cref="McpServerHost"/> 是 <c>public sealed class</c>
+/// 且 <c>StartAsync</c> / <c>IsRunning</c> / <c>BaseUrl</c> 非 virtual ⇒ 单测**打桩不了**。
+/// 而「换端口失败后恢复旧端口」这条路径(M-6 的 bind 重试)必须能被单测覆盖
+/// ⇒ 把 host 抽象成这四个成员,生产路径由 <see cref="RealMcpServerHostHandle"/>
+/// 包住真的 <see cref="McpServerHost"/>(行为与抽象前逐字一致)。</para>
+///
+/// <para>⚠️ 本接口是 <c>internal</c> —— 只有单测程序集可见(InternalsVisibleTo),
+/// 生产装配(T12)不需要、也不应该引用它。</para>
+/// </summary>
+internal interface IMcpServerHostHandle
+{
+    /// <summary>server 是否正在监听(与 <see cref="McpServerHost.IsRunning"/> 同义)。</summary>
+    bool IsRunning { get; }
+
+    /// <summary>基址(与 <see cref="McpServerHost.BaseUrl"/> 同义)。</summary>
+    string BaseUrl { get; }
+
+    /// <summary>启动 server(与 <see cref="McpServerHost.StartAsync"/> 同义)。</summary>
+    Task StartAsync(CancellationToken ct = default);
+
+    /// <summary>释放 server(与 <see cref="McpServerHost.DisposeAsync"/> 同义)。</summary>
+    ValueTask DisposeAsync();
+}
+
+/// <summary>
+/// 把真的 <see cref="McpServerHost"/> 包成 <see cref="IMcpServerHostHandle"/>
+/// —— 生产路径用它(逐字转发,不含任何额外逻辑)。
+/// </summary>
+internal sealed class RealMcpServerHostHandle : IMcpServerHostHandle
+{
+    private readonly McpServerHost _host;
+
+    /// <summary>包装一个真的 host。</summary>
+    public RealMcpServerHostHandle(McpServerHost host) => _host = host;
+
+    /// <inheritdoc />
+    public bool IsRunning => _host.IsRunning;
+
+    /// <inheritdoc />
+    public string BaseUrl => _host.BaseUrl;
+
+    /// <inheritdoc />
+    public Task StartAsync(CancellationToken ct = default) => _host.StartAsync(ct);
+
+    /// <inheritdoc />
+    public ValueTask DisposeAsync() => _host.DisposeAsync();
 }

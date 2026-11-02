@@ -6,6 +6,7 @@ using ComfyUI.Manager.Infrastructure;
 using ComfyUI.Manager.Mcp;
 using ComfyUI.Manager.Models;
 using ComfyUI.Manager.Services;
+using ComfyUI.Manager.Services.Inf;
 using ComfyUI.Manager.ViewModels;
 using Xunit;
 
@@ -601,6 +602,68 @@ public sealed class SettingsMcpSectionTests
     }
 
     // ============================================================
+    // 19. M-1 回归:链上的操作体**绝不能**在串行链的锁里同步跑完
+    // ============================================================
+
+    [Fact]
+    public async Task EnqueueOperations_DoNotRunBodyWhileHoldingChainLock()
+    {
+        var probe = new ChainLockProbe();
+        var control = new ProbingMcpServerControl(probe);
+        var (vm, _, _) = MakeVm(mcpControl: control);
+
+        // 探针在「操作体跑到控制面」的那一刻检查:当前线程是否持有串行链的锁。
+        // ⚠️ 用 Monitor.IsEntered(而不是靠时序)⇒ 断言是**确定性**的。
+        probe.LockHeldProbe = () => Monitor.IsEntered(vm.McpChainLock);
+
+        vm.McpEnabled = true;
+        await vm.PendingMcpOperation;
+
+        // 前置:操作体确实跑过了(否则下面的断言是空的)
+        Assert.True(probe.BodyStarted);
+        // 🔴 M-1:操作体启动的那一刻**不能**持有链锁
+        //    (注释承诺「链上的操作体绝不能在锁里同步跑完」,实现必须兑现)
+        Assert.False(probe.ChainLockHeldWhenBodyStarted);
+    }
+
+    // ============================================================
+    // 20. M-2 回归:窄落盘遇到**重复键**时,必须与 InfParser 的 last-wins 对齐
+    // ============================================================
+
+    [Fact]
+    public void SaveMcpFields_WithDuplicateKey_LastValueWins()
+    {
+        var infPath = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(), $"mcp-dup-{Guid.NewGuid():N}.inf");
+        try
+        {
+            // 用户手写出了两行 mcp_port(17890 与 20003)
+            // ⇒ InfParser 是 last-wins(重复 key → 后出现覆盖前值)
+            System.IO.File.WriteAllText(infPath, string.Join(
+                System.Environment.NewLine,
+                "# 手写的 settings.inf",
+                "mcp_enabled = False",
+                "mcp_port = 17890",
+                "mcp_port = 20003",
+                "mcp_token = oldtoken") + System.Environment.NewLine);
+
+            var repo = new SettingsRepository(infPath);
+            repo.SaveMcpFields(true, 30005, "newtoken");
+
+            // 🔴 M-2:窄写后的磁盘内容与 InfParser 解析出来的值必须**必然一致**
+            //    (修前:只改第一行 ⇒ last-wins 取到第二行的旧值 20003)
+            var parsed = InfParser.ParseFile(infPath);
+            Assert.Equal("30005", parsed["mcp_port"]);
+            Assert.Equal("True", parsed["mcp_enabled"]);
+            Assert.Equal("newtoken", parsed["mcp_token"]);
+        }
+        finally
+        {
+            if (System.IO.File.Exists(infPath)) System.IO.File.Delete(infPath);
+        }
+    }
+
+    // ============================================================
     // 辅助
     // ============================================================
 
@@ -630,6 +693,65 @@ public sealed class SettingsMcpSectionTests
     {
         public Task<ValidationResult> ValidateAsync(string path, CancellationToken ct = default)
             => Task.FromResult(new ValidationResult(true, "3.11.0"));
+    }
+
+    /// <summary>
+    /// M-1 探针:记录「链上的操作体启动的那一刻,当前线程是否持有串行链的锁」。
+    /// <para>用 <c>Monitor.IsEntered</c> 判断 ⇒ **确定性**,不靠时序碰运气。</para>
+    /// </summary>
+    private sealed class ChainLockProbe
+    {
+        /// <summary>操作体是否真的跑过了(用于排除「断言是空的」)。</summary>
+        public bool BodyStarted { get; private set; }
+
+        /// <summary>操作体启动的那一刻,当前线程是否持有串行链的锁。</summary>
+        public bool ChainLockHeldWhenBodyStarted { get; private set; }
+
+        /// <summary>由测试注入的「锁是否被持有」判定(需要 VM 才能拿到锁对象)。</summary>
+        public Func<bool>? LockHeldProbe { get; set; }
+
+        /// <summary>操作体跑到控制面时调用。</summary>
+        public void RecordBodyStart()
+        {
+            BodyStarted = true;
+            ChainLockHeldWhenBodyStarted = LockHeldProbe?.Invoke() ?? false;
+        }
+    }
+
+    /// <summary>
+    /// M-1 用的控制面替身:在 <see cref="StartAsync"/>(操作体里第一个可观测点)
+    /// 上报「此刻有没有持链锁」。
+    /// </summary>
+    private sealed class ProbingMcpServerControl : IMcpServerControl
+    {
+        private readonly ChainLockProbe _probe;
+
+        public ProbingMcpServerControl(ChainLockProbe probe) => _probe = probe;
+
+        public bool IsRunning { get; private set; }
+
+        public string BaseUrl { get; private set; } = "";
+
+        public Task StartAsync(CancellationToken ct = default)
+        {
+            _probe.RecordBodyStart();
+            IsRunning = true;
+            BaseUrl = "http://127.0.0.1:17890/mcp";
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken ct = default)
+        {
+            IsRunning = false;
+            return Task.CompletedTask;
+        }
+
+        public Task RestartAsync(int port, CancellationToken ct = default)
+        {
+            IsRunning = true;
+            BaseUrl = $"http://127.0.0.1:{port}/mcp";
+            return Task.CompletedTask;
+        }
     }
 
     /// <summary>

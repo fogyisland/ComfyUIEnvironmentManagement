@@ -2059,13 +2059,24 @@ public class SettingsViewModel : ViewModelBase, IDisposable
 
     /// <summary>
     /// 🔴 MCP 串行链的锁 —— 只保护「取旧链尾 / 挂新链尾」这两个动作。
-    /// <para>⚠️ 链上的操作体**绝不能**在锁里同步跑完(会阻塞 UI 线程);
-    /// 这里只在锁里创建链尾 Task,真正的执行由 <see cref="RunMcpOperationAsync"/> 排队。</para>
+    ///
+    /// <para>⚠️ 链上的操作体**绝不能**在锁里同步跑完(会占着锁阻塞 UI 线程,
+    /// 而且锁被占着时别的线程无法入队)。因此锁内**只**做两件「不产生任何执行」的事:
+    /// ① 取出旧链尾;② 把一个**尚未启动**的 <see cref="TaskCompletionSource{TResult}"/>
+    /// 挂成新链尾。操作体在**出锁之后**才启动(见 <see cref="EnqueueMcpOperation"/>)。</para>
     /// </summary>
     private readonly object _mcpChainLock = new();
 
     /// <summary>MCP 串行链的当前链尾(最新一条已入队的操作)。</summary>
     private Task _mcpChain = Task.CompletedTask;
+
+    /// <summary>
+    /// 🔴 测试 seam:把串行链的锁对象暴露给单测。
+    /// <para>用途:单测配合 <c>System.Threading.Monitor.IsEntered</c> 断言
+    /// 「链上的操作体启动的那一刻,当前线程**没有**持有这把锁」(M-1)。
+    /// 生产代码不读本成员。</para>
+    /// </summary>
+    internal object McpChainLock => _mcpChainLock;
 
     /// <summary>
     /// 🔴 「意图版本号」—— 每次用户改动 MCP 开关 / 端口就 +1。
@@ -2083,48 +2094,81 @@ public class SettingsViewModel : ViewModelBase, IDisposable
 
     /// <summary>
     /// 🔴 I-2:把一条 MCP 操作挂到串行链尾上。
+    ///
     /// <para><see cref="PendingMcpOperation"/> 永远指向**链尾** ⇒ 外部 await 它
     /// 就能等到「全部 MCP 操作完成」,而不是「最后一条操作完成」。</para>
+    ///
+    /// <para>🔴 <b>M-1:操作体绝不在锁里同步跑完</b>。做法:锁内只挂一个**尚未启动**的
+    /// <see cref="TaskCompletionSource{TResult}"/> 当链尾(TCS 只是占位,不会执行任何东西),
+    /// 真正的执行体在**出锁之后**才启动 —— 于是链上的操作体永远不与本锁同生共死。
+    /// (旧实现直接在锁里调 <c>RunMcpOperationAsync</c> ⇒ 当 <c>previous</c> 已完成时
+    /// <c>await previous</c> 不挂起 ⇒ 操作体在锁内、UI 线程上同步跑起 reconcile 前缀,
+    /// 与本注释承诺相矛盾。)</para>
     /// </summary>
     private void EnqueueMcpOperation(Func<Task> body)
     {
-        Task chained;
+        // 🔴 M-1:链尾用 TCS 占位 —— 锁内**不启动**任何操作体。
+        //    RunContinuationsAsynchronously ⇒ 下一条操作的续体不会 inline 跑在
+        //    「完成上一条」的那个线程的栈上。
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task previous;
         lock (_mcpChainLock)
         {
-            var previous = _mcpChain;
-            chained = RunMcpOperationAsync(previous, body);
-            _mcpChain = chained;
+            previous = _mcpChain;
+            _mcpChain = completion.Task;
         }
-        PendingMcpOperation = chained;
+
+        // 链尾永远指向**最新**这条(永不被覆盖)。
+        // ⚠️ 必须在启动执行体**之前**赋值:执行体是同步起跑的,
+        //    万一它内部又入队了一条(嵌套入队),后者的链尾才应该是最新的。
+        PendingMcpOperation = completion.Task;
+
+        // 🔴 M-1:出锁之后再启动操作体 —— 兑现「链上的操作体绝不在锁里同步跑完」。
+        _ = RunMcpOperationAsync(previous, body, completion);
     }
 
     /// <summary>
-    /// 串行链的执行体:先等前一条跑完,再跑自己。
+    /// 串行链的执行体:先等前一条跑完,再跑自己;结束时把链尾的 TCS 置为完成。
+    ///
     /// <para>⚠️ <b>不要加 <c>.ConfigureAwait(false)</c></b> —— VM 的 await 必须留在
     /// UI 线程的 SynchronizationContext 上,否则续体回到后台线程,改绑定属性会跨线程抛异常。</para>
+    ///
+    /// <para>🔴 链尾 Task(<paramref name="completion"/>)永远**成功**完成 ——
+    /// 异常在下面被逐一消化,绝不让 <see cref="PendingMcpOperation"/> 变成 faulted
+    /// (否则外部 await 它会炸,WPF 下还会打到 DispatcherUnhandledException)。</para>
     /// </summary>
-    private async Task RunMcpOperationAsync(Task previous, Func<Task> body)
+    private async Task RunMcpOperationAsync(
+        Task previous,
+        Func<Task> body,
+        TaskCompletionSource<bool> completion)
     {
         try
         {
-            await previous;
-        }
-        catch (Exception ex)
-        {
-            // 前序操作的异常由它自己消化(各自写状态文本并按版本号回滚)——
-            // 这里只是防御性地接住,绝不让一条失败的操作把整条链卡死。
-            Debug.WriteLine($"[SettingsViewModel] 前序 MCP 操作失败(已由其自身处理):{ex.Message}");
-        }
+            try
+            {
+                await previous;
+            }
+            catch (Exception ex)
+            {
+                // 前序操作的异常由它自己消化(各自写状态文本并按版本号回滚)——
+                // 这里只是防御性地接住,绝不让一条失败的操作把整条链卡死。
+                Debug.WriteLine($"[SettingsViewModel] 前序 MCP 操作失败(已由其自身处理):{ex.Message}");
+            }
 
-        try
-        {
-            await body();
+            try
+            {
+                await body();
+            }
+            catch (Exception ex)
+            {
+                // 🔴 不允许异常逃逸出链尾 Task —— 否则 PendingMcpOperation 变成 faulted,
+                // 后续 await 会把异常抛给调用方(WPF 下还会打到 DispatcherUnhandledException)。
+                Debug.WriteLine($"[SettingsViewModel] MCP 操作异常(已记录,不外泄):{ex}");
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            // 🔴 不允许异常逃逸出链尾 Task —— 否则 PendingMcpOperation 变成 faulted,
-            // 后续 await 会把异常抛给调用方(WPF 下还会打到 DispatcherUnhandledException)。
-            Debug.WriteLine($"[SettingsViewModel] MCP 操作异常(已记录,不外泄):{ex}");
+            completion.TrySetResult(true);
         }
     }
 
