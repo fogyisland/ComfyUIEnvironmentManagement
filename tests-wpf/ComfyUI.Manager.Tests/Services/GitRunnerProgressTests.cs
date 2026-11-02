@@ -135,4 +135,47 @@ public class GitRunnerProgressTests : IDisposable
                 ct: cts.Token,
                 onStderrLine: new Progress<string>(_ => { })));
     }
+
+    /// <summary>
+    /// 🔴 回归测试(Ruling 76):子进程往 <b>stdout</b> 写<b>超过管道缓冲</b>
+    /// (Windows 默认 4KB)的量时,<see cref="GitRunner"/> 必须<b>不死等</b>。
+    ///
+    /// <para><b>这个缺陷的实际后果</b>:旧实现的 stdout 读取在
+    /// <c>WaitForExitAsync</c> <b>之后</b>才启动 ⇒ 子进程写满 stdout 管道后
+    /// 阻塞在 write ⇒ 不退出 ⇒ <c>WaitForExitAsync</c> 永不返回
+    /// ⇒ <b>双向死等</b>。⇒ 全量测试套件跑到 git clone 相关的用例时整个挂死
+    /// (testhost CPU 几乎不涨),必须人工 kill —— 本项目已因此卡死过 2 次。</para>
+    ///
+    /// <para><b>为什么用 cmd.exe 而不是 git</b>:要稳定复现「stdout 超过 4KB」
+    /// 这个条件,需要一个<b>确定性</b>、<b>不依赖网络</b>的大输出源。
+    /// <c>git</c> 没有一条命令能保证产生固定体积的 stdout(仓库大小不定),
+    /// 而 <c>git clone</c> 要联网 ⇒ 测试会 flaky。
+    /// ⇒ <see cref="GitRunner"/> 只把 <c>_gitExe</c> 当作「要跑的 exe」,
+    /// 管道读取逻辑与 exe 种类无关 ⇒ 用 cmd.exe 测这条管道逻辑是等价且更稳的。</para>
+    /// </summary>
+    [Fact]
+    public async Task RunAsync_LargeStdOutput_DoesNotDeadlock()
+    {
+        // 生成约 200KB 的 stdout(远大于 4KB 管道缓冲)。
+        // cmd /c "for /L %i in (1,1,2000) do @echo <100 字符>"
+        var padding = new string('x', 100);
+        var runner = new GitRunner("cmd.exe");
+        var args = new[]
+        {
+            "/c",
+            $"for /L %i in (1,1,2000) do @echo {padding}",
+        };
+
+        // ⏱ 超时给 30s:旧实现在这里会**永远**挂死(不是慢)⇒
+        // 靠 GitRunner 自己的 timeout 机制把它变成一个确定的失败,而不是让测试套件卡住。
+        var result = await runner.RunAsync(
+            _tmpDir,
+            args,
+            timeout: TimeSpan.FromSeconds(30));
+
+        Assert.True(result.Ok, $"cmd 应正常退出,stderr={result.Stderr}");
+        Assert.True(
+            result.Stdout.Length > 100_000,
+            $"stdout 应超过 100KB(实际 {result.Stdout.Length} 字符)—— 若这里失败,说明输出被截断了");
+    }
 }

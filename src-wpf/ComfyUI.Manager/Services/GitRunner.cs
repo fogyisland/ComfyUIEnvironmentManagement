@@ -109,6 +109,20 @@ public class GitRunner
             ? process.StandardError.ReadToEndAsync()
             : (Task)Task.CompletedTask;
 
+        // 🔴 v1.0.0.x (T6.1 附带修复,Ruling 76):stdout 的读取必须**提前启动**。
+        //
+        // 旧代码在 `WaitForExitAsync` **之后**才 `await ReadToEndAsync()` ⇒
+        // 若 git 往 stdout 写的量超过管道缓冲(Windows 默认 4KB),
+        // git 会阻塞在 write(stdout) ⇒ git 不退出 ⇒ `WaitForExitAsync` 永不返回
+        // ⇒ **双向死等**。
+        // ⇒ 症状:全量测试套件跑到 git clone 相关的用例时**整个挂死**
+        // (testhost CPU 几乎不涨),必须人工 kill。
+        // ⇒ stderr 侧原本就是提前读的(`ReadToEndAsync` 在上面),所以只有 stdout 会卡。
+        //
+        // 修法:与 stderr 同构 —— 立刻启动 stdout 的读取任务,让它在等待期间持续排空管道。
+        // ⚠️ 注意顺序:必须在 `WaitForExitAsync` **之前**启动,否则缓冲还是会满。
+        var stdoutT = process.StandardOutput.ReadToEndAsync();
+
         if (onStderrLine is not null)
         {
             process.ErrorDataReceived += (s, e) =>
@@ -143,8 +157,10 @@ public class GitRunner
             try { process.WaitForExit(); } catch { } // flush BeginErrorReadLine buffer
         }
 
+        // 🔴 stdout 已在 WaitForExitAsync 之前启动读取 ⇒ 这里只是等它读完。
+        // 仍包 try/catch:进程被 kill 时管道可能异常结束,不该让整个 tool 挂掉。
         var stdout = "";
-        try { stdout = await process.StandardOutput.ReadToEndAsync(); } catch { }
+        try { stdout = await stdoutT; } catch { }
 
         var stderr = onStderrLine is null
             ? await ((Task<string>)stderrT)
