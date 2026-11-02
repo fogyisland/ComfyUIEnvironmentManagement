@@ -15,7 +15,7 @@ namespace ComfyUI.Manager.Tests.Mcp;
 /// <para><b>本测试锁死三件事</b>(conventions §5 / Ruling 14 + Ruling 7):
 /// <list type="number">
 /// <item><description><see cref="McpToolRegistry.CreateAll"/> 是 tool 清单的<b>单一来源</b> ——
-/// 含健康探针(2)+ 系统状态类(4)+ 市场搜索类(3)= 9 个;</description></item>
+/// 含健康探针(2)+ 系统状态类(4)+ 市场搜索类(3)+ 环境类(4)+ 节点类(2)= 15 个;</description></item>
 /// <item><description>每个 tool 的 description 非空(AI 判断不了语义 = 功能性缺陷);</description></item>
 /// <item><description>tool 的 JSON schema <b>不泄漏服务对象</b> —— 依赖走构造注入,
 /// AI 看到的参数表只有标量。</description></item>
@@ -24,7 +24,9 @@ namespace ComfyUI.Manager.Tests.Mcp;
 /// </summary>
 public sealed class McpToolRegistryTests
 {
-    /// <summary>T4 交付的 7 个 tool 名 —— 与 brief 的清单逐一对应。</summary>
+    /// <summary>
+    /// T4 交付 7 个 + T5 交付 6 个 = 13 个业务 tool 名 —— 与各 brief 的清单逐一对应。
+    /// </summary>
     private static readonly string[] ExpectedToolNames =
     {
         SystemTools.DashboardSnapshotToolName,
@@ -34,10 +36,16 @@ public sealed class McpToolRegistryTests
         MarketTools.ModelSearchToolName,
         MarketTools.WorkflowSearchToolName,
         MarketTools.CatalogSearchToolName,
+        EnvTools.EnvListToolName,
+        EnvTools.EnvGetToolName,
+        EnvTools.EnvComponentReportToolName,
+        EnvTools.EnvLogTailToolName,
+        NodeTools.NodeListToolName,
+        NodeTools.NodeRescanToolName,
     };
 
     [Fact]
-    public void CreateAll_ContainsHealthProbes_AndAllSevenBusinessTools()
+    public void CreateAll_ContainsHealthProbes_AndAllBusinessTools()
     {
         var tools = McpToolRegistry.CreateAll();
 
@@ -52,7 +60,7 @@ public sealed class McpToolRegistryTests
             Assert.Contains(expected, names);
         }
 
-        Assert.Equal(9, tools.Count);
+        Assert.Equal(15, tools.Count);
     }
 
     [Fact]
@@ -92,6 +100,14 @@ public sealed class McpToolRegistryTests
                 "CatalogRepository",
                 "Settings",
                 "IServiceProvider",
+                // —— T5 新增的依赖(T5 的 env / node tool 同样必须走构造注入)——
+                "EnvComponentReportBuilder",
+                "NodeOperations",
+                "AppLogger",
+                "IEnvironmentRepository",
+                "INodeRepository",
+                "EnvironmentRepository",
+                "NodeRepository",
             })
             {
                 Assert.DoesNotContain(forbidden, schema, StringComparison.Ordinal);
@@ -122,6 +138,15 @@ public sealed class McpToolRegistryTests
         Assert.DoesNotContain("includeNsfw", modelSearchRequired);
         Assert.DoesNotContain("sourceFilter", modelSearchRequired);
         Assert.DoesNotContain("baseModel", modelSearchRequired);
+
+        // —— T5 的 env / node tool 同样遵守这条:带默认值的参数不进 required ——
+        var envList = tools.Single(t => t.ProtocolTool.Name == EnvTools.EnvListToolName);
+        Assert.DoesNotContain("includeStopped", ReadRequiredNames(envList.ProtocolTool.InputSchema));
+
+        var envLogTail = tools.Single(t => t.ProtocolTool.Name == EnvTools.EnvLogTailToolName);
+        var envLogTailRequired = ReadRequiredNames(envLogTail.ProtocolTool.InputSchema);
+        Assert.Contains("envId", envLogTailRequired);
+        Assert.DoesNotContain("maxBytes", envLogTailRequired);
     }
 
     /// <summary>读 schema 的 <c>required</c> 数组(没有则返回空)。</summary>

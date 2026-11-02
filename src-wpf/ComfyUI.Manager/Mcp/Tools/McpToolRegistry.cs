@@ -29,7 +29,7 @@ public static class McpToolRegistry
     /// 创建全部 tool 的描述符 —— T12 装配 MCP server 时的唯一入口。
     /// </summary>
     /// <returns>
-    /// tool 描述符列表:健康探针(2) + 系统状态类(4) + 市场搜索类(3) = 9 个。
+    /// tool 描述符列表:健康探针(2) + 系统状态类(4) + 市场搜索类(3) + 环境类(4) + 节点类(2) = 15 个。
     /// </returns>
     /// <exception cref="ArgumentException">
     /// 某个 tool 的 description 为空,或 tool 方法里混进了服务对象参数 ——
@@ -78,6 +78,40 @@ public static class McpToolRegistry
             nameof(MarketTools.CatalogSearchAsync),
             MarketTools.CatalogSearchToolName,
             MarketTools.CatalogSearchToolDescription));
+
+        // —— L1 只读 tool:环境类(4)——
+        tools.Add(McpToolFactory.CreateInstance<EnvTools>(
+            nameof(EnvTools.EnvListAsync),
+            EnvTools.EnvListToolName,
+            EnvTools.EnvListToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<EnvTools>(
+            nameof(EnvTools.EnvGetAsync),
+            EnvTools.EnvGetToolName,
+            EnvTools.EnvGetToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<EnvTools>(
+            nameof(EnvTools.EnvComponentReportAsync),
+            EnvTools.EnvComponentReportToolName,
+            EnvTools.EnvComponentReportToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<EnvTools>(
+            nameof(EnvTools.EnvLogTailAsync),
+            EnvTools.EnvLogTailToolName,
+            EnvTools.EnvLogTailToolDescription));
+
+        // —— L1 只读 tool:节点类(2)——
+        tools.Add(McpToolFactory.CreateInstance<NodeTools>(
+            nameof(NodeTools.NodeListAsync),
+            NodeTools.NodeListToolName,
+            NodeTools.NodeListToolDescription));
+
+        // 注意:node_rescan 严格说属于 L2(会写本地节点库),放这里是因为 Ruling 26
+        // 要求 tool 描述里明写「有写副作用」,让 AI 知道它不是纯只读。
+        tools.Add(McpToolFactory.CreateInstance<NodeTools>(
+            nameof(NodeTools.NodeRescanAsync),
+            NodeTools.NodeRescanToolName,
+            NodeTools.NodeRescanToolDescription));
 
         return tools;
     }
