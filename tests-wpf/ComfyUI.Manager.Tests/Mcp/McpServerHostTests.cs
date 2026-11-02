@@ -44,7 +44,7 @@ public sealed class McpServerHostTests : IDisposable
     /// 端口在探测与真正绑定之间被抢走这一残余窗口由
     /// <see cref="StartHostAsync"/> 的「绑定失败就换下一个端口」重试兜底。</para>
     /// </summary>
-    private static int FreePort()
+    internal static int FreePort()
     {
         for (var i = 0; i < 200; i++)
         {
@@ -79,7 +79,7 @@ public sealed class McpServerHostTests : IDisposable
     /// 真正起 server 时它可能已被别的进程抢走(并行跑测试时尤其容易发生)。
     /// 直接抛 <see cref="SocketException"/> 会让测试变成 flaky —— 重试即可消除。</para>
     /// </summary>
-    private static async Task<McpServerHost> StartHostAsync(
+    internal static async Task<McpServerHost> StartHostAsync(
         string bearerToken = "test-token",
         IEnumerable<McpServerTool>? tools = null,
         Action<IServiceCollection>? configureServices = null)
@@ -104,14 +104,14 @@ public sealed class McpServerHostTests : IDisposable
     }
 
     /// <summary>从 <see cref="McpServerHost.BaseUrl"/> 里取端口号。</summary>
-    private static int PortOf(McpServerHost host)
+    internal static int PortOf(McpServerHost host)
     {
         var uri = new Uri(host.BaseUrl);
         return uri.Port;
     }
 
     /// <summary>用 SDK 客户端连上 host。</summary>
-    private static async Task<McpClient> ConnectAsync(string baseUrl, string? bearerToken = null)
+    internal static async Task<McpClient> ConnectAsync(string baseUrl, string? bearerToken = null)
     {
         var http = new HttpClient();
         if (bearerToken is not null)
