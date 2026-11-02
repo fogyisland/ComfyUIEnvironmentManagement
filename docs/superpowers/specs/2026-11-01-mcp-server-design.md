@@ -100,6 +100,94 @@ CALL: [{"type":"text","text":"{\"tag\":\"dep-ok\"}"}]
 | **`WebApplication.CreateSlimBuilder`** | WinExe 里可用,且默认不带 console logger(适合 WPF 宿主) | 优先用它;Kestrel 只绑 `ListenLocalhost(port)` |
 | **`ClearProviders()` 会连 ASP.NET Core 内部日志一起清掉** | 排障时看不到 Kestrel 日志 | 需要诊断时改成显式 `AddProvider`,别一刀切 |
 
+---
+
+## 附录 C — SDK 2.3.0 实证签名与契约细节(2026-11-03,T13 补)
+
+> 附录 A 记的是「API 形状」,附录 B 记的是「踩过的坑」。
+> 本附录记的是**第三类**:plan 里写错、或压根没写的**精确签名与契约细节** ——
+> 全部是 T1-T13 期间**实证**出来的,不是推断。
+
+### C.1 client 侧 API 的真实签名(SDK 2.3.0)
+
+| API | 真实签名 | 要点 |
+|---|---|---|
+| `HttpClientTransport` ctor | `#ctor(HttpClientTransportOptions, ILoggerFactory)` / `#ctor(HttpClientTransportOptions, HttpClient, ILoggerFactory, Boolean)` | **只有这两个重载** ⇒ 单参 `new HttpClientTransport(options)` 能否编译**取决于 `ILoggerFactory` 是否有默认值** —— XML 文档证明不了 ⇒ **不要赌**,用四参写法 |
+| `McpClient.CreateAsync` | `CreateAsync(IClientTransport, McpClientOptions, ILoggerFactory, CancellationToken)` | **四个参数**;只写 `transport` 同上 ⇒ 用完整四参写法 |
+| `McpClient.ListToolsAsync` | `(ListToolsRequestParams, CancellationToken)` / `(RequestOptions, CancellationToken)` | 两个重载,无参调用走 `(RequestOptions, CancellationToken)` |
+| `McpClient.CallToolAsync` | `(CallToolRequestParams, CancellationToken)` / `(String, IReadOnlyDictionary<String, Object>, IProgress<ProgressNotificationValue>, RequestOptions, CancellationToken)` | 第一个是结构化调用(本项目用的),第二个是便捷调用 |
+
+### C.2 `HttpClientTransportOptions` 的全部字段
+
+| 字段 | 说明 |
+|---|---|
+| `Endpoint` | 目标 URL(本项目是 `http://127.0.0.1:{port}/mcp`) |
+| `AdditionalHeaders` | `IDictionary<string,string>` —— **确实存在**(旧版文档误报「没有」) |
+| `TransportMode` | `HttpTransportMode`,默认 `AutoDetect` ⇒ **优先 Streamable HTTP** |
+| `ConnectionTimeout` | 连接超时 |
+| `KnownSessionId` | 已知 session id(本项目 stateless,用不到) |
+| `OAuth` | OAuth 配置 |
+| `Name` | transport 名 |
+| `OwnsSession` | 是否拥有 session |
+| `EnableStandaloneGetStream` | 是否允许独立 GET 流 |
+| `MaxReconnectionAttempts` | 重连最大次数 |
+| `DefaultReconnectionInterval` | 默认重连间隔 |
+
+### C.3 `HttpTransportMode` 的取值
+
+`AutoDetect`(默认)/ `StreamableHttp` / `Sse` —— 只有这 **3** 个。
+
+### C.4 认证的**正确**做法
+
+```csharp
+http.DefaultRequestHeaders.Authorization =
+    new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearerToken);
+```
+
+⚠️ **不是** `AdditionalHeaders`。虽然 `AdditionalHeaders` 确实存在,
+但走 `HttpClient.DefaultRequestHeaders.Authorization` 让 `HttpClient` 直接带上标准
+`Authorization` 头 ⇒ 服务端 `ctx.Request.Headers.Authorization` 天然能读到。
+T1 已实证这条路可行 ⇒ **不换**。
+
+⚠️ **握手 `params` 必须完整**:只发 `"params":{}` 会让服务端在反序列化后处理阶段抛异常
+⇒ 返回 **HTTP 500**(不是 400/406)。完整形态必须带齐三个字段:
+`protocolVersion`(如 `"2025-06-18"`)/ `capabilities` / `clientInfo`。
+⇒ 这是 T13 e2e 实测出来的(附录 B 未覆盖)。
+
+### C.5 入参 vs 出参的命名 —— **各写各的**
+
+| 方向 | 规则 | 依据 |
+|---|---|---|
+| **入参**(AI 传给 tool 的参数) | **camelCase** | SDK 用自己的 serializer 绑定 |
+| **出参**(tool 返回的 JSON) | **snake_case** | 靠**显式** `[property: JsonPropertyName]` |
+
+🔴 **不是**靠命名策略 —— `McpToolRunner.JsonOpts` **没有设** `PropertyNamingPolicy`。
+⇒ 同一个 record 里的对外属性**要么全写 `JsonPropertyName`,要么全不写**
+(混着写会出现一半 camelCase 一半 snake_case)。
+
+### C.6 schema 的 `required` 判定
+
+C# 参数**给了默认值 ⇒ 不进 schema 的 `required`** ⇒ 契约上必填的参数**不能给默认值**。
+(SDK 从参数是否可选推导 `required`,而 C# 的「可选」= 有默认值 —— 两者语义相反。)
+
+### C.7 tool 实例的构造时机
+
+`McpToolFactory.CreateInstance<TTool>` 的 `createTargetFunc` 是:
+
+```csharp
+ctx => ActivatorUtilities.CreateInstance<TTool>(ctx.Services)
+```
+
+⇒ **tool 实例是「被调用时」才从 DI 解析的**,不是注册时。
+
+⇒ 由此推出的两条实用结论:
+
+| 做什么 | 需要注册业务服务吗 |
+|---|---|
+| 只 `ListToolsAsync()` | **不需要** —— 描述符在注册期就已固化,不含服务实例 |
+| 真调 `env_list` / `dashboard_snapshot` | **需要** —— `EnvTools` 要 `IEnvironmentRepository` + `EnvComponentReportBuilder` + `AppLogger`;`SystemTools` 要 `IDashboardService` + `IGlobalSearchService` + `SystemInfoCollector` + `BaseEnvProfileLoader` |
+
+⇒ T13 的端到端测试据此只做「层 1」(只列不调)⇒ **零 DI 依赖、不碰数据库**。
 
 ---
 
