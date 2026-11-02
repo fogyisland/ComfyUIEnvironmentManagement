@@ -226,6 +226,46 @@ public sealed class SettingsToolsTests
         Assert.Empty(writableOnly);
     }
 
+    /// <summary>
+    /// 🔴 <b>description 必须逐个列出返回字段名</b>(铁律 E)
+    /// —— AI 照 description 找字段 ⇒ description 少写一个,AI 就读不到那个值。
+    ///
+    /// <para>白名单表与 description 是两份独立的文本 ⇒ 必须有一条测试把它们钉在一起
+    /// (否则加字段时只改表忘了改 description,AI 就默默读不到 / 改不了)。</para>
+    /// </summary>
+    [Fact]
+    public void ToolDescriptions_ListEveryWhitelistedField()
+    {
+        foreach (var key in McpSettingsFields.ReadableKeys)
+        {
+            Assert.Contains(key, SettingsTools.SettingsGetToolDescription, StringComparison.Ordinal);
+        }
+
+        foreach (var key in McpSettingsFields.WritableKeys)
+        {
+            Assert.Contains(key, SettingsTools.SettingsSetToolDescription, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// 🔴 三个镜像开关是同款功能 ⇒ 能力必须对等
+    /// (漏一个,AI 就看不到那个源的镜像状态 ⇒ 无法判断该不该走镜像)。
+    /// </summary>
+    [Fact]
+    public void AllThreeMirrorSwitches_AreReadableAndWritable()
+    {
+        foreach (var key in new[]
+        {
+            "model_source_civitai_use_mirror",
+            "model_source_huggingface_use_mirror",
+            "model_source_modelscope_use_mirror",
+        })
+        {
+            Assert.Contains(key, McpSettingsFields.ReadableKeys);
+            Assert.Contains(key, McpSettingsFields.WritableKeys);
+        }
+    }
+
     // —— settings_set ————————————————————————————————————————
 
     [Fact]

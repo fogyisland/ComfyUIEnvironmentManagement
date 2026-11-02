@@ -155,6 +155,13 @@ public static class McpSettingsFields
         new("model_source_huggingface_use_mirror", McpSettingsValueKind.Bool, readable: true, writable: true,
             read: s => s.ModelSourceHuggingFaceUseMirror,
             write: (s, v) => s.ModelSourceHuggingFaceUseMirror = (bool)v),
+
+        // —— 三个镜像开关是同款功能(国内镜像)⇒ 必须能力对等 ——
+        // 漏掉 ModelScope 这一个 ⇒ AI 看不到它的状态 ⇒ 无法判断该不该走镜像
+        // (ModelScope 恰恰是国内用户最常用的源),而用户在 UI 里能改它(SettingsView.xaml)。
+        new("model_source_modelscope_use_mirror", McpSettingsValueKind.Bool, readable: true, writable: true,
+            read: s => s.ModelSourceModelScopeUseMirror,
+            write: (s, v) => s.ModelSourceModelScopeUseMirror = (bool)v),
     }.AsReadOnly();
 
     /// <summary>键名 → 字段定义(大小写不敏感查找 —— AI 传 <c>Theme</c> 也能命中)。</summary>

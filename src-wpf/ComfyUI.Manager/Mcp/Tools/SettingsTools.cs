@@ -17,7 +17,7 @@ namespace ComfyUI.Manager.Mcp.Tools;
 /// <para><b>形状</b>:非静态 <c>sealed</c> 类 + <b>构造注入</b> + 公开实例方法。</para>
 ///
 /// <para><b>🔴 红线 1 —— <c>settings_get</c> 绝不泄漏凭据</b>:
-/// 只输出 <see cref="McpSettingsFields"/> 里<b>显式列出</b>的白名单字段(19 个),
+/// 只输出 <see cref="McpSettingsFields"/> 里<b>显式列出</b>的白名单字段(20 个),
 /// 6 个凭据字段(<c>mcp_token</c> / <c>nodelist_api_token</c> / <c>civitai_api_token</c> /
 /// <c>huggingface_api_token</c> / <c>modelscope_api_token</c> / <c>github_token</c>)
 /// <b>连键名都不出现</b>在返回体里 —— 用了白名单而不是黑名单,
@@ -69,7 +69,7 @@ public sealed class SettingsTools
         + "workflow_source_civitai_enabled(布尔)、workflow_source_openart_enabled(布尔)、"
         + "model_source_civitai_enabled(布尔)、model_source_huggingface_enabled(布尔)、"
         + "model_source_modelscope_enabled(布尔)、model_source_civitai_use_mirror(布尔)、"
-        + "model_source_huggingface_use_mirror(布尔)。"
+        + "model_source_huggingface_use_mirror(布尔)、model_source_modelscope_use_mirror(布尔)。"
         + "凭据类字段(各类 API token)一律不会返回;路径类字段也不返回 —— 避免改坏用户环境。";
 
     /// <summary>改设置 tool 名。</summary>
@@ -84,13 +84,14 @@ public sealed class SettingsTools
     public const string SettingsSetToolDescription =
         "修改应用设置(有写副作用:会真的落盘到 settings.inf,重启后依然生效)。"
         + "参数:patches(必填,数组;每项含 key(字符串,字段名)与 value(该字段的新值))。"
-        + "可改字段共 17 个:theme、theme_mode、language、catalog_auto_refresh、"
+        + "可改字段共 18 个:theme、theme_mode、language、catalog_auto_refresh、"
         + "catalog_cache_ttl_minutes、max_concurrent_downloads、enable_nsfw_in_marketplace、"
         + "default_python_version、comfyui_startup_timeout_seconds、"
         + "workflow_source_community_json_enabled、workflow_source_civitai_enabled、"
         + "workflow_source_openart_enabled、model_source_civitai_enabled、"
         + "model_source_huggingface_enabled、model_source_modelscope_enabled、"
-        + "model_source_civitai_use_mirror、model_source_huggingface_use_mirror。"
+        + "model_source_civitai_use_mirror、model_source_huggingface_use_mirror、"
+        + "model_source_modelscope_use_mirror。"
         + "value 的类型必须与字段类型严格一致:布尔字段传 true/false,整数字段传整数,字符串字段传字符串。"
         + "值域限制:catalog_cache_ttl_minutes ≥ 0,max_concurrent_downloads ≥ 1,"
         + "comfyui_startup_timeout_seconds ≥ 1,theme_mode 只能是 light 或 dark。"
