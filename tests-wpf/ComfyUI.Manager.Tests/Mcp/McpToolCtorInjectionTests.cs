@@ -185,6 +185,8 @@ public sealed class McpToolCtorInjectionTests
 
         var catalogDbPath = Path.Combine(Path.GetTempPath(), $"t4-e2e-catalog-{Guid.NewGuid():N}.db");
 
+        try
+        {
         await using var host = new McpServerHost(
             port,
             "e2e-token",
@@ -201,12 +203,12 @@ public sealed class McpToolCtorInjectionTests
                 services.AddSingleton(new BaseEnvProfileLoader(Path.GetTempPath()));
                 services.AddSingleton(new CatalogRepository(new CatalogCacheStore(catalogDbPath)));
 
-                // 这两个聚合服务吃 IEnumerable<ISource> ⇒ 注册源集合本身即可
-                // (源是无参构造的接口实现,容器能自动构造)。
-                services.AddSingleton<IEnumerable<IModelSource>>(
-                    new IModelSource[] { new StubModelSource() });
-                services.AddSingleton<IEnumerable<IWorkflowSource>>(
-                    new IWorkflowSource[] { new StubWorkflowSource() });
+                // 这两个聚合服务吃 IEnumerable<ISource> ⇒ 直接把聚合服务**实例**注册进去。
+                // (fix round 1 / #6:早期版本还额外注册了
+                //  `AddSingleton<IEnumerable<IModelSource>>(...)` / `IEnumerable<IWorkflowSource>` ——
+                //  那是冗余的:容器解析 ModelMarketplaceService 时不会去要 IEnumerable<IModelSource>,
+                //  多余的注册反而让人误以为「源集合要单独注册」,T12 装配时容易照抄错。
+                //  保留一行注释说明「源集合由聚合服务的构造函数吃进去」即可。)
                 services.AddSingleton(new ModelMarketplaceService(
                     new IModelSource[] { new StubModelSource() }));
                 services.AddSingleton(new WorkflowMarketplaceService(
@@ -226,7 +228,7 @@ public sealed class McpToolCtorInjectionTests
         });
         var dashboardText = Assert.Single(dashboard.Content.OfType<TextContentBlock>()).Text;
         using var dashboardDoc = JsonDocument.Parse(dashboardText);
-        Assert.Equal(7, dashboardDoc.RootElement.GetProperty("NodeCount").GetInt64());
+        Assert.Equal(7, dashboardDoc.RootElement.GetProperty("node_count").GetInt64());
 
         var modelSearch = await client.CallToolAsync(new CallToolRequestParams
         {
@@ -239,6 +241,26 @@ public sealed class McpToolCtorInjectionTests
         var modelText = Assert.Single(modelSearch.Content.OfType<TextContentBlock>()).Text;
         using var modelDoc = JsonDocument.Parse(modelText);
         Assert.Equal("E2E 模型", modelDoc.RootElement[0].GetProperty("title").GetString());
+        }
+        finally
+        {
+            // fix round 1 / #5:测试临时文件清理 —— 别在 %TEMP% 里留垃圾。
+            try
+            {
+                if (File.Exists(catalogDbPath))
+                {
+                    File.Delete(catalogDbPath);
+                }
+            }
+            catch (IOException)
+            {
+                Console.WriteLine($"[McpToolCtorInjectionTests] 临时 catalog 库清理失败: {catalogDbPath}");
+            }
+            catch (UnauthorizedAccessException)
+            {
+                Console.WriteLine($"[McpToolCtorInjectionTests] 临时 catalog 库无权限清理: {catalogDbPath}");
+            }
+        }
     }
 
     // —— 端到端测试用的替身 ————————————————————————————————————————

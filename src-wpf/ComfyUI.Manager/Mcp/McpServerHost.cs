@@ -46,6 +46,20 @@ public sealed class McpServerHost : IAsyncDisposable
     private readonly ILoggerSink? _logger;
     private readonly List<McpServerTool> _tools;
     private readonly Action<IServiceCollection>? _configureServices;
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-01) fix round 1 / F6:串行化 Start / Stop。
+    ///
+    /// <para><b>为什么需要</b>:原先 <c>StartAsync</c> 的幂等检查与建 server 之间没有锁,
+    /// 并发两次 Start 会双双进入 ⇒ 其中一个在 <c>ListenLocalhost</c> 撞端口 ⇒ 走 catch
+    /// → dispose → <b>重抛异常</b>(而不是幂等成功)。<c>StopAsync</c> 那边则是先把
+    /// <c>_app</c> 置 null 再 await,窗口内端口未释放而 <c>IsRunning</c> 已报 false ——
+    /// 此刻并发 Start 会重绑同一端口 ⇒ 冲突异常。</para>
+    ///
+    /// <para>T11/T12 接线后「勾选/取消」与启动期自动拉起可能并发,所以现在就堵上。</para>
+    /// </summary>
+    private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+
     private WebApplication? _app;
 
     /// <summary>
@@ -99,10 +113,16 @@ public sealed class McpServerHost : IAsyncDisposable
             HealthTools.ServerInfoToolDescription),
     };
 
-    /// <summary>server 是否已启动。</summary>
+    /// <summary>
+    /// server 是否已启动。
+    ///
+    /// <para><b>语义(fix round 1 / F6)</b>:<c>true</c> 表示「本 host 持有一个正在监听的
+    /// WebApplication 实例」。它<b>不</b>等价于「端口此刻可被重新绑定」——
+    /// <see cref="StopAsync"/> 会先停再释放,期间端口仍被占用一小段时间。</para>
+    /// </summary>
     public bool IsRunning => _app is not null;
 
-    /// <summary>基址,形如 <c>http://127.0.0.1:17950/mcp</c>。</summary>
+    /// <summary>基址,形如 <c>http://127.0.0.1:17890/mcp</c>。</summary>
     public string BaseUrl => $"http://127.0.0.1:{_port}/mcp";
 
     /// <summary>已注册的 tool 数量。</summary>
@@ -112,6 +132,24 @@ public sealed class McpServerHost : IAsyncDisposable
     /// 启动 server。重复调用是幂等的(已在跑就直接返回)。
     /// </summary>
     public async Task StartAsync(CancellationToken ct = default)
+    {
+        // fix round 1 / F6:整段生命周期操作串行化 —— 并发两次 Start 只会真的启动一次,
+        // 第二次进来时看到 _app 非 null 直接幂等返回(而不是撞端口后重抛)。
+        await _lifecycleLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await StartCoreAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// 真正建 server 并启动(调用方已持有 <see cref="_lifecycleLock"/>)。
+    /// </summary>
+    private async Task StartCoreAsync(CancellationToken ct)
     {
         if (_app is not null)
         {
@@ -150,7 +188,14 @@ public sealed class McpServerHost : IAsyncDisposable
                 // stateless:不跟踪 session,无需 per-client 隔离
                 options.SessionMode = HttpServerSessionMode.Stateless;
             })
-            .WithTools(_tools);
+            // 🔴 fix round 1 / F1:必须**显式**转成 IEnumerable<McpServerTool>。
+            //
+            // 原因:`_tools` 的静态类型是 `List<McpServerTool>`,C# 更优函数成员会选
+            // **泛型**重载 `WithTools<TToolType>(...)`(恒等转换优于隐式引用转换),
+            // 而不是 `WithTools(IEnumerable<McpServerTool>)`。今天能工作靠的是 SDK 2.3.0
+            // 内部一个**未文档化**的重载解析特例 —— SDK 一改就**静默注册 0 个 tool**
+            // (不抛异常,AI 侧只表现为「工具不见了」)。显式转型把绑定钉死。
+            .WithTools((IEnumerable<McpServerTool>)_tools);
 
         var app = builder.Build();
 
@@ -205,20 +250,50 @@ public sealed class McpServerHost : IAsyncDisposable
     /// </summary>
     public async Task StopAsync(CancellationToken ct = default)
     {
-        if (_app is null)
+        // fix round 1 / F6:与 StartAsync 串行化 —— 避免「Stop 窗口内并发 Start 重绑同一端口」。
+        await _lifecycleLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await StopCoreAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// 真正停 server 并释放端口(调用方已持有 <see cref="_lifecycleLock"/>)。
+    /// </summary>
+    private async Task StopCoreAsync(CancellationToken ct)
+    {
+        var app = _app;
+        if (app is null)
         {
             return;
         }
 
-        var app = _app;
-        _app = null;
+        // fix round 1 / F6:`_app = null` **移到 stop 完成之后**。
+        // 原先先置 null 再 await ⇒ 窗口内 IsRunning 已报 false 但端口未释放,
+        // 此刻并发 Start 会重绑同一端口 ⇒ 冲突异常。
         try
         {
-            await app.StopAsync(ct);
+            await app.StopAsync(ct).ConfigureAwait(false);
         }
         finally
         {
-            await app.DisposeAsync();
+            // 无论 stop 成功与否,端口都必须释放、句柄都必须归还。
+            // 但 DisposeAsync 若抛,**不能掩盖** stop 的原始异常 —— 所以单独 try/catch 记日志。
+            try
+            {
+                await app.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception disposeEx)
+            {
+                _logger?.Warn($"MCP server 释放资源失败:{disposeEx.Message}");
+            }
+
+            _app = null;
             _logger?.Info("MCP server 已停止");
         }
     }

@@ -45,8 +45,10 @@ public static class McpToolFactory
     /// <summary>
     /// 构造一个<b>实例方法</b> tool:依赖经构造函数从 DI 解析,description 显式给定。
     /// </summary>
-    /// <typeparam name="TTool">tool 所在类(必须是非静态类 —— SDK 对静态类的
-    /// <c>WithTools&lt;T&gt;()</c> 会报 CS0718)。</typeparam>
+    /// <typeparam name="TTool">
+    /// tool 所在类。<b>必须是非静态类</b> —— C# 语言层面静态类不能作类型实参(CS0718),
+    /// 与 SDK 无关;tool <b>方法</b>可以是 static。
+    /// </typeparam>
     /// <param name="methodName">tool 方法名。</param>
     /// <param name="name">暴露给 AI 的 tool 名(如 <c>mcp_ping</c>)。</param>
     /// <param name="description">暴露给 AI 的说明。**不要留空** —— AI 靠它判断何时调用该 tool。</param>
@@ -83,7 +85,10 @@ public static class McpToolFactory
     /// 构造一个<b>静态方法</b> tool:依赖靠方法签名里的 <c>IServiceProvider</c> 参数拿,
     /// description 显式给定。
     /// </summary>
-    /// <typeparam name="TTool">tool 所在类(静态方法时类本身可以是静态的)。</typeparam>
+    /// <typeparam name="TTool">
+    /// tool 所在类。<b>必须是非静态类</b> —— C# 语言层面静态类不能作类型实参(CS0718);
+    /// tool <b>方法</b>可以是 static。
+    /// </typeparam>
     /// <param name="methodName">tool 方法名。</param>
     /// <param name="name">暴露给 AI 的 tool 名。</param>
     /// <param name="description">暴露给 AI 的说明。</param>
@@ -142,9 +147,7 @@ public static class McpToolFactory
     /// 在**注册时**就炸,好过在 AI 真的调不通时才发现。
     ///
     /// <para><b>注意</b>:DTO 参数是<b>允许</b>的(Ruling 2 明确「标量 / DTO」都行)。
-    /// 所以本守卫不能简单地把所有引用类型都拦掉 —— 只能拦「看起来像服务」的那些:
-    /// 按命名空间(本仓库的服务/仓储都住在 Services / Data / ViewModels 下)
-    /// + 类型名后缀双重判定。</para>
+    /// 所以本守卫不能简单地把所有引用类型都拦掉 —— 只能拦「看起来像服务」的那些。</para>
     /// </summary>
     private static void EnsureNoServiceParameters(MethodInfo method)
     {
@@ -176,7 +179,22 @@ public static class McpToolFactory
 
     /// <summary>
     /// 判断一个类型「看起来像服务」—— 即它大概率持有本机资源(DI 容器、DB、进程、文件)。
-    /// 判定依据:命名空间 + 类型名后缀。
+    ///
+    /// <para><b>判定顺序(fix round 1 / F3)</b>,从宽到严:
+    /// <list type="number">
+    /// <item><description><b>record 一律放行</b>(最优先)。仓库里大量真 DTO
+    /// (<c>GitResult</c> / <c>NodeOperationResult</c> / <c>ValidationResult</c> /
+    /// <c>ScanResult</c> / <c>RepoMetadata</c> / <c>ProcessRunResult</c> 等)**全是
+    /// <c>sealed record</c>**,却声明在 <c>Services</c> / <c>Data</c> 命名空间下 ——
+    /// 按命名空间一刀切会把它们全判成「服务对象」而拒收(与 Ruling 2「DTO 允许」直接冲突)。
+    /// C# 的 <c>record</c> 是语言层面的「数据载体」标记,比命名空间/命名约定更可信,
+    /// 所以它是最可靠的放行信号。</description></item>
+    /// <item><description><b>命名空间前缀</b> —— 补齐 <c>Infrastructure</c> 与 <c>Search</c>
+    /// (原先漏判:<c>LogTailer</c> / <c>VenvCreator</c> / <c>ComfySettingsWriter</c> /
+    /// <c>SearchIndex</c> 全被放行,而它们确实持有文件/进程/内存状态)。</description></item>
+    /// <item><description><b>类型名后缀</b>(兜底)—— 跨命名空间的服务类靠这条抓住。</description></item>
+    /// </list>
+    /// </para>
     /// </summary>
     private static bool LooksLikeService(Type type)
     {
@@ -185,14 +203,23 @@ public static class McpToolFactory
             return false;
         }
 
-        var ns = type.Namespace ?? string.Empty;
-        if (ns.StartsWith("ComfyUI.Manager.Services", StringComparison.Ordinal)
-            || ns.StartsWith("ComfyUI.Manager.Data", StringComparison.Ordinal)
-            || ns.StartsWith("ComfyUI.Manager.ViewModels", StringComparison.Ordinal))
+        // ① record 优先放行 —— 语言层面的数据载体标记,比任何命名约定都可靠。
+        if (IsRecordType(type))
         {
-            return true;
+            return false;
         }
 
+        // ② 命名空间前缀。
+        var ns = type.Namespace ?? string.Empty;
+        foreach (var prefix in ServiceNamespacePrefixes)
+        {
+            if (ns.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        // ③ 类型名后缀(兜底):跨命名空间的服务类靠这条抓住。
         var name = type.Name;
         foreach (var suffix in ServiceNameSuffixes)
         {
@@ -204,6 +231,36 @@ public static class McpToolFactory
 
         return false;
     }
+
+    /// <summary>
+    /// 判断一个类型是不是 C# <c>record</c>。
+    ///
+    /// <para><b>怎么判</b>:编译器为每个 record 生成一个合成的 <c>&lt;Clone&gt;$</c> 方法
+    /// —— 任何 record(含 record struct)都有,普通 class 没有。这是唯一不依赖命名约定、
+    /// 又不依赖反射私有字段名的可靠信号。</para>
+    /// </summary>
+    private static bool IsRecordType(Type type)
+    {
+        // record struct 也会生成 <Clone>$;但它已经是值类型,上面一步就放行了。
+        return type.GetMethod(
+            "<Clone>$",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is not null;
+    }
+
+    /// <summary>
+    /// 「本仓库的服务/仓储住在哪」的命名空间前缀。
+    /// <para>补齐 <c>Infrastructure</c>(<c>LogTailer</c> / <c>VenvCreator</c> /
+    /// <c>ComfySettingsWriter</c> / <c>ProcessLauncher</c> …)与
+    /// <c>Search</c>(<c>SearchIndex</c> …)—— 这两个原先漏判,fix round 1 / F3 补上。</para>
+    /// </summary>
+    private static readonly string[] ServiceNamespacePrefixes =
+    {
+        "ComfyUI.Manager.Services",
+        "ComfyUI.Manager.Data",
+        "ComfyUI.Manager.ViewModels",
+        "ComfyUI.Manager.Infrastructure",
+        "ComfyUI.Manager.Search",
+    };
 
     /// <summary>服务类常见的类型名后缀。</summary>
     private static readonly string[] ServiceNameSuffixes =

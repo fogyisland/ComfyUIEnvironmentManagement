@@ -51,11 +51,17 @@ public sealed class MarketTools
     public const string ModelSearchToolDescription =
         "在模型市场(CivitAI / HuggingFace / ModelScope)搜索可下载模型(只读)。"
         + "参数:query(必填,非空关键词);maxResultsPerSource(可选,默认 50,上限 100,单个来源最多取几条);"
-        + "sourceFilter(可选,只查某一个来源:CivitAi / HuggingFace / ModelScope,不给则查所有已启用来源);"
+        + "sourceFilter(可选,只查某一个来源,合法取值只有三个:CivitAi / HuggingFace / ModelScope —— "
+        + "不传则查所有已启用来源);"
         + "includeNsfw(可选,默认 null = 跟随用户在设置里的 NSFW 开关;显式传 true/false 则覆盖该开关);"
         + "baseModel(可选,按基础模型过滤,如 SDXL / Flux)。"
-        + "返回 JSON 字符串,是命中模型数组,每项含来源、来源 id、标题、类型(kind)、作者、基础模型、"
-        + "下载数、评分、标签、预览图地址,以及可下载版本列表(每个版本含体积与主文件下载地址)。"
+        + "返回 JSON 字符串,是命中模型数组,每项含:source(来源)、source_id(来源内 id)、title(标题)、"
+        + "kind(类型:Checkpoint / LORA / VAE / Controlnet / …)、base_model(基础模型)、author(作者)、"
+        + "nsfw_kind(NSFW 分级)、download_count(下载数)、rating_stars(评分)、tags(标签)、"
+        + "source_url(模型页面地址)、preview_image_url(预览图地址),"
+        + "以及 versions(可下载版本数组,每项含 id / name / size_bytes / primary_download_url / "
+        + "primary_file_name / primary_file_format / files(文件数组,含 name / format / size_bytes / "
+        + "download_url / is_primary))。"
         + "用途:回答「有没有 SDXL 的某某模型 / 某个模型在哪下」这类问题。";
 
     /// <summary>工作流搜索 tool 名。</summary>
@@ -119,13 +125,12 @@ public sealed class MarketTools
     public Task<string> ModelSearchAsync(
         string query,
         int maxResultsPerSource = 50,
-        ModelSourceKind? sourceFilter = null,
+        ModelSourceFilter? sourceFilter = null,
         bool? includeNsfw = null,
         string? baseModel = null,
         CancellationToken ct = default)
         => McpToolRunner.RunAsync(async () =>
         {
-            ct.ThrowIfCancellationRequested();
             var trimmed = query?.Trim() ?? string.Empty;
             if (trimmed.Length == 0)
             {
@@ -139,20 +144,40 @@ public sealed class MarketTools
             }
 
             // Ruling 13:null → 跟随用户设置;显式值 → 覆盖。绝不把服务层的默认值(true)直接透传。
-            var effectiveNsfw = includeNsfw ?? _settings.EnableNsfwInMarketplace;
+            var isNsfwEnabled = includeNsfw ?? _settings.EnableNsfwInMarketplace;
 
             var entries = await _modelMarketplace.LoadAllAsync(
                 query: trimmed,
                 maxResultsPerSource: maxResultsPerSource,
-                sourceFilter: sourceFilter,
+                sourceFilter: ToModelSourceKind(sourceFilter),
                 progress: null,
-                includeNsfw: effectiveNsfw,
+                includeNsfw: isNsfwEnabled,
                 baseModel: string.IsNullOrWhiteSpace(baseModel) ? null : baseModel.Trim(),
                 ct: ct).ConfigureAwait(false);
 
             var items = entries.Select(ProjectModel).ToList();
             return JsonSerializer.Serialize(items, McpToolRunner.JsonOpts);
         }, ct);
+
+    /// <summary>
+    /// 把对外的 <see cref="ModelSourceFilter"/> 翻译成领域层的 <see cref="ModelSourceKind"/>。
+    ///
+    /// <para><b>为什么不直接用 <see cref="ModelSourceKind"/></b>(fix round 1 / #10):
+    /// 领域枚举带一个哨兵值 <c>Unknown = 3</c> —— 它是「解析不出来」的内部标记,
+    /// 不是合法的来源筛选值。若直接拿它当 tool 参数,SDK 生成的 JSON schema 会把
+    /// <c>"Unknown"</c> 一起列进枚举 ⇒ AI 传 <c>"Unknown"</c> 会匹配不到任何 source
+    /// ⇒ <b>静默返回空数组</b>(AI 以为「没搜到」,实际是参数非法)。
+    /// 对外枚举只列三个真来源,schema 与 description 一致,语义无歧义。</para>
+    /// </summary>
+    private static ModelSourceKind? ToModelSourceKind(ModelSourceFilter? filter) => filter switch
+    {
+        null => null,
+        ModelSourceFilter.CivitAi => ModelSourceKind.CivitAi,
+        ModelSourceFilter.HuggingFace => ModelSourceKind.HuggingFace,
+        ModelSourceFilter.ModelScope => ModelSourceKind.ModelScope,
+        _ => throw new ArgumentOutOfRangeException(
+            nameof(filter), filter, "sourceFilter 只接受 CivitAi / HuggingFace / ModelScope"),
+    };
 
     /// <summary>
     /// 搜索工作流市场 —— 返回 JSON 文本(命中工作流数组)。
@@ -166,7 +191,6 @@ public sealed class MarketTools
         CancellationToken ct = default)
         => McpToolRunner.RunAsync(async () =>
         {
-            ct.ThrowIfCancellationRequested();
             var trimmed = query?.Trim() ?? string.Empty;
             if (trimmed.Length == 0)
             {
@@ -196,7 +220,6 @@ public sealed class MarketTools
     public Task<string> CatalogSearchAsync(string query, int limit = 50, CancellationToken ct = default)
         => McpToolRunner.RunAsync(() =>
         {
-            ct.ThrowIfCancellationRequested();
             var trimmed = query?.Trim() ?? string.Empty;
             if (trimmed.Length == 0)
             {
@@ -292,6 +315,29 @@ public sealed class MarketTools
 }
 
 // —— AI 面向的 DTO(字段名 snake_case,让 AI 读得直白)———————————————————
+
+/// <summary>
+/// v1.0.0.x (2026-11-01) T4:<c>model_search</c> 的 <c>sourceFilter</c> 参数取值。
+///
+/// <para><b>为什么不直接暴露领域枚举 <c>ModelSourceKind</c></b>(fix round 1 / #10):
+/// 领域枚举带一个哨兵值 <c>Unknown = 3</c> —— 它是「解析不出来」的<b>内部标记</b>,
+/// 不是合法的来源筛选值。若直接拿它当 tool 参数,SDK 生成的 JSON schema 会把
+/// <c>"Unknown"</c> 一起列进枚举 ⇒ AI 传 <c>"Unknown"</c> 匹配不到任何 source
+/// ⇒ <b>静默返回空数组</b>(AI 以为「没搜到」,实际是参数非法)。</para>
+///
+/// <para>本枚举只列三个真来源 ⇒ schema 枚举与 description 承诺完全一致,语义无歧义。</para>
+/// </summary>
+public enum ModelSourceFilter
+{
+    /// <summary>CivitAI 模型市场。</summary>
+    CivitAi = 0,
+
+    /// <summary>HuggingFace 模型市场。</summary>
+    HuggingFace = 1,
+
+    /// <summary>ModelScope(魔搭)模型市场。</summary>
+    ModelScope = 2,
+}
 
 /// <summary>v1.0.0.x (2026-11-01) T4:<c>model_search</c> 的单条命中模型。</summary>
 /// <param name="Source">来源(CivitAi / HuggingFace / ModelScope)。</param>

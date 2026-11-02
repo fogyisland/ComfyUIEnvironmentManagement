@@ -48,10 +48,13 @@ public static class McpToolRunner
     };
 
     /// <summary>
-    /// 执行 tool 主体,统一处理异常。
+    /// 执行 tool 主体,统一处理异常与取消。
     /// </summary>
     /// <param name="body">tool 主体 —— 返回值就是 tool 返回给 AI 的 JSON 文本。</param>
-    /// <param name="ct">取消令牌。取消时 <see cref="OperationCanceledException"/> 直接向上抛。</param>
+    /// <param name="ct">
+    /// 取消令牌。已取消时抛 <see cref="OperationCanceledException"/>(直接向上抛,
+    /// <b>不</b>转成错误 envelope —— 取消不是错误)。
+    /// </param>
     /// <returns>
     /// 正常 → <paramref name="body"/> 的返回值;
     /// 异常 → 结构化错误 envelope 的 JSON 文本。
@@ -62,6 +65,10 @@ public static class McpToolRunner
 
         try
         {
+            // fix round 1 / #3:此前 ct 形参收了却完全没用 —— 取消请求根本不会中断
+            // tool。在入口处显式检查一次,取消语义才有意义。
+            ct.ThrowIfCancellationRequested();
+
             return await body().ConfigureAwait(false);
         }
         catch (OperationCanceledException)

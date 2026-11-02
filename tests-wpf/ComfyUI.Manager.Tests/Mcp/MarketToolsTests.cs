@@ -29,7 +29,7 @@ namespace ComfyUI.Manager.Tests.Mcp;
 /// <para><b>NSFW(Ruling 13)</b>:本文件重点验证 <c>includeNsfw</c> 为 null 时跟随
 /// <see cref="Settings.EnableNsfwInMarketplace"/>,显式传值时覆盖。</para>
 /// </summary>
-public sealed class MarketToolsTests
+public sealed class MarketToolsTests : IDisposable
 {
     // —— fake 替身 ————————————————————————————————————————————————
 
@@ -43,6 +43,9 @@ public sealed class MarketToolsTests
         public string DisplayName => "FakeCivitAI";
 
         public bool IsEnabled { get; set; } = true;
+
+        /// <summary>置 true ⇒ 搜索命中为空(「搜不到」是合法状态,不是错误)。</summary>
+        public bool ReturnEmpty { get; set; }
 
         /// <summary>最近一次 SearchAsync 收到的 includeNsfw(用来验证 Ruling 13)。</summary>
         public bool? LastIncludeNsfw { get; private set; }
@@ -67,6 +70,13 @@ public sealed class MarketToolsTests
         {
             LastIncludeNsfw = includeNsfw;
             LastBaseModel = baseModel;
+
+            if (ReturnEmpty)
+            {
+                // 「搜不到」是合法状态 —— 不能当成错误抛,也不能返回错误 envelope。
+                IReadOnlyList<ModelEntry> noHits = Array.Empty<ModelEntry>();
+                return Task.FromResult(noHits);
+            }
 
             var entry = new ModelEntry
             {
@@ -103,9 +113,19 @@ public sealed class MarketToolsTests
 
         public bool IsEnabled { get; set; } = true;
 
+        /// <summary>置 true ⇒ 搜索命中为空(「搜不到」是合法状态,不是错误)。</summary>
+        public bool ReturnEmpty { get; set; }
+
         public Task<IReadOnlyList<WorkflowEntry>> SearchAsync(
             string query, int maxResults, CancellationToken ct = default)
         {
+            if (ReturnEmpty)
+            {
+                // 「搜不到」是合法状态 —— 不能当成错误抛,也不能返回错误 envelope。
+                IReadOnlyList<WorkflowEntry> noHits = Array.Empty<WorkflowEntry>();
+                return Task.FromResult(noHits);
+            }
+
             var entry = new WorkflowEntry
             {
                 Source = WorkflowSourceKind.CivitAi,
@@ -133,11 +153,17 @@ public sealed class MarketToolsTests
     /// <para><b>不能用 <c>:memory:</c></b> —— <c>CatalogCacheStore.Open()</c> 每次调用都
     /// <c>new SqliteConnection(...)</c>,内存库在**每条连接**都是独立数据库,
     /// 写入的数据下一次连接就读不到。测试必须用真文件。</para>
+    /// <para>文件路径登记到 <see cref="_tempDbFiles"/> —— 用例结束后由 <see cref="Dispose"/> 删掉
+    /// (fix round 1 / #5:测试不许在 %TEMP% 里留垃圾)。</para>
     /// </summary>
-    private static string NewCatalogDbPath()
-        => Path.Combine(Path.GetTempPath(), $"t4-catalog-{Guid.NewGuid():N}.db");
+    private string NewCatalogDbPath()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"t4-catalog-{Guid.NewGuid():N}.db");
+        _tempDbFiles.Add(path);
+        return path;
+    }
 
-    private static (MarketTools Tool, FakeModelSource Model, FakeWorkflowSource Workflow)
+    private (MarketTools Tool, FakeModelSource Model, FakeWorkflowSource Workflow)
         CreateTool(Settings settings, bool nsfwEnabled = false)
     {
         var modelSource = new FakeModelSource { IsEnabled = true };
@@ -255,6 +281,19 @@ public sealed class MarketToolsTests
         Assert.Contains("maxResultsPerSource", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
     }
 
+    /// <summary>命中为空 ⇒ 返回空数组,<b>不是</b>错误 envelope。</summary>
+    [Fact]
+    public async Task ModelSearchAsync_EmptyResult_ReturnsEmptyArray()
+    {
+        var (tool, model, _) = CreateTool(MakeSettings(enableNsfw: false));
+        model.ReturnEmpty = true;
+
+        var json = await tool.ModelSearchAsync("checkpoint");
+
+        using var doc = JsonDocument.Parse(json);
+        Assert.Empty(doc.RootElement.EnumerateArray().ToList());
+    }
+
     // —— workflow_search ————————————————————————————————————————————
 
     [Fact]
@@ -295,6 +334,19 @@ public sealed class MarketToolsTests
 
         var error = AssertErrorEnvelope(json);
         Assert.Contains("maxResultsPerSource", error.GetProperty("message").GetString()!, StringComparison.Ordinal);
+    }
+
+    /// <summary>命中为空 ⇒ 返回空数组,<b>不是</b>错误 envelope。</summary>
+    [Fact]
+    public async Task WorkflowSearchAsync_EmptyResult_ReturnsEmptyArray()
+    {
+        var (tool, _, workflow) = CreateTool(MakeSettings(enableNsfw: false));
+        workflow.ReturnEmpty = true;
+
+        var json = await tool.WorkflowSearchAsync("workflow");
+
+        using var doc = JsonDocument.Parse(json);
+        Assert.Empty(doc.RootElement.EnumerateArray().ToList());
     }
 
     // —— catalog_search ————————————————————————————————————————————
@@ -376,6 +428,35 @@ public sealed class MarketToolsTests
     }
 
     // —— 工具 ————————————————————————————————————————————————
+
+    /// <summary>登记的临时 catalog 库文件路径 —— 用例结束后统一删除。</summary>
+    private readonly List<string> _tempDbFiles = new();
+
+    /// <summary>清理所有临时 SQLite 文件 —— 避免测试在 %TEMP% 里留垃圾(fix round 1 / #5)。</summary>
+    public void Dispose()
+    {
+        foreach (var path in _tempDbFiles)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (IOException)
+            {
+                // 清理失败不应让测试失败 —— 但也不能静默吞掉,写一行到控制台便于排查。
+                Console.WriteLine($"[MarketToolsTests] 临时库文件清理失败: {path}");
+            }
+            catch (UnauthorizedAccessException)
+            {
+                Console.WriteLine($"[MarketToolsTests] 临时库文件无权限清理: {path}");
+            }
+        }
+
+        _tempDbFiles.Clear();
+    }
 
     /// <summary>断言返回值是结构化错误 envelope,并返回其中的 <c>error</c> 节点。</summary>
     private static JsonElement AssertErrorEnvelope(string json)

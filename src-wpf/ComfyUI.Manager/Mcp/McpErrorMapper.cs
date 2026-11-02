@@ -73,6 +73,20 @@ public static class McpErrorMapper
     /// <summary>确认 token 无效 / 过期 / 已消费。</summary>
     public const string ConfirmInvalid = "CONFIRM_INVALID";
 
+    /// <summary>
+    /// v1.0.0.x (2026-11-01) fix round 1(Ruling B):<b>调用方参数不合法</b>。
+    ///
+    /// <para><b>为什么单独一个码</b>:参数校验失败原本落进兜底分支 ⇒ 错误码是
+    /// <see cref="Internal"/> ⇒ AI 读成「里面坏了,稍后重试」⇒ <b>会拿同一个错参数
+    /// 反复重试</b>(错误的行动建议比没码更糟)。这个码让 AI 明确知道「是你调错了,
+    /// 改参数再来」,与「内部错误,稍后重试」区分开。</para>
+    ///
+    /// <para>由 <see cref="ArgumentException"/>(含其派生类
+    /// <see cref="ArgumentOutOfRangeException"/> / <see cref="ArgumentNullException"/>)
+    /// 自动产生 —— tool 的参数校验统一抛这一族异常。</para>
+    /// </summary>
+    public const string InvalidArgument = "INVALID_ARGUMENT";
+
     /// <summary>未分类的内部错误。</summary>
     public const string Internal = "INTERNAL";
 
@@ -86,35 +100,39 @@ public static class McpErrorMapper
     {
         ArgumentNullException.ThrowIfNull(ex);
 
+        // 一律走安全文本 —— 异常以 null message 构造时,Exception.Message 的框架默认实现
+        // 会返回 "Exception of type '全名' was thrown."(带内部类型全名),必须拦掉。
+        var message = SafeMessage(ex);
+
         return ex switch
         {
             // 细粒度原因码(如 ENV_NAME_INVALID / TEMPLATE_CONFIG_MISSING)放 Detail,
             // 粗粒度的 ENV_CREATE_FAILED 留在 Code —— 两边信息都不丢。
             EnvCreatorService.CreateEnvException createEnv =>
-                new McpError(EnvCreateFailed, createEnv.Message, Detail("cause_code", CauseCode(createEnv.Code))),
+                new McpError(EnvCreateFailed, message, Detail("cause_code", CauseCode(createEnv.Code))),
 
             EnvDeleterService.DeleteException delete =>
-                new McpError(EnvDeleteFailed, delete.Message, Detail("cause_code", CauseCode(delete.Code))),
+                new McpError(EnvDeleteFailed, message, Detail("cause_code", CauseCode(delete.Code))),
 
             // venv 是「创建环境」链路的一环,失败码与创建环境一致。
             VenvCreator.VenvCreationException =>
-                new McpError(EnvCreateFailed, ex.Message),
+                new McpError(EnvCreateFailed, message),
 
             NodeRepoQueryService.RepoNotFoundException repoNotFound =>
                 new McpError(
                     NodeNotFound,
-                    repoNotFound.Message,
+                    message,
                     Detail(("owner", repoNotFound.Owner), ("repo", repoNotFound.Repo))),
 
             RateLimitException =>
-                new McpError(RateLimited, ex.Message),
+                new McpError(RateLimited, message),
 
             // 🔴 ServiceLaunchException 在 ProcessLauncher 里有 4 个抛出点,语义各不相同:
             //    L181 端口被占用 / L278 无法启动 python 进程 / L284 Process.Start 返回 null /
             //    L762 进程提前退出。只有 1/4 是端口问题 —— 其余三种若错报 PORT_IN_USE,
             //    AI 会反复换端口重试(错误的行动建议比不给错误码更糟),故单列 SERVICE_LAUNCH_FAILED。
             ServiceLaunchException serviceLaunch =>
-                MapServiceLaunch(serviceLaunch),
+                MapServiceLaunch(serviceLaunch, message),
 
             // junction 创建失败不影响 ComfyUI 主进程可用性(ProcessLauncher 内部只记 INFO 日志),
             // 归 INTERNAL。
@@ -122,17 +140,69 @@ public static class McpErrorMapper
             // 拼进了 Message(构造签名是 (message, exitCode, stderr),没有独立属性可读),
             // 所以这里退而用统一的 exception 类型名,不为拿 stderr 去解析 Message 字符串。
             JunctionLinker.JunctionCreationException =>
-                new McpError(Internal, ex.Message, Detail("exception", nameof(JunctionLinker.JunctionCreationException))),
+                new McpError(Internal, message, Detail("exception", nameof(JunctionLinker.JunctionCreationException))),
 
             // tool 主动抛出的领域错误(含 McpConfirmException —— 它是本类的子类)。
             McpToolException tool =>
-                new McpError(tool.Code, tool.Message),
+                new McpError(tool.Code, message),
+
+            // 🔴 fix round 1(Ruling B):参数不合法 → INVALID_ARGUMENT。
+            //    必须放在 `_` 兜底分支**之前** —— C# switch 表达式按书写顺序匹配。
+            //    ArgumentOutOfRangeException / ArgumentNullException 都是
+            //    ArgumentException 的派生类,一个 case 覆盖三者。
+            //    Detail 带参数名(ParamName)⇒ AI 知道该改哪个参数。
+            ArgumentException argument =>
+                new McpError(
+                    InvalidArgument,
+                    message,
+                    string.IsNullOrWhiteSpace(argument.ParamName)
+                        ? null
+                        : Detail("parameter", argument.ParamName)),
 
             // 未分类:只给 INTERNAL + 原始 message。类型名放 Detail(结构化字段),
             // 绝不放 Message —— Message 是 AI 看得见的文本,类型名等于泄漏内部结构。
-            _ => new McpError(Internal, ex.Message, Detail("exception", ex.GetType().Name)),
+            _ => new McpError(Internal, message, Detail("exception", ex.GetType().Name)),
         };
     }
+
+    /// <summary>
+    /// 取一条<b>可以安全交给 AI</b>的异常消息。
+    ///
+    /// <para><b>为什么要专门一层</b>(fix round 1 / T3-F1):自定义异常以 <c>null</c> message
+    /// 构造时,<see cref="Exception.Message"/> 的<b>框架默认实现</b>返回
+    /// <c>"Exception of type 'ComfyUI.Manager.Mcp.McpToolException' was thrown."</c> ——
+    /// <b>带内部类型全名</b>,直接违反「Message 绝不含异常类型名」铁律。
+    /// 仓库自有的 <c>CreateEnvException</c> / <c>DeleteException</c> 传 null message
+    /// 同样命中。</para>
+    ///
+    /// <para><b>兜底顺序</b>:① 空白 / null ⇒ 通用安全文案;② 消息里含本异常的类型全名
+    /// (框架默认文案)⇒ 同样换成通用安全文案;③ 其余 ⇒ 原样返回。</para>
+    /// </summary>
+    private static string SafeMessage(Exception ex)
+    {
+        var message = ex.Message;
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return DefaultFailureMessage;
+        }
+
+        // 框架在 message 为 null 时生成的默认文案含类型全名 —— 认出来并替换掉。
+        var typeFullName = ex.GetType().FullName;
+        if (!string.IsNullOrEmpty(typeFullName)
+            && message.Contains(typeFullName, StringComparison.Ordinal))
+        {
+            return DefaultFailureMessage;
+        }
+
+        return message;
+    }
+
+    /// <summary>
+    /// 异常没有可用消息时的通用文案。
+    /// <para>刻意<b>不含</b>异常类型名、不含堆栈 —— AI 只需要知道「失败了」,
+    /// 排障信息走 <c>Detail</c> 与应用日志。</para>
+    /// </summary>
+    private const string DefaultFailureMessage = "操作失败(原因未提供详细信息)";
 
     /// <summary>
     /// <see cref="ServiceLaunchException"/> 的四义分流:端口冲突 vs 其它启动失败。
@@ -147,14 +217,14 @@ public static class McpErrorMapper
     /// (如 <c>bool IsPortConflict</c>),但那要改生产代码 <c>ProcessLauncher.cs</c>,
     /// 超出本 task 范围 —— 已记入 task-3-report.md 交由控制者裁决。</para>
     /// </summary>
-    private static McpError MapServiceLaunch(ServiceLaunchException ex)
+    private static McpError MapServiceLaunch(ServiceLaunchException ex, string safeMessage)
     {
         const string portConflictMarker = "被占用";
 
-        var isPortConflict = ex.Message.Contains(portConflictMarker, StringComparison.Ordinal);
+        var isPortConflict = safeMessage.Contains(portConflictMarker, StringComparison.Ordinal);
         var code = isPortConflict ? PortInUse : ServiceLaunchFailed;
 
-        return new McpError(code, ex.Message, Detail("exception", nameof(ServiceLaunchException)));
+        return new McpError(code, safeMessage, Detail("exception", nameof(ServiceLaunchException)));
     }
 
     /// <summary>
@@ -202,12 +272,25 @@ public class McpToolException : Exception
 
     /// <summary>构造一个带错误码的领域异常。</summary>
     /// <param name="code">MCP 错误码,不可为空。</param>
-    /// <param name="message">人类可读的原因(不得包含堆栈或内部类型名)。</param>
+    /// <param name="message">
+    /// 人类可读的原因(不得包含堆栈或内部类型名)。
+    /// <para><b>不可为 null / 空白</b>(fix round 1 / T3-F1):异常以 null message 构造时,
+    /// <see cref="Exception.Message"/> 的框架默认实现会返回
+    /// <c>"Exception of type 'ComfyUI.Manager.Mcp.McpToolException' was thrown."</c> ——
+    /// <b>带内部类型全名</b>,会随 <see cref="McpErrorMapper.Map"/> 一起交给 AI,
+    /// 违反「Message 绝不含异常类型名」铁律。在构造点就拦掉。</para>
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="code"/> 为空,或 <paramref name="message"/> 为 null / 空白。</exception>
     public McpToolException(string code, string message) : base(message)
     {
         if (string.IsNullOrWhiteSpace(code))
         {
             throw new ArgumentException("错误码不能为空", nameof(code));
+        }
+
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            throw new ArgumentException("错误消息不能为空 —— 它会被直接交给 AI", nameof(message));
         }
 
         Code = code;

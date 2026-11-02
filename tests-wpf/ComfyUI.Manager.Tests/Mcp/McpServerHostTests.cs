@@ -6,8 +6,10 @@ using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ComfyUI.Manager.Infrastructure;
 using ComfyUI.Manager.Mcp;
 using ComfyUI.Manager.Mcp.Tools;
+using ComfyUI.Manager.Services;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -30,7 +32,18 @@ public sealed class McpServerHostTests : IDisposable
 {
     private static int _nextPort = 17950;
 
-    /// <summary>递增取一个当前空闲端口,避免并行跑时撞端口。</summary>
+    /// <summary>
+    /// 取一个当前可用的空闲端口。
+    ///
+    /// <para><b>fix round 1 / F9.2</b>:原实现有两个问题 ——
+    /// ① <c>port &gt; 65000</c> 后虽然重置了计数器,<b>却仍然使用那个越界 port</b>;
+    /// ② 「探测 → 释放 → 之后再用」存在 <b>TOCTOU</b> 窗口(探测与真正绑定之间,
+    /// 端口可能被别的进程抢走)。</para>
+    ///
+    /// <para><b>现在改成</b>:真正绑定一次(确认端口可用)再释放;绑不上就换下一个端口重试。
+    /// 端口在探测与真正绑定之间被抢走这一残余窗口由
+    /// <see cref="StartHostAsync"/> 的「绑定失败就换下一个端口」重试兜底。</para>
+    /// </summary>
     private static int FreePort()
     {
         for (var i = 0; i < 200; i++)
@@ -38,7 +51,9 @@ public sealed class McpServerHostTests : IDisposable
             var port = Interlocked.Increment(ref _nextPort);
             if (port > 65000)
             {
+                // 重置计数器**并**用重置后的值继续 —— 原实现这里仍用越界的 port。
                 Interlocked.Exchange(ref _nextPort, 17950);
+                port = 17950;
             }
 
             var listener = new TcpListener(System.Net.IPAddress.Loopback, port);
@@ -55,6 +70,44 @@ public sealed class McpServerHostTests : IDisposable
         }
 
         throw new InvalidOperationException("找不到空闲端口");
+    }
+
+    /// <summary>
+    /// 起一个 host —— <b>端口被占用时自动换下一个端口重试</b>(fix round 1 / F9.2)。
+    ///
+    /// <para>这条重试是 TOCTOU 窗口的兜底:<see cref="FreePort"/> 探测完就释放了端口,
+    /// 真正起 server 时它可能已被别的进程抢走(并行跑测试时尤其容易发生)。
+    /// 直接抛 <see cref="SocketException"/> 会让测试变成 flaky —— 重试即可消除。</para>
+    /// </summary>
+    private static async Task<McpServerHost> StartHostAsync(
+        string bearerToken = "test-token",
+        IEnumerable<McpServerTool>? tools = null,
+        Action<IServiceCollection>? configureServices = null)
+    {
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            var port = FreePort();
+            var host = new McpServerHost(port, bearerToken, null, tools, configureServices);
+            try
+            {
+                await host.StartAsync();
+                return host;
+            }
+            catch (SocketException)
+            {
+                // 端口在探测与绑定之间被抢走 —— 换下一个重试。
+                await host.DisposeAsync();
+            }
+        }
+
+        throw new InvalidOperationException("连续 20 次都没能绑到空闲端口");
+    }
+
+    /// <summary>从 <see cref="McpServerHost.BaseUrl"/> 里取端口号。</summary>
+    private static int PortOf(McpServerHost host)
+    {
+        var uri = new Uri(host.BaseUrl);
+        return uri.Port;
     }
 
     /// <summary>用 SDK 客户端连上 host。</summary>
@@ -79,13 +132,10 @@ public sealed class McpServerHostTests : IDisposable
     [Fact]
     public async Task StartAsync_ServesMcpEndpoint_AndRegistersTools()
     {
-        var port = FreePort();
-        await using var host = new McpServerHost(port, "test-token", null);
-
-        await host.StartAsync();
+        await using var host = await StartHostAsync();
 
         Assert.True(host.IsRunning);
-        Assert.Equal($"http://127.0.0.1:{port}/mcp", host.BaseUrl);
+        Assert.Equal($"http://127.0.0.1:{PortOf(host)}/mcp", host.BaseUrl);
 
         await using var client = await ConnectAsync(host.BaseUrl, "test-token");
         var tools = await client.ListToolsAsync();
@@ -102,9 +152,7 @@ public sealed class McpServerHostTests : IDisposable
     [Fact]
     public async Task ListToolsAsync_EveryToolHasNonEmptyDescription()
     {
-        var port = FreePort();
-        await using var host = new McpServerHost(port, "test-token", null);
-        await host.StartAsync();
+        await using var host = await StartHostAsync();
 
         await using var client = await ConnectAsync(host.BaseUrl, "test-token");
         var tools = await client.ListToolsAsync();
@@ -120,9 +168,7 @@ public sealed class McpServerHostTests : IDisposable
     [Fact]
     public async Task CallToolAsync_Ping_ReturnsPong()
     {
-        var port = FreePort();
-        await using var host = new McpServerHost(port, "test-token", null);
-        await host.StartAsync();
+        await using var host = await StartHostAsync();
 
         await using var client = await ConnectAsync(host.BaseUrl, "test-token");
         var result = await client.CallToolAsync(new CallToolRequestParams
@@ -137,32 +183,80 @@ public sealed class McpServerHostTests : IDisposable
 
     /// <summary>
     /// tool 的 JSON schema **不能**把服务对象暴露给 AI。
-    /// 探针 tool 没有业务参数,schema 应为空 —— 依赖是走 IServiceProvider 注入的。
+    ///
+    /// <para><b>fix round 1 / F5</b>:原断言是「schema 文本里不含 <c>McpServerInfo</c> /
+    /// <c>IServiceProvider</c>」—— <b>这是空断言</b>:只要 tool 恰好没有这两个类型的参数就必然通过,
+    /// 哪怕 schema 里塞满了别的东西也一样通过。现在改成<b>结构断言</b>:
+    /// 逐个属性检查 —— 不允许出现 <c>type: object</c> / <c>type: array</c> 这类复合类型,
+    /// 也不允许 schema 里出现 <c>$ref</c> / <c>$defs</c>(它们指向被内联的复杂对象定义)。</para>
+    ///
+    /// <para>同时用一个<b>带标量参数</b>的探针 tool 兜底:它必须有那两个标量属性 ——
+    /// 证明结构断言不是靠「什么都没注册」蒙混过关。</para>
     /// </summary>
     [Fact]
-    public async Task ListToolsAsync_SchemaDoesNotLeakServiceObjects()
+    public async Task ListToolsAsync_SchemaExposesOnlyScalarProperties()
     {
-        var port = FreePort();
-        await using var host = new McpServerHost(port, "test-token", null);
-        await host.StartAsync();
+        var tools = new List<McpServerTool>
+        {
+            McpToolFactory.CreateStatic<ToolsWithScalarParam>("Good", "mcp_scalar_probe", "标量参数探针"),
+        };
+
+        await using var host = await StartHostAsync(tools: tools);
 
         await using var client = await ConnectAsync(host.BaseUrl, "test-token");
-        var tools = await client.ListToolsAsync();
+        var listed = await client.ListToolsAsync();
 
-        foreach (var tool in tools)
+        var probe = Assert.Single(listed, t => t.Name == "mcp_scalar_probe");
+        var schema = probe.JsonSchema;
+
+        // ① 探针必须**有**那两个标量属性 —— 否则下面的断言就是空断言。
+        var properties = schema.TryGetProperty("properties", out var propsElement)
+            ? propsElement
+            : default;
+        Assert.True(schema.TryGetProperty("properties", out _),
+            "探针 tool 的 schema 必须有 properties 节点");
+        Assert.True(properties.TryGetProperty("label", out _), "schema 里必须有 label 标量属性");
+        Assert.True(properties.TryGetProperty("count", out _), "schema 里必须有 count 标量属性");
+
+        foreach (var tool in listed)
         {
-            var schema = tool.JsonSchema.ToString();
-            Assert.DoesNotContain("McpServerInfo", schema, StringComparison.Ordinal);
-            Assert.DoesNotContain("IServiceProvider", schema, StringComparison.Ordinal);
+            var toolSchema = tool.JsonSchema;
+
+            // ② 不允许引用外部/内联定义 —— 那是复杂对象(服务)的入口。
+            Assert.False(toolSchema.TryGetProperty("$defs", out _),
+                $"tool '{tool.Name}' 的 schema 出现了 $defs —— 疑似泄漏了服务对象定义");
+            Assert.False(toolSchema.TryGetProperty("$ref", out _),
+                $"tool '{tool.Name}' 的 schema 出现了 $ref —— 疑似泄漏了服务对象定义");
+
+            // ③ 逐个属性:只允许标量 / 枚举 / 数组(标量数组),不允许 object。
+            if (!toolSchema.TryGetProperty("properties", out var toolProps))
+            {
+                continue;
+            }
+
+            foreach (var prop in toolProps.EnumerateObject())
+            {
+                if (!prop.Value.TryGetProperty("type", out var typeElement))
+                {
+                    // 没有 type 的属性只可能是 $ref 形态,上面已排除。
+                    continue;
+                }
+
+                var type = typeElement.ValueKind == JsonValueKind.String
+                    ? typeElement.GetString()
+                    : null;
+
+                Assert.True(type is "string" or "integer" or "number" or "boolean",
+                    $"tool '{tool.Name}' 的参数 '{prop.Name}' 类型是 '{type ?? "(多类型)"}' —— " +
+                    "只允许标量,复合类型意味着服务对象被暴露给了 AI");
+            }
         }
     }
 
     [Fact]
     public async Task StartAsync_WithoutToken_RejectsUnauthorized()
     {
-        var port = FreePort();
-        await using var host = new McpServerHost(port, "secret-token", null);
-        await host.StartAsync();
+        await using var host = await StartHostAsync("secret-token");
 
         using var http = new HttpClient();
         var request = new HttpRequestMessage(HttpMethod.Post, host.BaseUrl)
@@ -184,9 +278,7 @@ public sealed class McpServerHostTests : IDisposable
     [Fact]
     public async Task StartAsync_WithWrongToken_RejectsUnauthorized()
     {
-        var port = FreePort();
-        await using var host = new McpServerHost(port, "secret-token", null);
-        await host.StartAsync();
+        await using var host = await StartHostAsync("secret-token");
 
         // 错 token 时 SDK 客户端在**建连**阶段就收到 401 并抛异常(不是等到 ListTools)。
         await Assert.ThrowsAsync<HttpRequestException>(async () =>
@@ -198,9 +290,9 @@ public sealed class McpServerHostTests : IDisposable
     [Fact]
     public async Task StopAsync_ReleasesPort()
     {
-        var port = FreePort();
-        await using var host = new McpServerHost(port, "t", null);
-        await host.StartAsync();
+        await using var host = await StartHostAsync("t");
+        var port = PortOf(host);
+
         await host.StopAsync();
 
         Assert.False(host.IsRunning);
@@ -214,14 +306,80 @@ public sealed class McpServerHostTests : IDisposable
     [Fact]
     public async Task StartAsync_IsIdempotent()
     {
-        var port = FreePort();
-        await using var host = new McpServerHost(port, "t", null);
+        await using var host = await StartHostAsync("t");
 
         await host.StartAsync();
         await host.StartAsync();
 
         Assert.True(host.IsRunning);
         Assert.Equal(2, host.ToolCount);
+    }
+
+    /// <summary>
+    /// fix round 1 / F6:<b>并发</b>两次 <c>StartAsync</c> —— 两次都应成功返回(幂等),
+    /// 不得有一方撞端口后抛异常。
+    ///
+    /// <para>原实现里「幂等检查」与「建 server」之间没有锁 ⇒ 两个调用者会双双进入,
+    /// 后到的那个在 <c>ListenLocalhost</c> 撞端口 ⇒ 抛 <see cref="SocketException"/>。</para>
+    /// </summary>
+    [Fact]
+    public async Task StartAsync_ConcurrentCalls_BothSucceed()
+    {
+        await using var host = await StartHostAsync("t");
+
+        // 已经在跑的 host 上再并发两次 —— 幂等,不抛。
+        await Task.WhenAll(host.StartAsync(), host.StartAsync());
+
+        Assert.True(host.IsRunning);
+
+        // 并发窗口过后端口依然可用(没有半启动的残留)。
+        await using var client = await ConnectAsync(host.BaseUrl, "t");
+        var tools = await client.ListToolsAsync();
+        Assert.NotEmpty(tools);
+    }
+
+    /// <summary>
+    /// fix round 1 / F6:<b>并发</b>两次 <c>StartAsync</c> 打到同一个**全新** host ——
+    /// 这是最容易复现原缺陷的路径(两个调用者同时看到「还没启动」)。
+    /// </summary>
+    [Fact]
+    public async Task StartAsync_ConcurrentCallsOnFreshHost_BothSucceed()
+    {
+        var port = FreePort();
+        await using var host = new McpServerHost(port, "t", null);
+
+        await Task.WhenAll(host.StartAsync(), host.StartAsync());
+
+        Assert.True(host.IsRunning);
+        await using var client = await ConnectAsync(host.BaseUrl, "t");
+        var tools = await client.ListToolsAsync();
+        Assert.NotEmpty(tools);
+    }
+
+    /// <summary>
+    /// fix round 1 / F6:<c>StopAsync</c> 之后立刻 <c>StartAsync</c> —— 必须能**重绑同一端口**。
+    ///
+    /// <para>原实现里 <c>StopAsync</c> 先把 <c>_app</c> 置 null 再 await,
+    /// 窗口内 <c>IsRunning</c> 已报 false 而端口还没释放 ⇒ 此时的 Start 会撞端口。</para>
+    /// </summary>
+    [Fact]
+    public async Task StopAsync_ThenStartAsync_RebindsSamePort()
+    {
+        await using var host = await StartHostAsync("t");
+        var port = PortOf(host);
+
+        await host.StopAsync();
+        Assert.False(host.IsRunning);
+
+        // 重绑同一端口 —— 必须成功。
+        await host.StartAsync();
+
+        Assert.True(host.IsRunning);
+        Assert.Equal($"http://127.0.0.1:{port}/mcp", host.BaseUrl);
+
+        await using var client = await ConnectAsync(host.BaseUrl, "t");
+        var tools = await client.ListToolsAsync();
+        Assert.NotEmpty(tools);
     }
 
     [Fact]
@@ -242,8 +400,9 @@ public sealed class McpServerHostTests : IDisposable
         var ex = Assert.Throws<ArgumentException>(() =>
             McpToolFactory.CreateInstance<ToolsWithServiceParam>("Bad", "bad", "描述"));
 
-        // 错误信息要指出是哪个参数出的问题,便于定位
-        Assert.Contains("service", ex.Message, StringComparison.Ordinal);
+        // fix round 1 / F9.1:断言**稳定文案**。原断言用 "service",而 "service" 恰好也是
+        // 测试自己的参数名('service') —— 断言等于在断言参数名,换掉参数名就失效。
+        Assert.Contains("不允许", ex.Message, StringComparison.Ordinal);
         Assert.Contains("FakeAppService", ex.Message, StringComparison.Ordinal);
     }
 
@@ -284,20 +443,14 @@ public sealed class McpServerHostTests : IDisposable
     [Fact]
     public async Task ConfigureServices_RegisteredServiceIsResolvableByTool()
     {
-        var port = FreePort();
         var tools = new List<McpServerTool>
         {
             McpToolFactory.CreateStatic<ToolsWithServiceProviderParam>("Echo", "mcp_echo", "回声"),
         };
 
-        await using var host = new McpServerHost(
-            port,
-            "test-token",
-            null,
-            tools,
-            services => services.AddSingleton(new FakeAppService { Value = "注入成功" }));
-
-        await host.StartAsync();
+        await using var host = await StartHostAsync(
+            tools: tools,
+            configureServices: services => services.AddSingleton(new FakeAppService { Value = "注入成功" }));
 
         await using var client = await ConnectAsync(host.BaseUrl, "test-token");
         var result = await client.CallToolAsync(new CallToolRequestParams
@@ -310,9 +463,83 @@ public sealed class McpServerHostTests : IDisposable
         Assert.Equal("注入成功", text);
     }
 
+    /// <summary>
+    /// fix round 1 / F1:<b>注册 N 个 descriptor ⇒ <c>ListTools</c> 必须返回 N 个</b>。
+    ///
+    /// <para>这是 <c>.WithTools((IEnumerable&lt;McpServerTool&gt;)_tools)</c> 显式转型的
+    /// 回归护栏:若 SDK 哪天改了重载解析(或泛型重载被优先选中),tool 会**静默变成 0 个** ——
+    /// 不抛异常,AI 侧只表现为「工具不见了」。这条测试把那种静默失败变成红色。</para>
+    /// </summary>
+    [Fact]
+    public async Task ListToolsAsync_ReturnsExactlyTheRegisteredToolCount()
+    {
+        var tools = new List<McpServerTool>
+        {
+            McpToolFactory.CreateStatic<ToolsWithScalarParam>("Good", "mcp_probe_a", "探针 A"),
+            McpToolFactory.CreateStatic<ToolsWithScalarParam>("Good", "mcp_probe_b", "探针 B"),
+            McpToolFactory.CreateStatic<ToolsWithScalarParam>("Good", "mcp_probe_c", "探针 C"),
+        };
+
+        await using var host = await StartHostAsync(tools: tools);
+
+        Assert.Equal(3, host.ToolCount);
+
+        await using var client = await ConnectAsync(host.BaseUrl, "test-token");
+        var listed = await client.ListToolsAsync();
+
+        Assert.Equal(3, listed.Count);
+        Assert.Contains(listed, t => t.Name == "mcp_probe_a");
+        Assert.Contains(listed, t => t.Name == "mcp_probe_b");
+        Assert.Contains(listed, t => t.Name == "mcp_probe_c");
+    }
+
+    /// <summary>
+    /// fix round 1 / F3(规则①):<b>真实 record DTO</b> 作参数 ⇒ 必须<b>放行</b>。
+    ///
+    /// <para>为什么这条必须用<b>真实类型</b>而不是测试里造的假 DTO:仓库里大量真 DTO
+    /// (<c>NodeOperationResult</c> 等)是 <c>sealed record</c>,却声明在
+    /// <c>ComfyUI.Manager.Services</c> 命名空间下 —— 若守卫按命名空间一刀切,
+    /// 它们会被全部误判成「服务对象」而拒收,与 Ruling 2「DTO 允许」直接冲突。
+    /// 假 DTO(普通 class、自家命名空间)测不到这条规则。</para>
+    /// </summary>
+    [Fact]
+    public void McpToolFactory_AllowsRealRecordDtoAsParameter()
+    {
+        var tool = McpToolFactory.CreateInstance<ToolsWithRealRecordParam>("Good", "good_record", "描述");
+
+        Assert.Equal("good_record", tool.ProtocolTool.Name);
+        Assert.Equal("描述", tool.ProtocolTool.Description);
+    }
+
+    /// <summary>
+    /// fix round 1 / F3(规则②):<b>真实 Infrastructure 服务类</b>(<c>LogTailer</c>)作参数
+    /// ⇒ 必须<b>被拒</b>。它持有文件句柄,绝不能进 JSON schema 让 AI 传。
+    /// </summary>
+    [Fact]
+    public void McpToolFactory_RejectsRealInfrastructureServiceAsParameter()
+    {
+        var ex = Assert.Throws<ArgumentException>(() =>
+            McpToolFactory.CreateInstance<ToolsWithInfrastructureParam>("Bad", "bad_infra", "描述"));
+
+        Assert.Contains("不允许", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("LogTailer", ex.Message, StringComparison.Ordinal);
+    }
+
     public void Dispose()
     {
     }
+}
+
+/// <summary>合规样例:真实 record DTO 作参数(fix round 1 / F3 规则①)。</summary>
+public sealed class ToolsWithRealRecordParam
+{
+    public string Good(NodeOperationResult result) => result.Success ? "ok" : "failed";
+}
+
+/// <summary>违规样例:真实 Infrastructure 服务类作参数(fix round 1 / F3 规则②)。</summary>
+public sealed class ToolsWithInfrastructureParam
+{
+    public string Bad(LogTailer tailer) => tailer.ToString() ?? string.Empty;
 }
 
 /// <summary>违规样例:把服务对象当 tool 方法参数。</summary>
@@ -325,6 +552,12 @@ public sealed class ToolsWithServiceParam
 public sealed class ToolsWithDtoParam
 {
     public string Good(string name, int limit, FakeDto dto) => $"{name}{limit}{dto.Value}";
+}
+
+/// <summary>合规样例:纯标量参数 —— 用来证明 schema 结构断言不是空断言。</summary>
+public sealed class ToolsWithScalarParam
+{
+    public static string Good(string label, int count) => $"{label}{count}";
 }
 
 /// <summary>合规样例:IServiceProvider 参数(SDK 自动绑定,不进 schema)。</summary>

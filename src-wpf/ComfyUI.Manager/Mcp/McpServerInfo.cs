@@ -32,7 +32,7 @@ public sealed class McpServerInfo
     /// <summary>监听端口。</summary>
     public int Port { get; }
 
-    /// <summary>完整基址,形如 <c>http://127.0.0.1:17950/mcp</c>。</summary>
+    /// <summary>完整基址,形如 <c>http://127.0.0.1:17890/mcp</c>。</summary>
     public string BaseUrl { get; }
 
     /// <summary>启动时刻(UTC)。</summary>

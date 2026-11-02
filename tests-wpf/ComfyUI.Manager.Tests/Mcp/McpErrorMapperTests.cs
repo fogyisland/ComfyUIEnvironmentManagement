@@ -227,6 +227,118 @@ public sealed class McpErrorMapperTests
         Assert.DoesNotContain("at ", err.ToString(), StringComparison.Ordinal);
     }
 
+    // ────────────────────────────────────────────────────────────────────
+    // fix round 1(Ruling B):INVALID_ARGUMENT
+    // ────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// 参数不合法 → <c>INVALID_ARGUMENT</c>,并把参数名放 <c>Detail["parameter"]</c>。
+    ///
+    /// <para><b>为什么要有这个码</b>:参数校验失败原本落进兜底分支 ⇒ 错误码是
+    /// <c>INTERNAL</c> ⇒ AI 读成「里面坏了,稍后重试」⇒ <b>会拿同一个错参数反复重试</b>。
+    /// 错误的行动建议比没码更糟。</para>
+    /// </summary>
+    [Fact]
+    public void Map_ArgumentException_ReturnsInvalidArgument_WithParameterName()
+    {
+        var ex = new ArgumentException("名字不能为空", "name");
+        var err = McpErrorMapper.Map(ex);
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, err.Code);
+        Assert.Contains("名字不能为空", err.Message);
+        Assert.NotNull(err.Detail);
+        Assert.Equal("name", err.Detail!["parameter"]);
+    }
+
+    /// <summary>
+    /// <see cref="ArgumentOutOfRangeException"/> 是 <see cref="ArgumentException"/> 的派生类 ——
+    /// 一个 case 覆盖两者,错误码必须一致。
+    /// </summary>
+    [Fact]
+    public void Map_ArgumentOutOfRangeException_ReturnsInvalidArgument()
+    {
+        var ex = new ArgumentOutOfRangeException("port", 70000, "端口超范围");
+        var err = McpErrorMapper.Map(ex);
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, err.Code);
+        Assert.NotNull(err.Detail);
+        Assert.Equal("port", err.Detail!["parameter"]);
+    }
+
+    /// <summary>参数名缺失时 Detail 保持 null —— 不造空字典、不编造参数名。</summary>
+    [Fact]
+    public void Map_ArgumentException_WithoutParamName_LeavesDetailNull()
+    {
+        var ex = new ArgumentException("参数不合法");
+        var err = McpErrorMapper.Map(ex);
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, err.Code);
+        Assert.Null(err.Detail);
+    }
+
+    /// <summary>INVALID_ARGUMENT 的 message 同样不许泄漏类型名 / 堆栈。</summary>
+    [Fact]
+    public void Map_ArgumentException_DoesNotLeakTypeName()
+    {
+        var ex = new ArgumentException("参数不合法", "port");
+        var err = McpErrorMapper.Map(ex);
+
+        Assert.DoesNotContain("at ", err.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(nameof(ArgumentException), err.Message, StringComparison.Ordinal);
+    }
+
+    // ────────────────────────────────────────────────────────────────────
+    // fix round 1 / T3-F1:null message 不泄漏内部类型全名
+    // ────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// 🔴 回归:<see cref="McpToolException"/> 以 <c>null</c> message 构造时,
+    /// <see cref="Exception.Message"/> 的框架默认实现会返回
+    /// <c>"Exception of type 'ComfyUI.Manager.Mcp.McpToolException' was thrown."</c> ——
+    /// <b>带内部类型全名</b>,会随错误 envelope 一起交给 AI。
+    /// 现在构造点就拦掉。</summary>
+    [Fact]
+    public void McpToolException_RejectsNullOrBlankMessage()
+    {
+        Assert.Throws<ArgumentException>(() => new McpToolException(McpErrorMapper.EnvNotFound, null!));
+        Assert.Throws<ArgumentException>(() => new McpToolException(McpErrorMapper.EnvNotFound, "   "));
+        Assert.Throws<ArgumentException>(() => new McpToolException(McpErrorMapper.EnvNotFound, string.Empty));
+    }
+
+    /// <summary>错误码同样不能为空 —— 否则 AI 拿不到可判定的分支依据。</summary>
+    [Fact]
+    public void McpToolException_RejectsEmptyCode()
+    {
+        Assert.Throws<ArgumentException>(() => new McpToolException("  ", "有消息"));
+    }
+
+    /// <summary>
+    /// 🔴 回归:即便有异常<b>绕过</b>构造点校验(比如从别处反序列化出来),
+    /// <see cref="McpErrorMapper.Map"/> 的兜底也必须把「含类型全名」的框架默认文案
+    /// 换成通用安全文案 —— Message 绝不含内部类型全名。</summary>
+    [Fact]
+    public void Map_ExceptionWithNullMessage_DoesNotLeakInternalTypeFullName()
+    {
+        // 用 base(message) 构造出一个 message 为 null 的异常 —— 框架默认实现会补全名。
+        var ex = new ExceptionWithNullMessage();
+        var err = McpErrorMapper.Map(ex);
+
+        Assert.DoesNotContain(typeof(ExceptionWithNullMessage).FullName!, err.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("was thrown", err.Message, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrWhiteSpace(err.Message));
+    }
+
+    /// <summary>框架默认文案分支的兜底 —— Message 是一条通用安全文案,不含堆栈。</summary>
+    [Fact]
+    public void Map_ExceptionWithNullMessage_UsesGenericFallbackMessage()
+    {
+        var ex = new ExceptionWithNullMessage();
+        var err = McpErrorMapper.Map(ex);
+
+        Assert.DoesNotContain("at ", err.Message, StringComparison.Ordinal);
+        Assert.Equal("操作失败(原因未提供详细信息)", err.Message);
+    }
+
     /// <summary>
     /// 契约稳定性:plan 的 Produces 里列出的常量一个都不能少、值都不能变,
     /// 且 T3 新增的常量也必须存在 —— T4-T10 的 tool 与 AI 客户端都按这些字符串判断。
@@ -247,6 +359,7 @@ public sealed class McpErrorMapperTests
             [nameof(McpErrorMapper.RateLimited)] = "RATE_LIMITED",
             [nameof(McpErrorMapper.ConfirmRequired)] = "CONFIRM_REQUIRED",
             [nameof(McpErrorMapper.ConfirmInvalid)] = "CONFIRM_INVALID",
+            [nameof(McpErrorMapper.InvalidArgument)] = "INVALID_ARGUMENT",
             [nameof(McpErrorMapper.Internal)] = "INTERNAL",
         };
 
@@ -258,5 +371,21 @@ public sealed class McpErrorMapperTests
 
             Assert.Equal(value, actual);
         }
+    }
+}
+
+/// <summary>
+/// fix round 1 / T3-F1 的测试夹具:一个 <b>message 为 null</b> 的异常。
+///
+/// <para>C# 的 <see cref="Exception"/> 在 message 为 null 时,
+/// <see cref="Exception.Message"/> 返回框架默认文案
+/// <c>"Exception of type '&lt;类型全名&gt;' was thrown."</c> —— 里面带内部类型全名。
+/// 这是「自定义异常忘传 message」时最常见的泄漏路径,必须有专门的夹具能构造出它。</para>
+/// </summary>
+public sealed class ExceptionWithNullMessage : Exception
+{
+    /// <summary>以 null message 构造 —— 框架会自动补上带类型全名的默认文案。</summary>
+    public ExceptionWithNullMessage() : base(null!)
+    {
     }
 }

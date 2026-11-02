@@ -8,10 +8,10 @@ namespace ComfyUI.Manager.Mcp.Tools;
 /// <summary>
 /// v1.0.0.x (2026-11-01) T1:MCP 存活探针 —— AI 连上后第一个该调的 tool。
 ///
-/// <para><b>类必须是非静态的</b>(Task 1 实证:SDK 的 <c>WithTools&lt;T&gt;()</c> 对静态类报
-/// CS0718;而 T1 走 <see cref="McpToolFactory"/> 的显式 descriptor 路线,注册的是
-/// <c>McpServerTool</c> 实例而非类型 —— 静态类在这里同样能工作,但为与 T4-T10 保持一致,
-/// 统一写成 <c>public sealed class</c>,方法用 static。</para>
+/// <para><b>类必须是非静态的</b> —— C# 语言层面静态类不能作类型实参(<b>CS0718</b>),
+/// 与 SDK 无关。<c>McpToolFactory.CreateStatic&lt;HealthTools&gt;</c> 把
+/// <c>HealthTools</c> 当类型实参传,所以这里必须是 <c>public sealed class</c>;
+/// <b>tool 方法</b>可以是 static。</para>
 ///
 /// <para><b>依赖走 <c>IServiceProvider</c> 参数</b>(SDK 原生支持:自动从
 /// <c>RequestContext</c> 绑定,且<b>不进 JSON schema</b>),AI 看不到它。</para>
