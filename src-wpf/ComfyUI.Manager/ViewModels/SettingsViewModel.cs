@@ -67,10 +67,25 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         try
         {
             var (disk, _) = _repo.LoadWithRawJson();
-            // 同步所有字段(跟 MainViewModel.ReloadSettingsAfterWizard 同步逻辑,但
-            // SettingsViewModel 自己维护的 ObservableCollection 也需要重绑)
-            // 简单做法:替换整个 _settings 引用(line 39 `Settings _settings` 不是 readonly)
-            _settings = disk;
+            // 🔴 v1.0.0.x (2026-11-03) T12(Ruling 12):**原地拷贝**,不替换 _settings 引用。
+            //
+            // 原因:_settings 是 app 共享的那一份(MainViewModel._settings / MCP 容器里的
+            // Settings / App 启动时读的端口与 token 全是它)。旧实现「整个引用换成 disk」
+            // ⇒ SettingsViewModel 跟 app 各持一份 ⇒ 分叉:
+            //   ① 用户在 Settings 页看到的端口/token 跟 MCP server 实际用的不是同一个;
+            //   ② MCP 侧改了 Settings,UI 侧看不见。
+            // 改成 Settings.CopyInto(目标 = _settings, 来源 = disk)后对象身份不变,
+            // app 与 UI 永远是同一份。
+            Settings.CopyInto(_settings, disk);
+            // 🔴 CopyInto 不覆盖的 6 个字段(GitHubToken / HttpProxyUrl / HttpProxyPort /
+            //    InstallPath / SystemTemplateLibraryDir / DisableBuiltInTemplatesSeed)——
+            //    旧实现(整份替换引用)会把它们一起刷新,原地拷贝不会 ⇒ 手工补齐,保持行为等价。
+            _settings.GitHubToken = disk.GitHubToken;
+            _settings.HttpProxyUrl = disk.HttpProxyUrl;
+            _settings.HttpProxyPort = disk.HttpProxyPort;
+            _settings.InstallPath = disk.InstallPath;
+            _settings.SystemTemplateLibraryDir = disk.SystemTemplateLibraryDir;
+            _settings.DisableBuiltInTemplatesSeed = disk.DisableBuiltInTemplatesSeed;
             // 重新绑定 ObservableCollection(触发 UI CollectionChanged)
             ExtraPaths.Clear();
             foreach (var p in disk.ExtraPaths) ExtraPaths.Add(p);

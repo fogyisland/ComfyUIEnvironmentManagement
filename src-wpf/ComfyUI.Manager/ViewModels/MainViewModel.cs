@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using ComfyUI.Manager.Data;
 using ComfyUI.Manager.Infrastructure;
+using ComfyUI.Manager.Mcp;
 using ComfyUI.Manager.Models;
 using ComfyUI.Manager.Search;
 using ComfyUI.Manager.Services;
@@ -522,7 +523,11 @@ public class MainViewModel : ViewModelBase
         // v1.0.0.x:Forge 「安装基础环境」installer — 透传给 EnvListVM 让 Forge env 跳过
         // BaseEnvProfilePickerDialog + BaseEnvProgressDialog,inline panel 显示进度。可空让
         // 测试 ctor 不传(EnvListVM fallback 自己 new 一份)。
-        ForgeBaseEnvInstaller? forgeBaseEnvInstaller = null)
+        ForgeBaseEnvInstaller? forgeBaseEnvInstaller = null,
+        // v1.0.0.x (2026-11-03) T12:MCP server 窄控制面 ——
+        // 加在 ctor **末尾**(可选 + 默认 null)⇒ 既有 20+ 个调用点(生产 App.xaml.cs
+        // + 全部单测)一行都不用改。MainViewModel 只做转发:SettingsViewModel 才有它。
+        IMcpServerControl? mcpControl = null)
     {
         _dbFactory = dbFactory;
         _launcher = launcher;
@@ -571,6 +576,9 @@ public class MainViewModel : ViewModelBase
         _commonNodeInstaller = commonNodeInstaller;
         // v1.0.0.x:Forge BED installer — 透传给 EnvListVM(见 _forgeBaseEnvInstaller 字段注释)。
         _forgeBaseEnvInstaller = forgeBaseEnvInstaller;
+        // v1.0.0.x (2026-11-03) T12:MCP server 窄控制面 ——
+        // 只转发,不自己启停(启停归 App 生命周期 + Settings 页的开关)。
+        _mcpControl = mcpControl;
         // v0.6.11+ SDD D1:AppLogger — RestartEnvAsync 的 env-not-found / EnvListVM-未构造
         // 诊断日志。nullable ctor(测试 ctor 不传走 _logger?.Warn 安全路径);生产 DI 在
         // App.xaml.cs 注入(已有 var logger = new AppLogger(projectRoot);)。
@@ -862,6 +870,10 @@ public class MainViewModel : ViewModelBase
     // 决定 wire。本 task 仅构造 + 暴露,不动 DownloadsViewModel ctor(Ruling 9 解耦)。
     private DownloadsRepository? _downloadsRepository;
     private DownloadsQueueService? _downloadsQueueService;
+    // v1.0.0.x (2026-11-03) T12:MCP server 窄控制面 ——
+    // App.xaml.cs 注入,原样转发给 SettingsViewModel(Settings 页的「启用 MCP」开关用)。
+    // 可空:测试 ctor 不传 ⇒ Settings 页只写 settings + 状态文本,不假装启停成功。
+    private readonly IMcpServerControl? _mcpControl;
 
     /// <summary>
     /// v1.0.0 T52:构造 <see cref="DownloadsView"/> 的工厂 hook。
@@ -1176,7 +1188,10 @@ public class MainViewModel : ViewModelBase
                 envsRoot: _projectRoot,
                 // v1.0.0.x (2026-09-15) feat/nodelist-source-config:SaveCommand 镜像写 +
                 // ScanNodeListAsync 读 SQLite nodelist_source_config。
-                nodelistSourceConfig: _nodelistSourceConfig);
+                nodelistSourceConfig: _nodelistSourceConfig,
+                // v1.0.0.x (2026-11-03) T12:MCP server 窄控制面 ——
+                // App.xaml.cs 注入的 adapter 原样传给 SettingsViewModel(Settings 页开关用)。
+                mcpControl: _mcpControl);
             CurrentView = SettingsViewFactory is null
                 ? new SettingsView { DataContext = _settingsViewModel }
                 : SettingsViewFactory(_settingsViewModel) as SettingsView;
@@ -1567,6 +1582,21 @@ public class MainViewModel : ViewModelBase
     /// MainWindow.OnClosing 走 if (svc is null) 短路。
     /// </summary>
     public EnvExitCleanupService? GetExitCleanupService() => _envExitCleanup;
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-03) T12:暴露 app 的下载队列实例(只读)。
+    ///
+    /// <para>🔴 <b>必须是 app 这一份</b> —— <see cref="DownloadsQueueService.Dispose()"/>
+    /// 会取消所有在飞的下载。MCP 侧若拿到容器自建的一份 ⇒ 「MCP 排的队」跟
+    /// 「UI 排的队」变成两套,用户在 UI 看不到 MCP 排的任务。</para>
+    ///
+    /// <para>App.xaml.cs 用它把同一实例注册进 MCP 的 DI 容器
+    /// (见 <c>McpServiceRegistration.Register</c>)。</para>
+    /// </summary>
+    /// <exception cref="InvalidOperationException">队列尚未构造(正常路径不会发生)。</exception>
+    public DownloadsQueueService DownloadsQueueService =>
+        _downloadsQueueService
+        ?? throw new InvalidOperationException("DownloadsQueueService 尚未初始化");
 
     /// <summary>
     /// v0.6.14 R1: 同步取 running env 数(给 OnClosing 的 confirm dialog)。

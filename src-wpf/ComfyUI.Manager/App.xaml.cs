@@ -10,6 +10,9 @@ using System.Threading.Tasks;
 using System.Windows;
 using ComfyUI.Manager.Data;
 using ComfyUI.Manager.Infrastructure;
+using ComfyUI.Manager.Mcp;
+using ComfyUI.Manager.Mcp.Tools;
+using ComfyUI.Manager.Mcp.Tools.Adapters;
 using ComfyUI.Manager.Models;
 using ComfyUI.Manager.Services;
 using ComfyUI.Manager.Services.ModelSources;
@@ -43,6 +46,14 @@ public partial class App : Application
     // v1.0.0.x (2026-09-15) feat/nodelist-market-redesign (T43):CatalogViewModel 已删,
     // 但 service 仍依赖,本字段保留。
     private IRateLimitState? _rateLimitState;
+    // v1.0.0.x (2026-11-03) T12:MCP server 生命周期控制面 ——
+    // 持有的是 **adapter**(不是 host):T11 把 host 包进了 internal 的 IMcpServerHostHandle,
+    // 只有 adapter 暴露 DisposeAsync()/StartAsync()/RestartAsync();
+    // 字段用具体类型(不是 IMcpServerControl)⇒ OnExit 里能调到 DisposeAsync。
+    private McpServerControlAdapter? _mcpControl;
+    // v1.0.0.x (2026-11-03) T12:app 级 logger 引用 ——
+    // OnExit 里要写「MCP 停止失败」的日志,而 logger 是 OnStartup 的局部变量 ⇒ 提到字段。
+    private AppLogger? _logger;
 
     /// <summary>
     /// v0.6.5.21:挂在静态以便 MainWindow.OnClosing 写回(G7)— 无主项目别的地方
@@ -208,6 +219,8 @@ public partial class App : Application
         // v0.6.5.13: 集中日志 — 所有 subsystem 写到 projectRoot/Logs/YYYY-MM-DD.log
         // v0.6.12: AppLogger 接受 logsDir(parent of Logs/)— Settings.LogDirectory 决定。
         var logger = new AppLogger(projectRoot, logsDir);
+        // v1.0.0.x (2026-11-03) T12:OnExit 里要用(app 级引用,见字段注释)。
+        _logger = logger;
         // 启动时清理 >30 天的日志(用户原话:30 天保留)
         int cleaned = AppLogger.CleanupOlderThan(logsDir, 30);
         logger.Info("app-startup", $"App 启动 cleaned={cleaned} logsDir={logsDir}");
@@ -601,6 +614,30 @@ public partial class App : Application
         // HuggingFaceModelSource:v0.6.20 placeholder(stub),SearchAsync 永远返 empty,
         // 默认 IsEnabled=false → T4 aggregator 内部自动 skip。
 
+        // ============================================================
+        // v1.0.0.x (2026-11-03) T12:MCP server 装配(adapter 先于 MainViewModel 构造)
+        // ============================================================
+        // ⚠️ 顺序:adapter 必须**先于** _mainVm 构造 —— 它要一路注入到
+        //    SettingsViewModel(用户在 Settings 页勾「启用 MCP」时能立刻启停)。
+        //    但 host 的**真正启动**在 main.Show() 之后(见下)—— brief 的硬要求。
+        //
+        // ⚠️ 依赖顺序:ProcessLauncher(_launcher)已在 :255 构造 ⇒ tool 用得到它。
+        var mcpLoggerSink = new AppLoggerSink(logger);
+        _mcpControl = new McpServerControlAdapter(
+            hostFactory: port => new McpServerHost(
+                port,
+                // 🔴 每次造 host 都**重新读** token —— 首次启用时生成的 token 必须被用上
+                //    (工厂被调用 = host 被重建 = 那一刻的 token 才是对的)。
+                settings.McpToken,
+                mcpLoggerSink,
+                // 🔴 工具集合只有一个来源:McpToolRegistry.CreateAll()。
+                //    它内部已把 2 个健康探针合并进去;手工拼 List<McpServerTool> 会漏探针。
+                McpToolRegistry.CreateAll(),
+                // T1-T10 的 DI 接缝:app 的真实服务在这里进 MCP 容器。
+                services => McpServiceRegistration.Register(services, BuildMcpAppServices())),
+            portProvider: () => settings.McpPort,
+            logger: mcpLoggerSink);
+
         // v1.0.0.x: 用户覆盖本地路径 repo factory
         _mainVm = new MainViewModel(
             dbFactory, _launcher, bulkOrchestrator, nodeOps, envCreator, envDeleter, settingsRepo, gitProxy,
@@ -668,12 +705,68 @@ public partial class App : Application
             nodelistIngestor: nodelistIngestor,
             // v1.0.0.x (2026-09-15) feat/nodelist-source-config:host/token SSoT
             // MainViewModel → ShowNodelistView 读 SQLite 拿 host/token
-            nodelistSourceConfig: nodelistSourceConfigRepo);
+            nodelistSourceConfig: nodelistSourceConfigRepo,
+            // v1.0.0.x (2026-11-03) T12:MCP server 窄控制面 ——
+            // MainViewModel 只做转发:注入 SettingsViewModel(Settings 页的「启用 MCP」开关用)。
+            mcpControl: _mcpControl);
 
         // v1.0.0.x (2026-09-17) T48:删 5 个 LocalModels factory setter 调用
         // (LocalModelOverridesRepository / CivitaiCardCacheRepository /
         // LocalModelFilesRepository / LocalModelOperations / StarredModelsRepository)——
         // 整个 chain 已删除,MainViewModel.ShowLocalModels 不再需要这些依赖。
+
+        // ============================================================
+        // v1.0.0.x (2026-11-03) T12:MCP 容器要用的 app 实例快照
+        // ============================================================
+        // ⚠️ 写成**局部函数**而不是方法 —— 它要捕获 OnStartup 的局部变量
+        //    (settings / settingsRepo / envRepo / ... 这些都不在字段里)。
+        // ⚠️ 只在 host 真正启动(host 构造 → configureServices)时才求值 ⇒
+        //    那时 _mainVm 已构造 ⇒ DownloadsQueueService 拿得到同一份实例。
+        McpAppServices BuildMcpAppServices()
+        {
+            var downloadsQueue = _mainVm?.DownloadsQueueService
+                ?? throw new InvalidOperationException("MainViewModel 尚未构造,拿不到 DownloadsQueueService");
+            return new McpAppServices
+            {
+                Settings = settings,
+                SettingsRepository = settingsRepo,
+                EnvironmentRepository = envRepo,
+                NodeRepository = nodeRepo,
+                NodeOperations = nodeOps,
+                RequirementsInstaller = requirementsInstaller,
+                RequirementsUninstaller = _requirementsUninstaller!,
+                BaseEnvInstaller = baseEnvInstaller,
+                BaseEnvProfileLoader = profileLoader,
+                ModelMarketplaceService = modelMarketplaceService,
+                WorkflowMarketplaceService = workflowMarketplaceService,
+                CatalogRepository = catalogRepo,
+                SystemInfoCollector = systemInfoCollector,
+                DashboardService = dashboardService,
+                GlobalSearchService = globalSearchService,
+                ThemeService = themeService,
+                Logger = logger,
+                ProjectRoot = projectRoot,
+                // gitExe 不能为空(EnvComponentReportBuilder 会抛 ArgumentException)——
+                // 空则退化成 "git"(走 PATH 解析)。
+                GitExe = string.IsNullOrWhiteSpace(gitExe) ? "git" : gitExe,
+                AppVersion = typeof(App).Assembly.GetName().Version?.ToString() ?? "0.0.0",
+                // —— 窄端口:本体(ProcessLauncher 等)绝不进容器 ——
+                EnvCreator = new EnvCreatorAdapter(envCreator),
+                EnvLauncher = new ProcessLauncherEnvLauncher(_launcher!),
+                EnvDeleter = new EnvDeleterAdapter(envDeleter),
+                BulkUpdater = new BulkUpdateAdapter(bulkOrchestrator),
+                // T12 自己持有一份短命 ModelDownloader:app 侧没有 ModelDownloader 单例
+                // (MainViewModel 里有 5 处短命 new)⇒ MCP 侧自己 new。
+                // ⚠️ 只把窄端口 IModelDownloader 注册进容器 ⇒ 容器不会 Dispose 它。
+                ModelDownloader = new ModelDownloaderAdapter(
+                    new ModelDownloader(
+                        new HttpClient { Timeout = TimeSpan.FromMinutes(30) },
+                        logger,
+                        settings.CivitAiApiToken)),
+                // 🔴 app 的同一份下载队列(它的 Dispose 会取消所有在飞下载)。
+                DownloadsQueueService = downloadsQueue,
+            };
+        }
 
         var main = new MainWindow { DataContext = _mainVm };
         main.ApplyStartupPreferences(uiPrefs);
@@ -694,6 +787,54 @@ public partial class App : Application
         // Close() 后 dispatcher 还没把 focus 转回 main。Activate() 强制让 WPF 把焦点
         // 转移到 MainWindow,避免用户疑惑"程序没启动"。
         main.Activate();
+
+        // ============================================================
+        // v1.0.0.x (2026-11-03) T12:启动 MCP server
+        // ============================================================
+        // ⚠️ 必须在 main.Show() **之后**(brief §Step 3 的硬要求)+ ProcessLauncher 之后。
+        // ⚠️ 必须在首启动 wizard **之前** —— token 写进共享的 settings 实例,
+        //    wizard 的快照才带上它(wizard Finish 整份写回时不会把 token 抹掉)。
+        //
+        // 🔴 红线 3:启动失败**不阻断** app 启动 —— 只 warn。
+        // 🔴 token 绝不能进日志:只写「已生成」,不写值。
+        try
+        {
+            if (settings.McpEnabled)
+            {
+                if (string.IsNullOrWhiteSpace(settings.McpToken))
+                {
+                    settings.McpToken = McpTokenGenerator.Generate();
+                    // 🔴 红线 5:启动路径的落盘走**整份** Save(Settings)。
+                    //    SaveMcpFields(窄落盘)是 Settings 页「立即保存」语义,不属于这里。
+                    settingsRepo.Save(settings);
+                    logger.Info(McpServerHost.LogSubsystem, "MCP bearer token 已生成并落盘(值不写日志)");
+                }
+
+                var mcpControl = _mcpControl;
+                if (mcpControl is not null)
+                {
+                    // 在后台线程启动:① 不阻塞 UI ② 避免 await 链捕获 UI 的 SynchronizationContext
+                    //    (UI 线程被占住时,捕获了 UI 上下文的 await 会永远等不到续体)。
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await mcpControl.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                            logger.Info(McpServerHost.LogSubsystem, $"MCP server 已启动:{mcpControl.BaseUrl}");
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.Warn(McpServerHost.LogSubsystem,
+                                $"MCP server 启动失败(app 照常运行):{ex.Message}");
+                        }
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Warn(McpServerHost.LogSubsystem, $"MCP server 启动准备失败(app 照常运行):{ex.Message}");
+        }
 
         // v1.0.0 sidebar.inf:首次启动写默认模板,后续按文件启用侧栏项。
         // 必须 Show() 之后 — FindName 要走 visual tree,构造期按钮还没 materialize。
@@ -839,6 +980,26 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         base.OnExit(e);
+        // v1.0.0.x (2026-11-03) T12:先停 MCP server(释放端口 + 断掉在跑的 tool 调用),
+        // 再 kill env 进程。
+        // ⚠️ MCP 跟随 **app** 生命周期(不是窗口):graceful 退出在
+        //    MainWindow.TryHandleExitCleanup,app 真退出时这条 OnExit 是最后一道闸。
+        try
+        {
+            var mcpControl = _mcpControl;
+            if (mcpControl is not null)
+            {
+                // ⚠️ 必须在**没有 SynchronizationContext 的线程**上等 ——
+                //    适配器内部的 await 链会捕获当前上下文;UI 线程此刻被 GetResult()
+                //    阻塞着 ⇒ 捕获 UI 上下文 ⇒ 死锁。丢到 Task.Run 里等就没事。
+                Task.Run(async () => await mcpControl.DisposeAsync().ConfigureAwait(false))
+                    .GetAwaiter().GetResult();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.Warn(McpServerHost.LogSubsystem, $"MCP server 停止失败:{ex.Message}");
+        }
         // kill all env processes we started
         try { _launcher?.Dispose(); } catch { }
     }
