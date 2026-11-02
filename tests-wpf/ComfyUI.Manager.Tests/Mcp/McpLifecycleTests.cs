@@ -442,6 +442,66 @@ public sealed class McpLifecycleTests : IDisposable
         public DifferentLengthCtorTool(IEnvCreator envCreator, IEnvLauncher envLauncher) { }
     }
 
+    /// <summary>
+    /// 钉住「<b>等长多 ctor</b>时,容器<b>不抛</b>」的那一格,并证明
+    /// <b>自检与容器行为一致</b>(自检也判「不缺」)。
+    ///
+    /// <para>⚠️ <b>为什么用「等长 + 只有一个可满足」,而不是「等长 + 参数类型相同」</b>:
+    /// 🔴 C# <b>禁止</b>在同一个类里写两个<b>参数类型完全相同</b>的 public 构造函数
+    /// —— 编译器直接报 <c>CS0111</c>(已定义了具有相同参数类型的成员)
+    /// ⇒ 「等长 + 同类型」这一格在 C# 里<b>根本构造不出来</b>,无法作为测试夹具。
+    /// (协调者的探针 <c>D:/temp/ctorprobe-a2</c> 就是这么编译失败的:
+    /// <c>error CS0111: 类型"F"已定义了一个名为"F"的具有相同参数类型的成员</c>。)</para>
+    ///
+    /// <para>⇒ 与它<b>行为等价</b>、且 C# <b>合法</b>的一格是:
+    /// 「<b>等长</b>(都 1 个参数)、参数类型<b>互不相同</b>、其中<b>只有一个</b>的依赖被注册」
+    /// ⇒ 容器能<b>唯一确定</b>该调哪个 ⇒ <b>不抛</b>
+    /// ⇒ 此时自检也判「不缺」(<c>FindMissingDependenciesForToolType</c> 的规则是
+    /// 「存在一个能全部满足的构造函数就算 OK」)⇒ <b>两者一致</b>。</para>
+    ///
+    /// <para>⚠️ 对照组(已由
+    /// <see cref="StartupSelfCheck_MultiPublicConstructor_IsKnownConservatism"/> 覆盖):
+    /// 若两个<b>等长</b>的 ctor <b>都能</b>被满足,容器会抛
+    /// <c>Multiple constructors for type 'X' were found with length N.</c>。</para>
+    /// </summary>
+    [Fact]
+    public void StartupSelfCheck_EqualLengthOnlyOneSatisfiable_MatchesContainerBehavior()
+    {
+        var services = new ServiceCollection();
+        McpServiceRegistration.Register(services, _app);
+        using var sp = services.BuildServiceProvider();
+
+        // —— 容器侧:等长多 ctor,但只有 IEnvCreator 那个能被满足 ⇒ 容器挑它 ⇒ 不抛。——
+        var instance = ActivatorUtilities.CreateInstance(sp, typeof(EqualLengthOneSatisfiableCtorTool));
+        Assert.NotNull(instance);
+
+        // —— 自检侧:也判「不缺」⇒ 与容器行为一致。——
+        var registered = new HashSet<Type>(services.Select(d => d.ServiceType));
+        var missing = McpServiceRegistration.FindMissingDependenciesForToolType(
+            typeof(EqualLengthOneSatisfiableCtorTool),
+            registered);
+
+        Assert.Empty(missing);
+    }
+
+    /// <summary>
+    /// 假 tool 类:两个 public 构造函数、<b>参数个数相同</b>(都 1 个)、参数类型<b>互不相同</b>,
+    /// 但其中<b>只有一个</b>的依赖被注册 ⇒ 容器能唯一确定调用哪个 ⇒ <b>不抛</b>。
+    /// </summary>
+    private sealed class EqualLengthOneSatisfiableCtorTool
+    {
+        public EqualLengthOneSatisfiableCtorTool(IEnvCreator envCreator) { }
+        public EqualLengthOneSatisfiableCtorTool(INotRegisteredInMcpContainer never) { }
+    }
+
+    /// <summary>
+    /// 一个<b>故意不注册</b>进 MCP 容器的依赖类型(用于制造「等长多 ctor 里只有一个能被满足」)。
+    /// <para>⚠️ 用<b>接口</b>而不是未注册的具体类:未注册的<b>具体类</b>会被容器
+    /// 尝试激活并抛 <c>Unable to resolve service for type 'X' ...</c>,
+    /// 而<b>未注册的接口</b>只是「这个 ctor 满足不了」⇒ 容器转去挑另一个 ctor。</para>
+    /// </summary>
+    private interface INotRegisteredInMcpContainer { }
+
     [Fact]
     public void StartupSelfCheck_DetectsAMissingRegistration()
     {

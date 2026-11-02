@@ -241,13 +241,21 @@ public static class McpServiceRegistration
     /// 也正因为如此,**绝不能**指望容器兜底。</para></description></item>
     /// <item><description>一个类有多个构造函数时,只要<b>存在一个</b>能全部满足的就算 OK。
     /// <para>🔴 这与 <c>ActivatorUtilities</c> 的真实行为<b>不完全一致</b>
-    /// (T12 fix round 1 Fix 3,.NET 8 实测):<c>ActivatorUtilities.CreateInstance</c> 在
-    /// 「<b>存在多个 public 构造函数</b>、且它们<b>参数个数相同</b>、且这些构造函数
-    /// <b>都能</b>被容器满足」时,会<b>直接抛</b>
-    /// <c>InvalidOperationException: Multiple constructors for type 'X' were found with length N.</c>;
-    /// 而当构造函数<b>参数个数不同</b>(容器挑「能满足且参数最多」的那个)或<b>只有一个</b>
-    /// 能被满足时,则<b>不抛</b>。</para>
-    /// <para>⇒ 在「等长多 ctor」这一形态下,本自检的判定与容器行为<b>不一致</b>:
+    /// (T12 fix round 1 Fix 3 + T12 fix round 2 复测,.NET 8 / DI 8.0.0 实测):
+    /// 容器先筛出「<b>所有参数都能被容器满足</b>(或该参数带默认值)」的构造函数,
+    /// 再在其中取<b>参数个数最多</b>的那一档;
+    /// 若那一档<b>有 ≥2 个</b> ⇒ <b>直接抛</b>
+    /// <c>InvalidOperationException: Multiple constructors for type 'X' were found with length N.</c>
+    /// (N = 该档的参数个数);若那一档<b>只有 1 个</b> ⇒ 容器就用它,<b>不抛</b>。</para>
+    /// <para>⚠️ 由此可知:<b>决定抛不抛的是「容器能不能唯一确定要调哪个 ctor」</b>,
+    /// <b>既不是</b>「参数个数相同」<b>也不是</b>「参数类型是否相同」——
+    /// 🔴 C# 层面<b>根本无法表达</b>「两个 public ctor 的参数类型完全相同」
+    /// (编译期 <c>CS0111</c>:已定义具有相同参数类型的成员);
+    /// 而<b>参数类型完全相同(只是顺序不同)的两个 ctor,实测照样抛</b>。
+    /// ⇒ 「等长 + <b>都能</b>被满足」且该等长就是最大可满足长度 ⇒ 抛;
+    /// 「等长 + <b>只有一个</b>能被满足」⇒ 容器挑那唯一可满足的 ⇒ <b>不抛</b>;
+    /// 「参数个数不同」⇒ 挑「可满足且参数最多」的那个 ⇒ <b>不抛</b>。</para>
+    /// <para>⇒ 在「等长多 ctor <b>且都能被满足</b>」这一形态下,本自检的判定与容器行为<b>不一致</b>:
     /// 容器启动时会炸,自检却报「不缺」⇒ 这是一处<b>已知的保守化</b>
     /// (宁可少报,也不误报「启动会失败」)。当前所有 tool 类都<b>恰好 1 个</b> public 构造函数
     /// ⇒ 该分歧不会发生 ⇒ <b>不改判定逻辑</b>(改逻辑只增风险、零收益)。</para></description></item>
