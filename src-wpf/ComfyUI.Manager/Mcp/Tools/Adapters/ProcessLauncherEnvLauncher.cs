@@ -19,11 +19,16 @@ namespace ComfyUI.Manager.Mcp.Tools.Adapters;
 /// 所以:<c>ProcessLauncher</c> 只作为本适配器的<b>私有字段</b>存在,
 /// <b>永远不会被容器 Dispose</b>;进程的收尾仍由应用自身的生命周期负责。</para>
 ///
-/// <para><b>错误分流</b>:<see cref="ServiceLaunchException"/> 在
+/// <para><b>🔴 错误分流(T6 fix round 1 / I3)</b>:<see cref="ServiceLaunchException"/> 在
 /// <c>ProcessLauncher</c> 里有 4 个抛出点,只有 1 个是端口被占用 ——
 /// <see cref="McpErrorMapper"/> 已经按「被占用」标记做过四义分流
-/// (端口冲突 ⇒ PORT_IN_USE,其余 ⇒ SERVICE_LAUNCH_FAILED),本适配器<b>原样放行</b>,
-/// 不重复实现那套字符串标记判断(两处判断迟早会漂移)。</para>
+/// (端口冲突 ⇒ PORT_IN_USE,其余 ⇒ SERVICE_LAUNCH_FAILED,Ruling 11 明确要保留
+/// 「换个端口重试」这个信号)。
+/// ⇒ 本适配器<b>必须原样放行 <see cref="ServiceLaunchException"/></b>:
+/// 若被下面的兜底 <c>catch (Exception)</c> 抢先转成 <c>SERVICE_LAUNCH_FAILED</c>,
+/// mapper 的端口检测分支就永远走不到,AI 会丢掉「换端口重试」的信号。
+/// <b>只有</b>其余非 <see cref="OperationCanceledException"/> 的异常才兜底成
+/// <c>SERVICE_LAUNCH_FAILED</c>。</para>
 /// </summary>
 public sealed class ProcessLauncherEnvLauncher : IEnvLauncher
 {
@@ -48,7 +53,9 @@ public sealed class ProcessLauncherEnvLauncher : IEnvLauncher
         }
         catch (ServiceLaunchException)
         {
-            // 交给 McpErrorMapper 分流:含「被占用」⇒ PORT_IN_USE,否则 SERVICE_LAUNCH_FAILED。
+            // 🔴 原样放行(T6 fix round 1 / I3):McpErrorMapper.MapServiceLaunch 会按
+            // 消息里的「被占用」标记分流 —— 端口冲突 ⇒ PORT_IN_USE,其余 ⇒ SERVICE_LAUNCH_FAILED。
+            // 在这里抢先转成 SERVICE_LAUNCH_FAILED 会让那条分支变死代码。
             throw;
         }
         catch (ArgumentException)

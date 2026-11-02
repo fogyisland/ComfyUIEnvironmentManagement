@@ -101,6 +101,18 @@ public sealed record McpToolErrorEnvelope(
 
 /// <summary>
 /// v1.0.0.x (2026-11-01) T4:错误体的对外 JSON 形状。
+///
+/// <para><b>🔴 fix round 1 / T6-I4</b>:本 record 原先<b>漏了 <c>Detail</c> 的
+/// <see cref="JsonPropertyNameAttribute"/></b>(只有 <see cref="JsonIgnoreAttribute"/>)——
+/// <c>JsonIgnore</c> 只管「要不要输出」,不管「叫什么名字」⇒ 序列化出来的键是 CLR 名
+/// <c>"Detail"</c>(大写 D),与 spec §3 的 <c>"detail"</c> 不符。
+/// 同一个 record 里 <c>Code</c> / <c>Message</c> 写了 <c>JsonPropertyName</c> ⇒ 它们是对的
+/// —— <b>正因为三个属性写法不一致,这条缺陷在 T4 / T5 阶段一直没被发现</b>(那两个 task
+/// 没有断言 JSON 键名的测试)。T6 的
+/// <c>EnvCreateAsync_CreationFailure_ReturnsEnvCreateFailed_WithCauseCode</c> 第一次
+/// 读这个键,把它打了出来。
+/// ⇒ <b>教训:同一 record 的对外属性要么全写 <c>JsonPropertyName</c>,要么全不写;
+/// 混着写就是埋雷。</b>回归网见 <c>McpToolRunnerTests</c>。</para>
 /// </summary>
 /// <param name="Code">稳定错误码(见 <see cref="McpErrorMapper"/> 的常量)。</param>
 /// <param name="Message">人类可读的一句话原因(不含堆栈、不含异常类型名)。</param>
@@ -108,5 +120,6 @@ public sealed record McpToolErrorEnvelope(
 public sealed record McpToolErrorBody(
     [property: JsonPropertyName("code")] string Code,
     [property: JsonPropertyName("message")] string Message,
+    [property: JsonPropertyName("detail")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyDictionary<string, string>? Detail);

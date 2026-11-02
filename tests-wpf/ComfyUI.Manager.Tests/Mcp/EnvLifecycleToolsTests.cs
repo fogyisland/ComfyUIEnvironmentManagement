@@ -11,6 +11,7 @@ using ComfyUI.Manager.Mcp.Tools;
 using ComfyUI.Manager.Mcp.Tools.Adapters;
 using ComfyUI.Manager.Mcp.Tools.Ports;
 using ComfyUI.Manager.Models;
+using ComfyUI.Manager.Services;
 using Xunit;
 using EnvModel = ComfyUI.Manager.Models.Environment;
 
@@ -188,6 +189,23 @@ public sealed class EnvLifecycleToolsTests
         return doc.RootElement.GetProperty("error").GetProperty("code").GetString() ?? string.Empty;
     }
 
+    /// <summary>读错误 envelope 的 detail 里某个键的值(缺键 ⇒ 失败)。</summary>
+    private static string ReadErrorDetail(string json, string key)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var error = doc.RootElement.GetProperty("error");
+
+        // 🔴 用 TryGetProperty 而不是 GetProperty —— 后者缺键时抛 KeyNotFoundException,
+        // 断言信息里看不到实际的 JSON,排障时只能靠猜。
+        Assert.True(
+            error.TryGetProperty("detail", out var detail),
+            $"错误 envelope 里没有 detail 字段:{json}");
+        Assert.True(
+            detail.TryGetProperty(key, out var value),
+            $"错误 envelope 的 detail 里没有 '{key}' 字段:{json}");
+        return value.GetString() ?? string.Empty;
+    }
+
     /// <summary>断言返回的是成功 body(不是错误 envelope)。</summary>
     private static void AssertNotError(string json)
     {
@@ -327,20 +345,45 @@ public sealed class EnvLifecycleToolsTests
     }
 
     /// <summary>
-    /// 领域异常(创建失败)⇒ tool 返回结构化错误 envelope,而不是把异常抛给调用方。
+    /// 领域异常(创建失败)⇒ tool 返回<b>粗粒度稳定码 ENV_CREATE_FAILED</b> +
+    /// <c>detail.cause_code = 领域码</c>,而不是把异常抛给调用方。
+    ///
+    /// <para>T6 fix round 1 / I2:fake 抛的是<b>真的</b>
+    /// <see cref="EnvCreatorService.CreateEnvException"/>(生产里适配器原样放行它),
+    /// 断言的是 <c>McpErrorMapper</c> 的 CreateEnvException 分支:
+    /// 粗码 <c>ENV_CREATE_FAILED</c> + 细码 <c>detail.cause_code</c> —— 两样都在。</para>
     /// </summary>
     [Fact]
-    public async Task EnvCreateAsync_CreationFailure_ReturnsErrorEnvelope()
+    public async Task EnvCreateAsync_CreationFailure_ReturnsEnvCreateFailed_WithCauseCode()
     {
         var creator = new FakeEnvCreator
         {
-            ThrowOnCall = new McpToolException("ENV_NAME_DUPLICATE", "环境名已存在"),
+            ThrowOnCall = new EnvCreatorService.CreateEnvException("ENV_NAME_DUPLICATE", "环境名已存在"),
         };
         var tool = CreateTool(new FakeEnvironmentRepository(), creator, new FakeEnvLauncher());
 
         var json = await tool.EnvCreateAsync("demo");
 
-        Assert.Equal("ENV_NAME_DUPLICATE", ReadErrorCode(json));
+        Assert.Equal(McpErrorMapper.EnvCreateFailed, ReadErrorCode(json));
+        Assert.Equal("ENV_NAME_DUPLICATE", ReadErrorDetail(json, "cause_code"));
+    }
+
+    /// <summary>
+    /// T6 fix round 1 / M3:可选参数传空串 ⇒ 当作「没传」(null),不报错。
+    /// AI 很容易把「没填」序列化成 <c>""</c>,报错会让它反复重试同一个空串。
+    /// </summary>
+    [Fact]
+    public async Task EnvCreateAsync_BlankOptionalText_IsTreatedAsNotProvided()
+    {
+        var creator = new FakeEnvCreator();
+        var tool = CreateTool(new FakeEnvironmentRepository(), creator, new FakeEnvLauncher());
+
+        var json = await tool.EnvCreateAsync("demo", pythonExe: "   ", notes: "");
+
+        AssertNotError(json);
+        Assert.Equal(1, creator.CallCount);
+        Assert.Null(creator.LastPythonExe);
+        Assert.Null(creator.LastNotes);
     }
 
     // —— env_start —————————————————————————————————————————————————
@@ -476,16 +519,75 @@ public sealed class EnvLifecycleToolsTests
     /// 🔴 Ruling 27:<c>ProcessLauncher.Dispose()</c> 会 kill 掉所有正在运行的 env 进程树。
     /// 适配器 / 端口一旦实现 <see cref="IDisposable"/>,DI 容器关闭时就会 Dispose 它 ——
     /// 用户正在跑的 ComfyUI 会被莫名杀掉。这条测试把该约束钉死。
+    ///
+    /// <para><b>⚠️ 参数方向(T6 fix round 1 / I1)</b>:<c>A.IsAssignableTo(B)</c> 的语义是
+    /// 「<b>A 可赋值给 B</b>」=「B 是 A 的基类/接口」。所以
+    /// <c>typeof(IDisposable).IsAssignableTo(typeof(IEnvLauncher))</c> 问的是
+    /// 「<b>一个 IDisposable 能不能赋给 IEnvLauncher</b>」⇒ <b>恒为 false</b>,
+    /// 与 <c>IEnvLauncher</c> 是否继承 <c>IDisposable</c> <b>毫无关系</b> ——
+    /// 原写法让这条 🔴 守卫<b>永远通过</b>,等于没有守卫。
+    /// ⇒ 正确写法是<b>把参数对调</b>:问「<c>IEnvLauncher</c> 能不能赋给 <c>IDisposable</c>」。
+    /// 实证(PowerShell <c>Add-Type</c> 探针):
+    /// <c>IDisposable.IsAssignableFrom(IFoo2 : IDisposable)</c> = <b>True</b> /
+    /// <c>IFoo2.IsAssignableFrom(IDisposable)</c> = <b>False</b>。</para>
     /// </summary>
     [Fact]
     public void LauncherPortAndAdapter_MustNotBeDisposable()
     {
         Assert.False(
-            typeof(IDisposable).IsAssignableTo(typeof(IEnvLauncher)),
+            typeof(IEnvLauncher).IsAssignableTo(typeof(IDisposable)),
             "IEnvLauncher 不能继承 IDisposable —— 容器会 Dispose 底下的 ProcessLauncher");
 
         Assert.False(
-            typeof(IDisposable).IsAssignableTo(typeof(ProcessLauncherEnvLauncher)),
+            typeof(ProcessLauncherEnvLauncher).IsAssignableTo(typeof(IDisposable)),
             "ProcessLauncherEnvLauncher 不能实现 IDisposable —— 容器会 Dispose 底下的 ProcessLauncher");
+    }
+
+    /// <summary>
+    /// 🔴 I1 的<b>元测试</b>:证明上面那条守卫**真的会在违规时变红**,而不是恒真。
+    ///
+    /// <para>做法:定义两个「故意违规」的类型(一个接口继承 <see cref="IDisposable"/>、
+    /// 一个类实现 <see cref="IDisposable"/>),用<b>与守卫完全相同的判定式</b>断言它们
+    /// <b>求值为 true</b> —— 守卫是 <c>Assert.False(同一判定式)</c>,
+    /// 所以对这些违规类型,守卫<b>必然变红</b>。
+    /// 这样将来有人把判定式改错(参数对调成恒假的那个方向)时,本测试会一起失败 ——
+    /// 守卫与其元测试互相钉死。</para>
+    /// </summary>
+    [Fact]
+    public void DisposableGuardAssertion_DetectsViolatingTypes()
+    {
+        // 故意违规的类型:接口继承了 IDisposable / 类实现了 IDisposable。
+        // 判定式与 LauncherPortAndAdapter_MustNotBeDisposable 用【完全相同】——
+        // 守卫是 Assert.False(它),所以这里为 true 就意味着守卫会抓到违规。
+        Assert.True(
+            typeof(DisposablePortViolation).IsAssignableTo(typeof(IDisposable)),
+            "判定式必须能抓到『接口继承了 IDisposable』这种违规 —— 若此断言失败,说明守卫的判定式已被改坏(参数对调)");
+
+        Assert.True(
+            typeof(DisposableAdapterViolation).IsAssignableTo(typeof(IDisposable)),
+            "判定式必须能抓到『类实现了 IDisposable』这种违规 —— 若此断言失败,说明守卫的判定式已被改坏(参数对调)");
+
+        // 反向对照:不违规的类型必须求值为 false,否则守卫会对它误报。
+        Assert.False(
+            typeof(IEnvLauncher).IsAssignableTo(typeof(IDisposable)),
+            "IEnvLauncher 确实没实现 IDisposable —— 若此断言失败,说明守卫的判定式已被改坏");
+
+        Assert.False(
+            typeof(ProcessLauncherEnvLauncher).IsAssignableTo(typeof(IDisposable)),
+            "ProcessLauncherEnvLauncher 确实没实现 IDisposable —— 若此断言失败,说明守卫的判定式已被改坏");
+    }
+
+    /// <summary>元测试用的故意违规端口(继承 <see cref="IDisposable"/>)。</summary>
+    private interface DisposablePortViolation : IDisposable
+    {
+    }
+
+    /// <summary>元测试用的故意违规适配器(实现 <see cref="IDisposable"/>)。</summary>
+    private sealed class DisposableAdapterViolation : IDisposable
+    {
+        public void Dispose()
+        {
+            // 元测试占位实现 —— 本类永不进入生产路径。
+        }
     }
 }

@@ -143,9 +143,9 @@ public sealed class EnvLifecycleTools
 
             var envName = RequireName(name);
             var kind = NormalizeTemplateKind(templateKind);
-            var python = NormalizeOptionalText(pythonExe, nameof(pythonExe));
+            var python = NormalizeOptionalText(pythonExe);
             var portValue = ValidatePort(port);
-            var noteText = NormalizeOptionalText(notes, nameof(notes));
+            var noteText = NormalizeOptionalText(notes);
 
             var templateConfig = BuildTemplateConfig(kind);
 
@@ -253,23 +253,20 @@ public sealed class EnvLifecycleTools
     }
 
     /// <summary>
-    /// 归一化可选文本 —— 给了但只有空白 ⇒ 报错(AI 传了个空字符串,大概率是拼错了);
-    /// 没给 ⇒ null。
+    /// 归一化可选文本 —— <b>空串 / 空白 ⇒ null(当没传)</b>,其余去空白。
+    ///
+    /// <para>T6 fix round 1 / M3:AI 很容易把「没填」序列化成 <c>""</c>,
+    /// 若当成非法参数报错,AI 会反复重试同一个空串;UI 侧的做法也是「空 ⇒ null」。
+    /// ⇒ 可选参数一律按「空 ⇒ 不传」处理。</para>
     /// </summary>
-    private static string? NormalizeOptionalText(string? value, string paramName)
+    private static string? NormalizeOptionalText(string? value)
     {
-        if (value is null)
+        if (string.IsNullOrWhiteSpace(value))
         {
             return null;
         }
 
-        var trimmed = value.Trim();
-        if (trimmed.Length == 0)
-        {
-            throw new ArgumentException($"{paramName} 不能是空白字符串 —— 不传该参数即可", paramName);
-        }
-
-        return trimmed;
+        return value.Trim();
     }
 
     /// <summary>校验端口 —— 给了必须在 1-65535 之间。</summary>
