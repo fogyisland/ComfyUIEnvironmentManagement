@@ -5,7 +5,11 @@
 **结论一句话**: MCP 让 self-contained publish **净增 25.82 MB**(dll+exe 口径)——
 比 spec §12 风险表里 D5 决策预期的「+10-15MB」**超出约 11 MB**。
 多出来的部分**全部可归因**:ASP.NET Core 共享框架被整体拉进来(20.05 MB),
-而 MCP SDK 本体只有 1.47 MB。
+而 MCP SDK 闭包(3 个本体 dll + 1 个直接依赖 dll)只有 2.12 MiB。
+
+⚠️ **单位口径**:本报告全文标注的「MB」一律指 **MiB(2^20 = 1,048,576 B)**,
+例:§1.1 的「164.26 MB」= 172,242,552 B ÷ 2^20。
+本次更正新增/改写的数字**统一写「MiB」**,以免与上述沿用口径混淆。
 
 ---
 
@@ -138,8 +142,9 @@ ASP.NET Core / Kestrel / ModelContextProtocol —— **没有第二个变量**�
 | 来源 | 文件数 | 总大小 | 说明 |
 |---|---|---|---|
 | `Microsoft.AspNetCore.*` | **86** | 21,028,504 B = **20.05 MB** | ASP.NET Core 共享框架主体(★ 大头) |
-| `Microsoft.Extensions.*` | 47 | 4,186,240 B = 3.99 MB | 共享框架的 DI / Configuration / Logging / Hosting 等 |
-| **`ModelContextProtocol*`** | **3** | **1,541,632 B = 1.47 MB** | ★ **MCP SDK 本体**(`Core` 1.24 MB + `AspNetCore` 145 KB + 门面 89 KB) |
+| `Microsoft.Extensions.*`(**不含** `Microsoft.Extensions.AI.Abstractions.dll`,见下行) | 46 | 3,504,968 B = 3.34 MiB | 共享框架的 DI / Configuration / Logging / Hosting 等 |
+| **`ModelContextProtocol*`** | **3** | **1,541,632 B = 1.47 MiB** | ★ **MCP SDK 本体**(`Core` 1.24 MiB + `AspNetCore` 145 KB + 门面 89 KB) |
+| **`Microsoft.Extensions.AI.Abstractions.dll`** | **1** | **681,272 B = 0.65 MiB** | ★ **MCP SDK 闭包成员** —— `ModelContextProtocol.Core` 的**直接依赖**(`deps.json` 实测),且**基线侧不存在** ⇒ 属 MCP 引入 |
 | `aspnetcorev2_inprocess.dll` | 1 | 383,512 B = 0.37 MB | ASP.NET Core 进程内运行时 native |
 | `Microsoft.Net.Http.Headers.dll` | 1 | 223,536 B = 0.21 MB | 共享框架依赖 |
 | `System.Threading.RateLimiting.dll` | 1 | 166,200 B = 0.16 MB | 共享框架依赖 |
@@ -148,9 +153,18 @@ ASP.NET Core / Kestrel / ModelContextProtocol —— **没有第二个变量**�
 | `System.Net.ServerSentEvents.dll` | 1 | 41,256 B = 0.04 MB | MCP Core 的直接依赖 |
 | **合计** | **142** | **≈ 26.51 MB** | |
 
+⇒ ★ **MCP SDK 闭包 = `ModelContextProtocol*` 3 个 + `Microsoft.Extensions.AI.Abstractions.dll` 1 个
+= 4 个 dll / 2,222,904 B = 2.12 MiB** —— 这才是「MCP 代码」的真实成本。
+
+⚠️ **闭包边界**:`Microsoft.Extensions.AI.Abstractions.dll` 计入闭包的依据是
+`ModelContextProtocol.Core` 的 `deps.json` 依赖声明 + **基线侧不存在该文件**
+⇒ 它是 MCP **带进来**的,不是 ASP.NET Core 共享框架自带的。
+表末另有 `System.IO.Pipelines.dll`(77,136 B)与 `System.Net.ServerSentEvents.dll`(41,256 B)
+同样标为「MCP Core 的直接依赖」,二者**单列、不计入**上面的闭包。
+
 ⇒ 🔴 **归因结论**:
-- **MCP SDK 本体只有 1.47 MB**(3 个 dll)—— 这才是「MCP 代码」的真实成本。
-- **其余 25 MB 全部是 ASP.NET Core 共享框架**(`FrameworkReference Microsoft.AspNetCore.App` 引入),
+- **MCP SDK 闭包只有 2.12 MiB**(4 个 dll)—— 这才是「MCP 代码」的真实成本。
+- **其余约 24 MB 全部是 ASP.NET Core 共享框架**(`FrameworkReference Microsoft.AspNetCore.App` 引入),
   因为 Streamable HTTP transport 跑在 Kestrel 上,必须带 ASP.NET Core。
 - ⇒ **D5 决策的 +10-15MB 预期,低估了 ASP.NET Core 共享框架的完整成本**
   —— 那 10-15MB 大概只估了 `Microsoft.AspNetCore.App` 里「用到的那几个 dll」,
@@ -409,7 +423,7 @@ spec §12 风险表原文:
 
 **建议 A(接受)**。理由:
 
-1. **MCP SDK 本体只有 1.47 MB**(见 §2.1)—— 真正的「MCP 成本」就是这个数。
+1. **MCP SDK 闭包只有 2.12 MiB**(4 个 dll,见 §2.1)—— 真正的「MCP 成本」就是这个数。
 2. 多出的 24 MB 是 **ASP.NET Core 共享框架的完整拷贝**,而不是 MCP 造成的
    ⇒ 即便将来去掉 MCP、只要还用 ASP.NET Core,这些 dll 也得在。
 3. 相对整个安装包(`release/staging/ComfyUIManagement/` = **331.73 MB**),
