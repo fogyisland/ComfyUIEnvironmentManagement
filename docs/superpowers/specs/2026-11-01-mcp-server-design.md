@@ -258,7 +258,7 @@ INF 序列化是**反射驱动**的(`InfSettingsSerializer` 按 `[JsonPropertyNa
 | `node_list` | `NodeRepository.ListByEnv(envId)` `Data/NodeRepository.cs:37` | `{envId}` | `ScannedNode[]` |
 | `node_rescan` | `NodeOperations.RescanAsync(envId, ct)` `Services/NodeOperations.cs:647` | `{envId}` | `ScannedNode[]` |
 | `env_component_report` | `EnvComponentReportBuilder.BuildAsync(env, ct)` `Services/EnvComponentReportBuilder.cs:70` | `{envId}` | `EnvComponentReport` |
-| `env_log_tail` | `ProcessLauncher.LogFilePath(envName, envId)` `Infrastructure/ProcessLauncher.cs:100` + `Services/LogTailer.cs` | `{envId, lines?}` | `{lines[]}` |
+| `env_log_tail` | `AppLogger.OperationLogPath(envName, date)`(经 `AppLogger.LogDirectory` 反推 baseDir) | `{envId, maxBytes?}`(默认 65536,范围 1-1048576) | `{path, lines[], truncated}` |
 | `dashboard_snapshot` | `DashboardService.GetSnapshotAsync(ct)` `Services/DashboardService.cs:94` | `{}` | `DashboardSnapshot` |
 | `global_search` | `GlobalSearchService.BuildAsync(ct)` `Services/GlobalSearchService.cs:44` + `Search/SearchIndex.cs:49` | `{query, maxResults?}` | 跨 env/node/settings/command 四类命中 |
 | `sysinfo` | `SystemInfoCollector.CollectAsync(ct)` `Services/SystemInfoCollector.cs:67` | `{}` | `SystemInfo`(GPU/CUDA/内存) |
