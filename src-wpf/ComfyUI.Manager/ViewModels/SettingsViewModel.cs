@@ -6,8 +6,10 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Input;
 using ComfyUI.Manager.Data;
 using ComfyUI.Manager.Infrastructure;
+using ComfyUI.Manager.Mcp;
 using ComfyUI.Manager.Models;
 using ComfyUI.Manager.Services;
 using ComfyUI.Manager.Services.ModelSources;
@@ -45,6 +47,10 @@ public class SettingsViewModel : ViewModelBase, IDisposable
     private readonly NodelistSync? _nodelistSync;
     // v1.0.0.x (2026-09-15) feat/nodelist-source-config:SaveCommand 镜像写 + ScanNodeListAsync 读
     private readonly NodelistSourceConfigRepository? _nodelistSourceConfig;
+    // v1.0.0.x (2026-11-02) T11:MCP server 的窄控制面依赖 ——
+    // 可空:没注入(单测 / T12 尚未接线)时 setter 只写 settings + 状态文本,
+    // 不 NRE、不假装「服务已启动」(notes §5.3 的降级要求)。
+    private readonly IMcpServerControl? _mcpControl;
     private readonly CancellationTokenSource _addPythonInterpreterCts = new();
     private Settings _settings;
 
@@ -150,7 +156,11 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         // v1.0.0.x feat/nodelist-directory:NodeRepoQueryService — node repo metadata
         NodeRepoQueryService? nodeRepoQuery = null,
         // v1.0.0.x (2026-09-15) feat/nodelist-source-config:SaveCommand 镜像写 + ScanNodeListAsync 读
-        NodelistSourceConfigRepository? nodelistSourceConfig = null)
+        NodelistSourceConfigRepository? nodelistSourceConfig = null,
+        // v1.0.0.x (2026-11-02) T11:MCP server 的窄控制面 —— 加在末尾(可选、默认 null),
+        // 既有 20+ 个调用点(生产 MainViewModel + 全部单测)都不受影响。
+        // 没注入时:MCP 开关只写 settings + 更新状态文本(不 NRE、不假装启动成功)。
+        IMcpServerControl? mcpControl = null)
     {
         _repo = repo;
         _proxy = proxy;
@@ -161,6 +171,7 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         _syncService = syncService;
         _commonNodeInstaller = commonNodeInstaller;
         _nodelistSourceConfig = nodelistSourceConfig;
+        _mcpControl = mcpControl;
         // v1.0.0.x (2026-09-05) feat/nodelist-directory
         _nodeListScanner = nodeListScanner;
         EnvsRoot = envsRoot ?? "";
@@ -490,6 +501,16 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         SyncNodesFromEnvCommand = new RelayCommand(
             async _ => await SyncNodesFromEnvAsync().ConfigureAwait(false),
             _ => _envRepo is not null && _syncService is not null && !IsSyncInProgress);
+        // v1.0.0.x (2026-11-02) T11:复制 MCP 访问令牌。没令牌时按钮 disabled ——
+        // 否则用户点了只会得到一句「尚未生成」,不如直接不让点。
+        _copyMcpTokenCommand = new RelayCommand(
+            CopyMcpToken,
+            () => !string.IsNullOrWhiteSpace(_settings.McpToken));
+        // 初始状态文本要反映「磁盘上已经是什么」—— 上次退出时 MCP 是开着的,
+        // 这次启动就该显示「已启用」,而不是误导用户的「未启用」。
+        _mcpStatusText = _settings.McpEnabled
+            ? "已启用(服务运行状态以应用日志为准)。"
+            : "未启用。";
         RaiseAllPropertiesChanged();
     }
 
@@ -1613,6 +1634,13 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         RaisePropertyChanged(nameof(CommonNodes));
         RaisePropertyChanged(nameof(SyncStatusText));
         RaisePropertyChanged(nameof(IsSyncInProgress));
+        // v1.0.0.x (2026-11-02) T11:MCP 分区的 5 个属性 —— Discard / Reload 后
+        // 必须一起刷新,否则 UI 会继续显示旧的开关 / 端口 / 掩码。
+        RaisePropertyChanged(nameof(McpEnabled));
+        RaisePropertyChanged(nameof(McpPort));
+        RaisePropertyChanged(nameof(McpAddressText));
+        RaisePropertyChanged(nameof(McpTokenText));
+        RaisePropertyChanged(nameof(McpStatusText));
     }
 
     // ============ v1.0.0.x #589 节点 sync(env → localnodes) ============
@@ -1829,6 +1857,317 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         finally
         {
             IsScanning = false;
+        }
+    }
+
+    // ============ v1.0.0.x (2026-11-02) T11:MCP server 设置 ============
+    //
+    // 这是用户唯一能看到 MCP 的地方(开关 / 端口 / token / 状态)。
+    //
+    // 🔴 三条硬性红线:
+    //  ① token 掩码显示,但「复制」按钮复制的是真 token;token 绝不进日志。
+    //  ② 立即保存(_repo.Save),**不**走 MarkDirty —— 否则「勾了但没点保存」会
+    //     出现「host 在跑但 settings.inf 还是 false」⇒ 重启后 MCP 没起来,
+    //     用户以为勾选框坏了。
+    //  ③ 端口改了必须真的换端口(host 的 _port 是 readonly ⇒ 必须重建 ⇒
+    //     走 IMcpServerControl.RestartAsync);失败则回滚到旧端口。
+
+    /// <summary>
+    /// MCP server 的运行状态 / 最近一次操作的错误摘要。给 UI 的 TextBlock 显示。
+    /// 空串 = 还没发生过任何操作。
+    /// </summary>
+    private string _mcpStatusText = "未启用";
+
+    /// <summary>
+    /// 最近一次落盘的错误摘要;null = 上次落盘成功。
+    /// <para>🔴 单独存字段而不是直接拼进状态串,是为了让「先落盘、后写状态」
+    /// 和「先写状态、后落盘」两种顺序都能把写盘失败显示出来,
+    /// 而且不会出现错误信息被重复追加两次的问题。</para>
+    /// </summary>
+    private string? _mcpSaveError;
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-02) T11:MCP 状态文本(运行状态 / 错误摘要)。
+    /// 只读(外部只能读)—— 由本类在启停 / 换端口 / 复制 token 后写入。
+    /// <para>🔴 若最近一次落盘失败,会自动把错误摘要追加到状态文本尾部 ——
+    /// 否则用户看到「已启用」而磁盘上其实没写进去,重启后 MCP 就起不来,却无处排查。</para>
+    /// </summary>
+    public string McpStatusText
+    {
+        get => string.IsNullOrEmpty(_mcpSaveError)
+            ? _mcpStatusText
+            : $"{_mcpStatusText};{_mcpSaveError}";
+        private set
+        {
+            if (_mcpStatusText == value) return;
+            _mcpStatusText = value;
+            RaisePropertyChanged();
+        }
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-02) T11:MCP server 总开关。
+    /// <para>🔴 语义 =「勾上立刻生效」:立即落盘 + 立刻启停 host,
+    /// 启动失败则<b>回滚为 false</b> 并把错误摘要写进 <see cref="McpStatusText"/>
+    /// —— 启动失败却显示「已启用」是最糟的 UX(用户以为 MCP 在跑,AI 却连不上)。</para>
+    /// </summary>
+    public bool McpEnabled
+    {
+        get => _settings.McpEnabled;
+        set
+        {
+            if (_settings.McpEnabled == value) return;
+            if (value)
+            {
+                // 先校验端口(host ctor 也会校验,但那会抛裸异常,用户看不懂)
+                if (!McpPortRange.IsValid(_settings.McpPort))
+                {
+                    McpStatusText =
+                        $"端口 {_settings.McpPort} 必须在 {McpPortRange.Describe()} 之间,已忽略本次启用。";
+                    RaisePropertyChanged();  // 让 UI 的勾选框弹回未勾选
+                    return;
+                }
+                // token 为空 ⇒ 生成一个(host ctor 拒绝空 token ⇒ 必须先生成)
+                if (string.IsNullOrWhiteSpace(_settings.McpToken))
+                {
+                    _settings.McpToken = McpTokenGenerator.Generate();
+                    RaisePropertyChanged(nameof(McpTokenText));
+                    _copyMcpTokenCommand.RaiseCanExecuteChanged();
+                }
+                _settings.McpEnabled = true;
+                RaisePropertyChanged();
+                // 🔴 立即落盘(不等用户点「保存」)—— 见区域注释 ②
+                SaveMcpSettings();
+                PendingMcpOperation = ApplyMcpEnabledAsync(true);
+                return;
+            }
+
+            _settings.McpEnabled = false;
+            RaisePropertyChanged();
+            // 🔴 立即落盘(与启用路径对称,见区域注释 ②)——
+            //    否则「取消勾选」没写进磁盘 ⇒ 重启后 MCP 又会自己起来 ⇒ 用户以为「取消勾选没用」。
+            //    停机失败时下面会把开关回滚成 true 并**再落一次盘**(见 ApplyMcpEnabledAsync)。
+            SaveMcpSettings();
+            PendingMcpOperation = ApplyMcpEnabledAsync(false);
+        }
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-02) T11:MCP 监听端口。
+    /// <para>🔴 端口改了必须真的换端口:<see cref="McpServerHost"/> 的 _port 是
+    /// <c>readonly</c>(构造时定死)⇒ 必须走 <see cref="IMcpServerControl.RestartAsync"/>
+    /// 重建实例;失败则回滚到旧端口(与启动失败回滚开关对称)。</para>
+    /// </summary>
+    public int McpPort
+    {
+        get => _settings.McpPort;
+        set
+        {
+            if (_settings.McpPort == value) return;
+            if (!McpPortRange.IsValid(value))
+            {
+                McpStatusText =
+                    $"端口 {value} 必须在 {McpPortRange.Describe()} 之间,已忽略本次修改。";
+                RaisePropertyChanged();  // 让 UI 的输入框弹回旧值
+                return;
+            }
+            var oldPort = _settings.McpPort;
+            _settings.McpPort = value;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(McpAddressText));
+            if (!_settings.McpEnabled)
+            {
+                // 没启用 ⇒ 没有 host 在跑 ⇒ 只落盘,下次启用时用新端口。
+                McpStatusText = $"端口已更新为 {value}(启用 MCP 后生效)。";
+                // 🔴 立即落盘(端口是「改了就要用」的关键参数,不能等用户点保存)
+                SaveMcpSettings();
+                return;
+            }
+            if (_mcpControl is null)
+            {
+                // 降级路径(notes §3.4.1):控制面没装配 ⇒ 只写 settings + 状态文本,不报错。
+                McpStatusText = $"端口已更新为 {value}(MCP 服务未装配,将在装配后生效)。";
+                SaveMcpSettings();
+                return;
+            }
+            // 🔴 立即落盘(端口是「改了就要用」的关键参数,不能等用户点保存)
+            // ⚠️ 先落盘再重启:重启失败时会回滚端口并**再**落盘一次(见 RestartMcpServerAsync),
+            //     最终磁盘上的值与运行中的 host 一致。
+            SaveMcpSettings();
+            // 🔴 端口变了必须真的换端口(host 的 _port 是 readonly ⇒ 只能重建实例)
+            PendingMcpOperation = RestartMcpServerAsync(oldPort, value);
+        }
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-02) T11:MCP 服务地址(供 AI 客户端填 BaseUrl)。
+    /// <para>服务已装配时取 host 的真实 BaseUrl;未装配时按当前端口拼一个
+    /// 同格式的地址,免得用户在没启用之前看到一片空白。</para>
+    /// </summary>
+    public string McpAddressText
+    {
+        get
+        {
+            var url = _mcpControl?.BaseUrl;
+            return string.IsNullOrWhiteSpace(url)
+                ? $"http://127.0.0.1:{_settings.McpPort}/mcp"
+                : url;
+        }
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-02) T11:MCP 访问令牌的<b>掩码</b>显示。
+    /// <para>🔴 这里永远不出现真 token;真 token 只能通过
+    /// <see cref="CopyMcpTokenCommand"/> 复制走。</para>
+    /// </summary>
+    public string McpTokenText =>
+        string.IsNullOrWhiteSpace(_settings.McpToken) ? "未生成" : "••••••••";
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-02) T11:把<b>真</b> token 复制到剪贴板。
+    /// <para>🔴 复制的是 <c>_settings.McpToken</c>(真值),不是掩码串。</para>
+    /// </summary>
+    public ICommand CopyMcpTokenCommand => _copyMcpTokenCommand;
+
+    private readonly RelayCommand _copyMcpTokenCommand;
+
+    /// <summary>
+    /// 测试 seam:替换剪贴板写入。单测不碰真剪贴板(需要 STA 线程,且会污染
+    /// 用户剪贴板)。null ⇒ 走真实的 <c>System.Windows.Clipboard</c>。
+    /// </summary>
+    internal Action<string>? ClipboardSetTextOverride { get; set; }
+
+    /// <summary>
+    /// 测试 seam:最近一次 MCP 异步操作(启停 / 换端口)的 Task。
+    /// <para>VM 的 setter 不能 await(属性 setter 是同步的)⇒ 用 fire-and-forget
+    /// 起异步流程,测试通过 await 本属性拿到确定性结果。</para>
+    /// </summary>
+    internal Task PendingMcpOperation { get; private set; } = Task.CompletedTask;
+
+    private async Task ApplyMcpEnabledAsync(bool desired)
+    {
+        if (_mcpControl is null)
+        {
+            // 降级路径:控制面没装配(单测 / T12 尚未接线)⇒ 只报状态,不报错,
+            // 也**不假装**「服务已启动」(notes §5.3)。
+            McpStatusText = desired
+                ? "已启用并保存设置(当前进程未装配 MCP 服务,端口不会真正监听)。"
+                : "已停用并保存设置。";
+            // ⚠️ 落盘已在 setter 里做过(启用 / 停用两条路径都是「立即落盘」),这里不重复写盘。
+            return;
+        }
+        try
+        {
+            if (desired)
+            {
+                await _mcpControl.StartAsync();
+                McpStatusText = "MCP 服务已启动。";
+            }
+            else
+            {
+                await _mcpControl.StopAsync();
+                McpStatusText = "MCP 服务已停止。";
+            }
+        }
+        catch (Exception ex)
+        {
+            if (desired)
+            {
+                // 🔴 启动失败 ⇒ 回滚开关为 false + 落盘 + 提示错误摘要
+                // (setter 里已经落过一次 true ⇒ 这里必须**再**落一次 false,
+                //  否则磁盘上留的是「启用中」,重启后 MCP 会去抢一个没监听的端口。)
+                _settings.McpEnabled = false;
+                RaisePropertyChanged(nameof(McpEnabled));
+                McpStatusText = $"MCP 启动失败(端口 {_settings.McpPort}):{ex.Message}";
+                SaveMcpSettings();
+            }
+            else
+            {
+                // 🔴 停机失败 ⇒ 回滚开关为 true(与「启动失败 ⇒ 回滚为 false」完全对称)
+                //    理由:notes §3.1 的原则是「启停状态必须与落盘状态一致」——
+                //    停不掉 ⇒ 服务其实还在跑 ⇒ 开关就该显示「已启用」,磁盘也该记 true。
+                //    否则用户看到的勾选框与实际运行状态不符,排查无从下手。
+                _settings.McpEnabled = true;
+                RaisePropertyChanged(nameof(McpEnabled));
+                McpStatusText = $"MCP 停止失败:{ex.Message}";
+                SaveMcpSettings();
+            }
+        }
+        RaisePropertyChanged(nameof(McpAddressText));
+    }
+
+    /// <summary>
+    /// 把当前的 MCP 设置落盘,并把写盘失败的信息记录下来
+    /// (由 <see cref="McpStatusText"/> 的 setter 自动追加到状态文本尾部)。
+    /// <para>🔴 写盘失败**不能**静默吞掉 —— 否则用户看到「已启用」,重启后 MCP 却没起来,
+    /// 而磁盘上没有任何线索。</para>
+    /// </summary>
+    private void SaveMcpSettings()
+    {
+        try
+        {
+            _repo.Save(_settings);
+            SetMcpSaveError(null);
+        }
+        catch (Exception saveEx)
+        {
+            SetMcpSaveError($"写盘失败:{saveEx.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 记录 / 清除「最近一次落盘失败」的摘要,并通知 UI 刷新状态文本。
+    /// </summary>
+    private void SetMcpSaveError(string? error)
+    {
+        if (_mcpSaveError == error) return;
+        _mcpSaveError = error;
+        RaisePropertyChanged(nameof(McpStatusText));
+    }
+
+    private async Task RestartMcpServerAsync(int oldPort, int newPort)
+    {
+        try
+        {
+            await _mcpControl!.RestartAsync(newPort);
+            McpStatusText = $"MCP 服务已切换到端口 {newPort}。";
+        }
+        catch (Exception ex)
+        {
+            // 🔴 换端口失败 ⇒ 回滚到旧端口(与启动失败回滚开关对称)
+            _settings.McpPort = oldPort;
+            RaisePropertyChanged(nameof(McpPort));
+            McpStatusText = $"端口切换到 {newPort} 失败,已回滚到 {oldPort}:{ex.Message}";
+            // 回滚后必须再落盘一次 —— 否则磁盘上留的是「换失败的新端口」,
+            // 下次启动会拿一个根本没监听的端口去起 host。
+            SaveMcpSettings();
+        }
+        RaisePropertyChanged(nameof(McpAddressText));
+    }
+
+    /// <summary>
+    /// 复制真 token 到剪贴板。🔴 复制的是真值(不是掩码串);
+    /// 🔴 token 不进日志(失败信息里只可能出现剪贴板自身的错误)。
+    /// </summary>
+    private void CopyMcpToken()
+    {
+        var token = _settings.McpToken;
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            McpStatusText = "尚未生成访问令牌,请先启用 MCP。";
+            return;
+        }
+        try
+        {
+            if (ClipboardSetTextOverride is not null)
+                ClipboardSetTextOverride(token);
+            else
+                System.Windows.Clipboard.SetText(token);
+            McpStatusText = "访问令牌已复制到剪贴板。";
+        }
+        catch (Exception ex)
+        {
+            McpStatusText = $"复制访问令牌失败:{ex.Message}";
         }
     }
 }
