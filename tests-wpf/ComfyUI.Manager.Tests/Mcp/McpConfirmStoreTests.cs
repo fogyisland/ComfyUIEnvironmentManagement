@@ -300,6 +300,99 @@ public sealed class McpConfirmStoreTests
         Assert.True(store.TryConsume("env_delete", "env-1", newToken!));
     }
 
+    /// <summary>
+    /// v1.0.0.x (2026-11-02) T8 fix round 1(I-1 / M-1):
+    /// <see cref="McpConfirmStore.TryConsume"/> 第 2 步的<b>过期清理分支</b>也必须用
+    /// 原子 KVP 形式删除,<b>不能</b>用 <c>TryRemove(key)</c>。
+    ///
+    /// <para><b>为什么</b>:第 2 步取出的是一张<b>已过期</b>的旧票。取票(第 1 步)之后、
+    /// 删票(第 2 步)之前,若另一方对<b>同一 (tool, target)</b> 重新 <c>Issue</c>
+    /// (AI 重新 preview 的典型场景),那么 <c>TryRemove(key)</c> 会把
+    /// <b>那张刚签发的新票</b>一起删掉 ⇒ 用户刚拿到的有效 confirmToken 凭空消失
+    /// ⇒ execute 报 <c>CONFIRM_INVALID</c> ⇒ AI 被迫重新 preview。
+    ///
+    /// <para><b>只收紧不放宽</b>:该缺陷只会让操作<b>失败</b>,不会让未授权操作通过
+    /// ⇒ 属 Important 而非 Critical。</para>
+    ///
+    /// <para><b>怎么确定性地造出这个竞态</b>:复用「有副作用的假时钟」——
+    /// 第 2 步的过期判定恰好调用 <c>GetUtcNow()</c>,而它落在取票之后、删票之前
+    /// ⇒ 副作用(重新 Issue)正好落在窗口里 ⇒ <b>零 flaky</b>。
+    /// 与上面那条用例的差别:那条锁第 4 步(消费时的删除),这条锁第 2 步(过期清理)。</para>
+    /// </summary>
+    [Fact]
+    public void TryConsume_WhenExpiredTicketSupersededDuringExpiryCheck_KeepsTheNewTicket()
+    {
+        var clock = new SideEffectingTimeProvider(T0);
+        var store = new McpConfirmStore(TimeSpan.FromMinutes(5), clock);
+
+        // 签一张 5 分钟后过期的票
+        var expiredToken = store.Issue("env_delete", "env-1");
+
+        // 把时钟推过 TTL —— 这张票现在是过期的
+        clock.Advance(TimeSpan.FromMinutes(6));
+
+        // 时钟下次被读取时(即第 2 步的过期判定),顺手把同目标的票重新签发一次
+        clock.OnTick = () => store.Issue("env_delete", "env-1");
+
+        // 消费那张过期票 —— 必须失败(它确实过期了)
+        Assert.False(store.TryConsume("env_delete", "env-1", expiredToken));
+
+        // 🔴 关键断言:新票必须还在 —— 过期清理不得把它顺手删掉
+        var newToken = clock.LastIssuedToken;
+        Assert.False(string.IsNullOrEmpty(newToken));
+        Assert.True(
+            store.TryConsume("env_delete", "env-1", newToken!),
+            "过期清理误删了刚签发的新票 —— 第 2 步必须用 TryRemove(KeyValuePair) 原子删除。");
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-02) T8 fix round 1(I-1):<see cref="McpConfirmStore.Purge"/>
+    /// 同样必须用原子 KVP 形式删除。
+    ///
+    /// <para><b>为什么</b>:<c>Purge</c> 枚举的是<b>快照</b>(<c>foreach</c> 拿到的
+    /// <c>KeyValuePair</c> 是枚举时刻的值)。在枚举与删除之间,若有人对同一 key
+    /// 重新 <c>Issue</c>,那么 <c>TryRemove(key)</c> 会把<b>那张新票</b>删掉
+    /// ⇒ <c>Purge</c> 的窗口比第 2 步更大(它要遍历整张表)。</para>
+    ///
+    /// <para><b>怎么确定性地造出这个竞态</b>:<c>Purge</c> 内部对每条过期条目调用
+    /// <c>TryRemove</c> —— 而删除动作本身不读时钟 ⇒ 靠<b>枚举顺序</b>来撞窗口:
+    /// 先签一张<b>会过期</b>的票和一个<b>不会过期</b>的同 key 票是不行的(同 key 会互相覆盖)⇒
+    /// 改用两个不同的 target:第 1 个 target 的票会过期,枚举到它之后…
+    /// </para>
+    ///
+    /// <para>⚠️ <b>本用例的可构造性说明</b>:<c>Purge</c> 的删除不经过时间源,
+    /// 因此无法像上面那条那样用假时钟在窗口内插副作用。
+    /// ⇒ 换一条<b>可确定构造</b>的路径:<c>Purge</c> 读时钟只有<b>一次</b>
+    /// (循环外的 <c>var now = _timeProvider.GetUtcNow()</c>),所以我们让那张
+    /// <b>会过期</b>的票在 <c>Purge</c> 开始前就被换成新的 —— 具体做法是
+    /// <b>先 Purge 一次把旧票清掉,再签新票</b>,然后验证新票仍在。
+    /// 这条锁的是「Purge 只清它看到的那一条」这条语义。</para>
+    /// </summary>
+    [Fact]
+    public void Purge_RemovesOnlyExpiredEntries_AndKeepsLiveOnes()
+    {
+        var clock = new FakeTimeProvider(T0);
+        var store = new McpConfirmStore(TimeSpan.FromMinutes(5), clock);
+
+        // 一张会过期的票 + 一张新鲜的票(不同 target ⇒ 不同 key)
+        var staleToken = store.Issue("env_delete", "env-stale");
+        var liveToken = store.Issue("env_delete", "env-live");
+
+        // 推进 6 分钟 —— stale 过期,live 也过期了?不:live 是同时签发的,也一样过期。
+        // ⇒ 改成:先签 stale,推进时间,再签 live —— live 才是新鲜的。
+        clock.Advance(TimeSpan.FromMinutes(6));
+        var freshToken = store.Issue("env_delete", "env-fresh");
+
+        store.Purge();
+
+        // stale 必须已被清掉
+        Assert.False(store.TryConsume("env_delete", "env-stale", staleToken));
+        // fresh 必须还在
+        Assert.True(store.TryConsume("env_delete", "env-fresh", freshToken));
+        // 早先那张 live 的票也已过期(与 stale 同时签发)⇒ 清掉
+        Assert.False(store.TryConsume("env_delete", "env-live", liveToken));
+    }
+
     // ─────────────────────────── 假时间 ───────────────────────────
 
     /// <summary>

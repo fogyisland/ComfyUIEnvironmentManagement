@@ -31,10 +31,19 @@ namespace ComfyUI.Manager.Mcp;
 /// 无分隔符的拼接会让 <c>("env_delete","abc")</c> 与 <c>("env_delet","eabc")</c>
 /// 撞成同一个 key ⇒ 静默的票据串用。
 /// ⇒ 这里用 ASCII Unit Separator(0x1F)作分隔符 ——
-/// 它不会出现在 tool 名 / env id / node id 里。
+/// 它<b>不会出现在 tool 名里</b>(tool 名是注册表里的固定常量)。
+/// ⚠️ fix round 1(M-3):**目标 id 里是可能出现 0x1F 的** ——
+/// <c>McpConfirmGuard.NodeTargetId</c>(T9)故意把 0x1F 编进 targetId
+/// ⇒ 真实前提是「<b>toolName 不含分隔符</b>」,而不是「targetId 不含分隔符」。
+/// (两者拼进同一个 key,分隔符只需保证**第一段**不含它即可区分边界。)
 /// ⚠️ 源码里写<b>转义序列</b> <c>"\u001f"</c> 而不是字面控制字符:
 /// 字面控制字符在编辑器 / 复制粘贴 / grep 里都容易丢失(本项目已经吃过一次亏),
 /// 转义序列等价且可读。</para>
+///
+/// <para><b>🔴 DI 里必须注册成 singleton</b>(Ruling 87)——
+/// 否则 preview 与 execute 拿到<b>两个不同的 store</b> ⇒ preview 签的票
+/// execute 根本看不到 ⇒ <b>所有破坏性操作永远执行不了</b>。
+/// ⇒ T12 装配时:<c>services.AddSingleton<McpConfirmStore>();</c></para>
 ///
 /// <para><b>线程安全</b>:内部用 <see cref="ConcurrentDictionary{TKey, TValue}"/>;
 /// 消费走 <c>TryRemove(KeyValuePair)</c> —— 只有当<b>存储的值</b>与取出的那一条
@@ -47,7 +56,7 @@ public sealed class McpConfirmStore
     /// <summary>默认票据有效期 —— 5 分钟(spec §7.4「短期缓存(如 5 分钟)」)。</summary>
     public static readonly TimeSpan DefaultTtl = TimeSpan.FromMinutes(5);
 
-    /// <summary>票据条目的存储 key 前缀不暴露给外部,仅为可读性。</summary>
+    /// <summary>票据条目的存储 key 分隔符 —— ASCII Unit Separator(0x1F)。</summary>
     private const char KeySeparator = '\u001f';
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
@@ -74,7 +83,17 @@ public sealed class McpConfirmStore
     /// </param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="ttl"/> ≤ 0。</exception>
     /// <exception cref="ArgumentNullException"><paramref name="timeProvider"/> 为 null。</exception>
-    public McpConfirmStore(TimeSpan? ttl, TimeProvider timeProvider)
+    /// <remarks>
+    /// 🔴 fix round 1(M-7):本构造器是 <b>internal</b> 而非 public ——
+    /// MS DI 会挑「参数最多的可满足构造器」,若本构造器是 public 且容器恰好注册了
+    /// <c>TimeProvider</c>,容器会挑中它 ⇒ 而它的 <paramref name="ttl"/>
+    /// <b>没有默认值</b>(不像公开那个写了 <c>= null</c>)⇒ 容器得自己解析
+    /// <c>TimeSpan?</c> ⇒ 行为随 DI 版本而异(可能回落 null,也可能抛「无法解析 TimeSpan」)。
+    /// ⇒ 改成 internal 后,DI 永远只看到<b>一个</b>公开构造器,歧义归零。
+    /// ⚠️ 测试仍可用:<c>ComfyUI.Manager.csproj</c> 已配
+    /// <c>InternalsVisibleTo("ComfyUI.Manager.Tests")</c>。
+    /// </remarks>
+    internal McpConfirmStore(TimeSpan? ttl, TimeProvider timeProvider)
     {
         var effectiveTtl = ttl ?? DefaultTtl;
         if (effectiveTtl <= TimeSpan.Zero)
@@ -94,7 +113,7 @@ public sealed class McpConfirmStore
     /// </summary>
     /// <param name="toolName">工具名(如 <c>env_delete</c>)。</param>
     /// <param name="targetId">目标 id(env id / node id / job 标识)。</param>
-    /// <returns>票据 token(32 字节随机 → 64 位<b>小写</b> hex)。</returns>
+    /// <returns>票据 token(32 字节随机 → <b>64 个 hex 字符</b>(即 256 位)<b>小写</b> hex)。</returns>
     /// <remarks>
     /// <para>对<b>同一</b> (tool 名, 目标 id) 再次签发 ⇒ <b>覆盖</b>旧票据
     /// (旧 token 立即失效)。这是有意的:重新 preview 意味着「刚才那份清单作废」,
@@ -148,9 +167,18 @@ public sealed class McpConfirmStore
         }
 
         // 第 2 步:过期判定 —— 顺手把过期条目清掉(不消费别人的过期票)。
+        //
+        // 🔴 fix round 1(I-1):这里必须用**原子 KVP 形式**删除,不能用 TryRemove(key) ——
+        // TryRemove(key) 删的是「当前那一条」,未必是我们取到的那张过期票。
+        // 取票(第 1 步)与删票之间,若另一方对同一 (tool, target) 重新 Issue
+        // (AI 重新 preview 的典型场景),TryRemove(key) 会把**那张刚签发的新票**删掉
+        // ⇒ 用户刚拿到的有效 confirmToken 凭空消失 ⇒ execute 报 CONFIRM_INVALID
+        // ⇒ AI 被迫重新 preview。
+        // TryRemove(KeyValuePair) 只在「存储的值 == 我们取到的那一条」时才真删
+        // ⇒ 期间被覆盖过就不会误删新票(与第 4 步同构)。
         if (entry.ExpiresAt <= _timeProvider.GetUtcNow())
         {
-            _entries.TryRemove(key, out _);
+            _entries.TryRemove(new KeyValuePair<string, Entry>(key, entry));
             return false;
         }
 
@@ -187,7 +215,11 @@ public sealed class McpConfirmStore
         {
             if (kv.Value.ExpiresAt <= now)
             {
-                _entries.TryRemove(kv.Key, out _);
+                // 🔴 fix round 1(I-1):必须用原子 KVP 形式删除 ——
+                // foreach 拿到的是**枚举快照**,在枚举与删除之间该 key 可能已被
+                // 重新 Issue 覆盖 ⇒ TryRemove(kv.Key) 会把那张新票删掉。
+                // TryRemove(KeyValuePair) 只在「存储的值 == 快照里那一条」时才真删。
+                _entries.TryRemove(kv);
             }
         }
     }
