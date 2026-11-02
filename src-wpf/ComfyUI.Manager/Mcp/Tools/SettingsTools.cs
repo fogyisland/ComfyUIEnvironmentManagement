@@ -5,8 +5,11 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Threading;
 using ComfyUI.Manager.Data;
 using ComfyUI.Manager.Models;
+using ComfyUI.Manager.Services;
 
 namespace ComfyUI.Manager.Mcp.Tools;
 
@@ -26,15 +29,21 @@ namespace ComfyUI.Manager.Mcp.Tools;
 /// <para><b>🔴 红线 2 —— <c>settings_set</c> 改不动 MCP 自身</b>:
 /// <c>mcp_token</c> / <c>mcp_enabled</c> / <c>mcp_port</c> 三个字段<b>只读</b>。
 /// 三重保险:① 可写白名单里<b>根本没有</b>它们;② 应用 patch 后<b>显式还原</b>为原值
-/// (<b>必须在 Save 之前</b>);③ 返回体的 <c>ignored_fields</c> 里点名。</para>
+/// (<b>必须在 Save 之前</b>);③ 返回体的 <c>ignored_fields</c> 里点名
+/// (fix round 1 / F-5:<b>凭据 <c>mcp_token</c> 连名字都不点</b> ——
+/// 它走 <see cref="McpSettingsFields.SilentlyIgnoredKeys"/>,静默跳过、不进任何返回体)。</para>
 ///
 /// <para><b>🔴 未知字段名 ⇒ <c>INVALID_ARGUMENT</c></b>:不静默忽略 ——
 /// 静默忽略会让 AI 以为「改成功了」,而实际什么都没发生。</para>
 ///
 /// <para><b>⚠️ 落盘语义</b>:本 tool 直接改 <b>app 内存里那一份 <see cref="Models.Settings"/></b>,
 /// 再交给 <see cref="SettingsRepository.Save"/> 落盘 —— 与 T11 的 Settings UI
-/// <b>完全同构</b>(UI 也是「改 app 内存那份 → Save」)⇒ 两条路径语义一致,
-/// 不会出现「MCP 改的」与「UI 改的」互相覆盖。</para>
+/// <b>同构</b>(UI 也是「改 app 内存那份 → Save」)⇒ 两条路径语义一致,
+/// 不会出现「MCP 改的」与「UI 改的」互相覆盖。
+/// <b>(fix round 1 / F-2 补齐了最后一处不同构:改 <c>theme_mode</c> 现在会
+/// <b>在 UI 线程同步 <c>Apply</c> 主题</b> —— 与 UI 的 ComboBox 同款行为;
+/// 此前只有 UI 会 Apply,MCP 改完要重启才看得到。)
+/// </b></para>
 ///
 /// <para><b>🔴 为什么不走 <c>SettingsRepository.Load()</c></b>(协调者 2026-11-02 裁决 3):
 /// <c>Save(s)</c> 写的是<b>整个对象</b>(没有「只写一个键」的选项)。
@@ -61,7 +70,7 @@ public sealed class SettingsTools
     public const string SettingsGetToolDescription =
         "读取应用当前的设置(只读,无参数)。"
         + "返回 JSON 对象,只包含以下白名单字段(键名与 settings.inf 里的键名完全一致):"
-        + "theme(字符串)、theme_mode(字符串,light/dark)、language(字符串)、"
+        + "theme(字符串)、theme_mode(字符串,light/dark/system)、language(字符串)、"
         + "catalog_auto_refresh(布尔)、catalog_cache_ttl_minutes(整数)、"
         + "max_concurrent_downloads(整数)、enable_nsfw_in_marketplace(布尔)、"
         + "mcp_enabled(布尔,只读)、mcp_port(整数,只读)、default_python_version(字符串)、"
@@ -94,14 +103,24 @@ public sealed class SettingsTools
         + "model_source_modelscope_use_mirror。"
         + "value 的类型必须与字段类型严格一致:布尔字段传 true/false,整数字段传整数,字符串字段传字符串。"
         + "值域限制:catalog_cache_ttl_minutes ≥ 0,max_concurrent_downloads ≥ 1,"
-        + "comfyui_startup_timeout_seconds ≥ 1,theme_mode 只能是 light 或 dark。"
-        + "只读字段(mcp_token / mcp_enabled / mcp_port)改了也不会生效,会出现在返回体的 ignored_fields 里。"
+        + "comfyui_startup_timeout_seconds ≥ 1,theme_mode 只能是 light / dark / system。"
+        + "只读字段(mcp_enabled / mcp_port)改了也不会生效,会出现在返回体的 ignored_fields 里。"
+        + "改 theme_mode 会立即切换界面主题(与 Settings 界面下拉框同款行为);其余字段重启后生效。"
         + "返回 JSON 字符串,含:success(是否成功)、applied_fields(实际改动的字段名数组)、"
         + "ignored_fields(被忽略的只读字段名数组)、settings(改完之后的设置快照,字段与 settings_get 一致)。"
         + "错误:字段名不存在、类型不符、值域不合法都返回 INVALID_ARGUMENT(不会静默忽略)。";
 
     private readonly Settings _settings;
     private readonly SettingsRepository _repository;
+    private readonly IThemeService? _themeService;
+    private readonly AppLogger? _logger;
+    private readonly Dispatcher? _uiDispatcher;
+
+    /// <summary>
+    /// 主题 Apply 的最长等待时间(fix round 1 / F-2)——
+    /// UI 线程被卡住(模态弹窗 / 死锁)时,MCP 调用不能一直挂着。
+    /// </summary>
+    private static readonly TimeSpan ThemeApplyTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// 构造 tool 实例。
@@ -111,10 +130,39 @@ public sealed class SettingsTools
     /// <c>services.AddSingleton(settings)</c> ⇒ 与 Settings UI 改的是同一份状态)。
     /// </param>
     /// <param name="repository">设置仓库(T12 用<b>同一个实例</b>注入 —— 它持有 settings.inf 的路径)。</param>
-    public SettingsTools(Settings settings, SettingsRepository repository)
+    /// <param name="themeService">
+    /// 主题服务(fix round 1 / F-2)。<b>可空且有默认值</b> ⇒
+    /// ① 既有 <c>new SettingsTools(app, repo)</c> 调用点(单测)不必改;
+    /// ② 容器没注册时 <c>ActivatorUtilities</c> 会退回到默认值 <c>null</c>
+    /// ⇒ 「没注册」= 不即时切主题,而不是 tool 构造失败。
+    /// <br/>⚠️ T12 必须注册<b>app 那同一份</b>(<c>services.AddSingleton&lt;IThemeService&gt;(app.ThemeService!)</c>)
+    /// —— 两份实例 = 两个 <c>Current</c> 状态 ⇒ 主题切换状态分裂。
+    /// </param>
+    /// <param name="logger">
+    /// 日志(fix round 1 / F-2,用于「主题 Apply 失败」留痕)。<b>可空且有默认值</b> ⇒
+    /// 容器没注册时退回 <c>null</c>,此时降级为 <c>Trace.WriteLine</c>(不静默吞掉)。
+    /// </param>
+    /// <param name="uiDispatcher">
+    /// UI 线程的 <see cref="Dispatcher"/>(fix round 1 / F-2)。<b>可空且有默认值</b>:
+    /// 生产路径<b>不需要注册</b> —— 为 <c>null</c> 时回落到
+    /// <c>Application.Current?.Dispatcher</c>(app 的 UI 线程)。
+    /// <br/>显式注入只为了<b>可测</b>:单测里可以塞一个自己拉起来的 STA Dispatcher,
+    /// 从而<b>确定性地</b>断言「Apply 确实跑在 UI 线程上」,
+    /// 而不必依赖全局 <c>Application.Current</c>(别的 WPF 单测可能已经建过一个,
+    /// 而它的 Dispatcher 属于一个<b>已退出的</b>线程 ⇒ 不能拿来断言)。
+    /// </param>
+    public SettingsTools(
+        Settings settings,
+        SettingsRepository repository,
+        IThemeService? themeService = null,
+        AppLogger? logger = null,
+        Dispatcher? uiDispatcher = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _repository = repository ?? throw new ArgumentNullException(nameof(repository));
+        _themeService = themeService;
+        _logger = logger;
+        _uiDispatcher = uiDispatcher;
     }
 
     /// <summary>
@@ -173,6 +221,13 @@ public sealed class SettingsTools
                 }
 
                 // 🔴 只读字段(含凭据)⇒ 忽略,不报错、不修改。
+                // ⚠️ F-5:分两类 —— 凭据字段(mcp_token)**连名字都不许出现在返回体里**
+                // ⇒ 静默跳过;另外两个只读开关会出现在 ignored_fields 里。
+                if (McpSettingsFields.SilentlyIgnoredKeys.Contains(key, StringComparer.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 if (McpSettingsFields.IgnoredKeys.Contains(key, StringComparer.OrdinalIgnoreCase))
                 {
                     continue;
@@ -239,6 +294,11 @@ public sealed class SettingsTools
             // 会**一起落盘**(不丢)—— 这正是我们要的(与 UI 路径同构)。
             _repository.Save(settings);
 
+            // —— ⑥ 🔴 F-2:改完 theme_mode 立刻在 UI 线程 Apply 主题 ——
+            // ⚠️ 放在 Save **之后**:先落盘再切界面 ⇒ 万一 Apply 失败,磁盘上的值仍是对的
+            // (重启后按落盘值生效),不会「界面变了、磁盘没变」。
+            ApplyThemeModeIfPatched(planned);
+
             var applied = planned
                 .Select(plan => plan.Field.Key)
                 .Distinct(StringComparer.Ordinal)
@@ -259,6 +319,161 @@ public sealed class SettingsTools
     /// <param name="Field">目标字段定义。</param>
     /// <param name="Value">转换后的值。</param>
     private sealed record PlannedPatch(McpSettingsField Field, object Value);
+
+    /// <summary>
+    /// 🔴 F-2:这批 patch 里改了 <c>theme_mode</c> ⇒ <b>在 UI 线程</b>调用
+    /// <see cref="IThemeService.Apply"/> 立即切换界面主题。
+    ///
+    /// <para><b>为什么必须在 UI 线程</b>:<c>ThemeService.Apply</c> 会改
+    /// <c>Application.Current.Resources.MergedDictionaries</c> ——
+    /// WPF 的资源字典是 <see cref="System.Windows.Threading.DispatcherObject"/>,
+    /// 跨线程访问会抛「此线程无法访问当前线程使用的 Dispatcher」异常。</para>
+    ///
+    /// <para><b>⚠️ Apply 失败不能让 <c>settings_set</c> 失败</b>:设置已经落盘了
+    /// (磁盘上是对的),主题没切只是「本次没生效,重启后按落盘值生效」⇒
+    /// 记一条日志,不抛。</para>
+    /// </summary>
+    /// <param name="planned">本批已应用的修改。</param>
+    private void ApplyThemeModeIfPatched(IReadOnlyList<PlannedPatch> planned)
+    {
+        // 没有主题服务(T12 还没注册 / 单测)⇒ 落盘照样生效,只是不即时预览。
+        if (_themeService is null)
+        {
+            return;
+        }
+
+        var isThemeModePatched = false;
+        foreach (var plan in planned)
+        {
+            if (string.Equals(plan.Field.Key, "theme_mode", StringComparison.Ordinal))
+            {
+                isThemeModePatched = true;
+                break;
+            }
+        }
+
+        if (!isThemeModePatched)
+        {
+            return;
+        }
+
+        // ⚠️ 读**已经写进内存**的那份值(写入时已由 McpThemeMode.Normalize 规范化过)
+        // ⇒ 传给 Apply 的 enum 与落盘的值必然一致。
+        var mode = McpThemeMode.ToThemeMode(McpThemeMode.Normalize(_settings.ThemeMode));
+
+        RunOnUiThread(() => _themeService.Apply(mode));
+    }
+
+    /// <summary>
+    /// 把一段代码放到 UI 线程执行(<b>同步</b>)。
+    ///
+    /// <para><b>三种情况</b>:
+    /// <list type="number">
+    /// <item><description><b>根本没有 UI 线程</b>(没有 <c>Application.Current</c>)
+    /// ⇒ <b>不存在「必须在 UI 线程」的约束</b> ⇒ 直接执行。</description></item>
+    /// <item><description><b>已经在 UI 线程上</b>(<c>Dispatcher.CheckAccess()</c> 为 true)
+    /// ⇒ 直接执行(避免 <c>Invoke</c> 自己等自己)。</description></item>
+    /// <item><description><b>在别的线程上</b> ⇒ <c>Dispatcher.Invoke</c>(<b>同步</b>)
+    /// 切到 UI 线程执行 —— <b>不能用 async void / await</b>:那样 MCP 会在
+    /// 主题还没切完时就返回「成功」。</description></item>
+    /// </list></para>
+    ///
+    /// <para><b>⚠️ 为什么 UI 线程可以显式注入</b>:单测环境里全局
+    /// <c>Application.Current</c> <b>不一定是 null</b>(别的 WPF 单测可能已经建过一个,
+    /// 而它的 Dispatcher 属于一个<b>已经退出</b>的线程 ⇒ 既不能用来断言,
+    /// 也可能让 <c>Invoke</c> 永远等不到)。⇒ 单测注入自己拉起来的 STA Dispatcher,
+    /// 生产路径不注入(回落到 <c>Application.Current?.Dispatcher</c>)。</para>
+    /// </summary>
+    /// <param name="action">要执行的代码。</param>
+    private void RunOnUiThread(Action action)
+    {
+        var dispatcher = _uiDispatcher ?? Application.Current?.Dispatcher;
+
+        if (dispatcher is null)
+        {
+            ExecuteSafely(action);
+            return;
+        }
+
+        if (dispatcher.HasShutdownStarted)
+        {
+            // app 正在退出 ⇒ 切主题已经没意义了(而且切了也没人看)⇒ 留痕后放弃。
+            LogThemeApplySkipped("UI 线程正在退出(Dispatcher 已 shutdown),跳过主题切换");
+            return;
+        }
+
+        try
+        {
+            if (dispatcher.CheckAccess())
+            {
+                ExecuteSafely(action);
+                return;
+            }
+
+            // ⚠️ 有界等待:UI 线程被卡住(弹窗 / 死锁)时不能让 MCP 调用一直挂着
+            // ⇒ 最多等 ThemeApplyTimeout,超时则放弃本次切换(设置已落盘,重启后仍生效)。
+            using var timeout = new CancellationTokenSource(ThemeApplyTimeout);
+            dispatcher.Invoke(action, DispatcherPriority.Normal, timeout.Token);
+        }
+        catch (Exception ex)
+        {
+            LogThemeApplyFailure(ex);
+        }
+    }
+
+    /// <summary>
+    /// 执行动作并把异常兜住 —— 「主题没切成」不该让整次 tool 调用失败。
+    /// </summary>
+    /// <param name="action">要执行的代码。</param>
+    private void ExecuteSafely(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            LogThemeApplyFailure(ex);
+        }
+    }
+
+    /// <summary>
+    /// 「主题 Apply 失败」的留痕 —— <b>不能静默吞掉</b>(项目规约:拒绝静默失败)。
+    /// </summary>
+    /// <param name="ex">捕获到的异常。</param>
+    private void LogThemeApplyFailure(Exception ex)
+    {
+        var message =
+            "settings_set 之后 Apply 主题失败(设置已落盘,不影响本次调用): " + ex.Message;
+
+        WriteDiagnostic(message);
+    }
+
+    /// <summary>
+    /// 「主题 Apply 被跳过」的留痕(例如 app 正在退出)。
+    /// </summary>
+    /// <param name="reason">跳过原因。</param>
+    private void LogThemeApplySkipped(string reason)
+    {
+        WriteDiagnostic("settings_set 之后跳过主题切换(" + reason + ")");
+    }
+
+    /// <summary>
+    /// 诊断信息出口:有 <see cref="AppLogger"/> 就写文件日志,
+    /// 没有就退到 <c>Trace</c>(<b>不静默</b>)。
+    /// </summary>
+    /// <param name="message">诊断信息。</param>
+    private void WriteDiagnostic(string message)
+    {
+        if (_logger is not null)
+        {
+            _logger.Warn("mcp", message);
+            return;
+        }
+
+        // 没有 logger(单测 / T12 还没注册)⇒ 至少留一条 trace,不能静默。
+        System.Diagnostics.Trace.WriteLine("[mcp] " + message);
+    }
 }
 
 /// <summary>
@@ -287,7 +502,11 @@ public sealed record SettingsPatchItem(string Key, object Value);
 /// </summary>
 /// <param name="Success">是否成功(本 tool 走到返回体就意味着成功)。</param>
 /// <param name="AppliedFields">实际改动的字段名。</param>
-/// <param name="IgnoredFields">被忽略的只读字段名(固定包含 MCP 的三个只读字段)。</param>
+/// <param name="IgnoredFields">
+/// 被忽略的只读字段名(fix round 1 / F-5:固定是 <c>mcp_enabled</c> / <c>mcp_port</c> 两个;
+/// 凭据 <c>mcp_token</c> 走 <see cref="McpSettingsFields.SilentlyIgnoredKeys"/>,
+/// <b>连名字都不出现在这里</b>)。
+/// </param>
 /// <param name="Settings">改完之后的设置快照(字段与 <c>settings_get</c> 一致)。</param>
 public sealed record SettingsSetOutcome(
     [property: JsonPropertyName("success")] bool Success,

@@ -44,16 +44,21 @@ public static class McpSettingsFields
             read: s => s.Theme,
             write: (s, v) => s.Theme = (string)v),
 
+        // —— 🔴 F-1:写**规范化后**的值(与 validate 共用 McpThemeMode.Normalize)——
+        // 原来这里原样落盘,而 SettingsViewModel.ParseThemeMode 是**大小写敏感的精确匹配**
+        // ⇒ AI 传 "Light" ⇒ 校验通过、落盘 "Light" ⇒ 应用侧落定到 Dark
+        // (用户说「切浅色」结果 app 变成深色)。
+        // —— 🔴 F-3:值域放宽到 light / dark / system(与 SettingsViewModel.ThemeModes 一致,
+        // 协调者裁决:notes §9.5 的「只有 light/dark」是中间产物,以 app 实际能力为准)。
         new("theme_mode", McpSettingsValueKind.String, readable: true, writable: true,
             read: s => s.ThemeMode,
-            write: (s, v) => s.ThemeMode = (string)v,
+            write: (s, v) => s.ThemeMode = McpThemeMode.Normalize((string)v),
             validate: v =>
             {
-                var mode = ((string)v).Trim().ToLowerInvariant();
-                if (mode is not ("light" or "dark"))
+                if (!McpThemeMode.TryNormalize((string)v, out _))
                 {
                     throw new ArgumentException(
-                        "theme_mode 的合法取值只有 light / dark(当前值:" + (string)v + ")",
+                        "theme_mode 的合法取值只有 light / dark / system(当前值:" + (string)v + ")",
                         "theme_mode");
                 }
             }),
@@ -168,19 +173,30 @@ public static class McpSettingsFields
     private static readonly Dictionary<string, McpSettingsField> ByKey = BuildLookup();
 
     /// <summary>
-    /// 🔴 <b>只读、且永不可改</b>的字段名 —— <c>settings_set</c> 的返回体
-    /// <c>ignored_fields</c> 里固定列出这三个,让 AI 知道「这些改了也没用」。
+    /// 🔴 <b>静默忽略</b>的字段名 —— <c>settings_set</c> 命中即跳过,
+    /// 且<b>不出现在任何返回体里</b>(连 <c>ignored_fields</c> 里都没有)。
     ///
-    /// <para><b>⚠️ 这里只列<b>键名</b>,绝不列<b>值</b></b> ——
-    /// <c>mcp_token</c> 的值是凭据,任何 tool 返回体里都不能出现它的值
-    /// (红线 1)。键名出现在 <c>ignored_fields</c> 里是安全的(它不泄密),
-    /// 但 <c>settings_get</c> 的返回体里<b>连键名都不能有</b>。</para>
+    /// <para><b>⚠️ 为什么 <c>mcp_token</c> 在这里</b>(F-5):它是<b>凭据</b> ——
+    /// <c>settings_get</c> 的返回体里连<b>键名</b>都不许出现(红线 1);
+    /// <c>settings_set</c> 的返回体里若点名它,等于把凭据字段名散播出去
+    /// ⇒ 彻底不提。</para>
+    /// </summary>
+    public static readonly IReadOnlyList<string> SilentlyIgnoredKeys = new[]
+    {
+        "mcp_token",
+    }.AsReadOnly();
+
+    /// <summary>
+    /// 🔴 <b>只读、且永不可改</b>的字段名 —— <c>settings_set</c> 的返回体
+    /// <c>ignored_fields</c> 里固定列出这两个,让 AI 知道「这些改了也没用」。
+    ///
+    /// <para><b>⚠️ 这里不含 <c>mcp_token</c></b>(F-5):它是凭据 ⇒
+    /// 见 <see cref="SilentlyIgnoredKeys"/>(彻底不提,而不是「提了但不提值」)。</para>
     /// </summary>
     public static readonly IReadOnlyList<string> IgnoredKeys = new[]
     {
         "mcp_enabled",
         "mcp_port",
-        "mcp_token",
     }.AsReadOnly();
 
     /// <summary>可读字段名(对外 key 清单,顺序 = <see cref="All"/> 的顺序)。</summary>
