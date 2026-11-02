@@ -317,6 +317,64 @@ public sealed class EnvCreatorServiceTests : IDisposable
         Assert.DoesNotContain(_repo.ListAll(), e => e.Name == "pipcancel");
     }
 
+    /// <summary>
+    /// T6.1:env-create step 5.5(链接默认 Models 目录)的<b>取消</b>必须原样上抛,
+    /// 不能被误报成 <c>MODELS_LINK_FAILED</c>。
+    ///
+    /// <para>🔴 为什么这条重要:同文件的 pip 升级(step 6.5)与 wheel 安装(step 7)
+    /// 都已经正确地「取消 ⇒ 上抛」,唯独 junction 这步把
+    /// <see cref="OperationCanceledException"/> 当成普通失败吞了 ⇒
+    /// <b>用户按了取消,看到的却是「Models 链接失败」</b> ⇒
+    /// 调用方(MCP / GUI)会以为可以重试 junction,而那永远不会被「取消」解决。</para>
+    /// </summary>
+    [Fact]
+    public async Task CreateAsync_ModelsJunctionCancellation_ThrowsOperationCanceled_NotModelsLinkFailed()
+    {
+        // 配一个默认 Models 目录 ⇒ env-create 会走 step 5.5 的 junction 分支。
+        var settings = new ComfyUI.Manager.Models.Settings
+        {
+            EnvsDir = "envs",
+            TemplatePythonDir = "python",
+            DefaultPythonVersion = "3.10",
+            DefaultModelsDirectory = Path.Combine(_rootDir, "models"),
+        };
+        Directory.CreateDirectory(Path.Combine(_rootDir, "models"));
+
+        // linker 在建 junction 时抛取消 ⇒ 旧代码会把它转成 MODELS_LINK_FAILED。
+        var cancellingLinker = new CancellingJunctionLinker();
+        var service = new EnvCreatorService(
+            _factory, _venvCreator, cancellingLinker, settings, _rootDir,
+            pipInstallWheelAsync: NoOpWheel);
+
+        var basePy = Path.Combine(_rootDir, "python", "3.10", "python.exe");
+        using var cts = new CancellationTokenSource();
+
+        var ex = await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            service.CreateAsync(
+                "junctioncancel", MakeComfyUITemplate(), basePy,
+                port: null,
+                ct: cts.Token));
+
+        // 🔴 关键断言:不是领域异常(那会带着 MODELS_LINK_FAILED 的 cause_code)
+        Assert.IsNotType<EnvCreatorService.CreateEnvException>(ex);
+        // DB 不应写入(env 名字 junctioncancel 不在表里)
+        Assert.DoesNotContain(_repo.ListAll(), e => e.Name == "junctioncancel");
+    }
+
+    /// <summary>
+    /// 建 junction 时抛取消的 linker 替身 —— 用来验证 step 5.5 的取消分支。
+    /// </summary>
+    private sealed class CancellingJunctionLinker : JunctionLinker
+    {
+        public override Task CreateAsync(string linkPath, string target, CancellationToken ct = default)
+            => throw new OperationCanceledException(ct);
+
+        public override void CopyDirectory(string source, string destination)
+        {
+            Directory.CreateDirectory(destination);
+        }
+    }
+
     // --- v1.0.0.x:env-create step 6.6 — seed wheel 包到 venv ---
 
     [Fact]

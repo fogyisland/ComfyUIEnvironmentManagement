@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -64,7 +66,8 @@ public sealed class EnvLifecycleTools
         + "两者都没有时返回 INVALID_ARGUMENT);"
         + "port(可选,指定端口,取值 1-65535,不传则自动分配空闲端口);notes(可选,备注)。"
         + "返回 JSON 字符串,是新建环境的: id、name、status、port、root_path、template_kind、notes。"
-        + "环境名重复、模板源码缺失、python 不存在等情况会返回相应错误码。";
+        + "环境名重复、模板源码缺失、python 不存在等情况会返回相应错误码。"
+        + "失败时返回 code=ENV_CREATE_FAILED,细分原因见 detail.cause_code。";
 
     /// <summary>启动环境 tool 名。</summary>
     public const string EnvStartToolName = "env_start";
@@ -152,9 +155,12 @@ public sealed class EnvLifecycleTools
 
             var envName = RequireName(name);
             var kind = NormalizeTemplateKind(templateKind);
-            var python = NormalizeOptionalText(pythonExe);
+            // 🔴 校验顺序:便宜的纯参数校验在前(端口 / 备注),
+            // 需要查 Settings 的解释器解析在后 —— 这样「端口越界」报出来的是
+            // 端口的问题,而不是被「没配 python 解释器」抢先。
             var portValue = ValidatePort(port);
             var noteText = NormalizeOptionalText(notes);
+            var python = ResolvePythonExe(pythonExe);
 
             var templateConfig = BuildTemplateConfig(kind);
 
@@ -276,6 +282,69 @@ public sealed class EnvLifecycleTools
         }
 
         return value.Trim();
+    }
+
+    /// <summary>
+    /// 解析 <c>pythonExe</c> —— <b>T6.1 / Ruling 68 的兑现点</b>。
+    ///
+    /// <para><b>为什么不能只 trim</b>:服务层<b>没有「默认值」</b> ——
+    /// <c>pythonExe</c> 传空 ⇒ <c>EnvCreatorService</c> 跳过 <c>File.Exists</c> 检查
+    /// ⇒ 一路走到 <c>VenvCreator</c> 抛异常 ⇒ AI 收到的是「创建 venv 失败」,
+    /// 而真实原因是「你没告诉我用哪个 python」⇒ <b>AI 会拿同一组参数反复重试</b>
+    /// (错误的行动建议比不给错误码更糟)。</para>
+    ///
+    /// <para><b>三段式</b>(与 <c>EnvCreateToolDescription</c> 的承诺逐字对应):
+    /// <list type="number">
+    /// <item><description>AI <b>显式传了</b>非空 <c>pythonExe</c> ⇒ 原样使用(trim),
+    /// <b>不解析</b> —— AI 明确给了路径,它就是权威的;</description></item>
+    /// <item><description>AI <b>没传</b>(或传了空白串)⇒ 走 UI 同款解析:
+    /// 从 <see cref="Settings.ActivePythonInterpreterName"/> 找
+    /// <see cref="Settings.PythonInterpreters"/> 里 <c>Name</c> 匹配的那条 ⇒ 取
+    /// <see cref="PythonInterpreter.Path"/> ⇒ 相对路径则拼 <c>_projectRoot</c>
+    /// (v1.0.0.x 解释器 Path 存相对路径,跟 EnvsDir / Models 一样 green-portable);</description></item>
+    /// <item><description>解析不到 ⇒ 抛 <see cref="McpToolException"/> +
+    /// <see cref="McpErrorMapper.InvalidArgument"/>(⇒ 对外 <c>INVALID_ARGUMENT</c>),
+    /// <b>不</b>调 <c>_envCreator</c>。</description></item>
+    /// </list></para>
+    ///
+    /// <para><b>权威参照</b>:<c>ViewModels/CreateEnvDialogViewModel.cs</c> 里的同款解析
+    /// (本方法逐字照抄那段逻辑)⇒ 两个入口语义一致但<b>分层清晰</b>:
+    /// 解析在 tool 层,<b>服务层语义不变</b>(GUI 传空仍然是合法的)。</para>
+    /// </summary>
+    /// <param name="pythonExe">AI 传入的解释器路径(可空)。</param>
+    /// <returns>要交给 <c>IEnvCreator.CreateAsync</c> 的解释器路径(非空)。</returns>
+    /// <exception cref="McpToolException">
+    /// 未传 <c>pythonExe</c> 且 Settings 里没有可用的解释器 ⇒ <c>INVALID_ARGUMENT</c>。
+    /// </exception>
+    private string ResolvePythonExe(string? pythonExe)
+    {
+        var explicitPath = NormalizeOptionalText(pythonExe);
+        if (explicitPath is not null)
+        {
+            // 显式值优先 —— AI 明确指定了路径,不解析、不校验存在性
+            // (存在性由服务层权威判定,报出的错误更准确)。
+            return explicitPath;
+        }
+
+        var active = _settings.PythonInterpreters
+            .FirstOrDefault(p => p.Name == _settings.ActivePythonInterpreterName);
+
+        // v1.0.0.x: 解释器 Path 存相对路径(SettingsDefaults.Apply auto-seed 时用相对
+        // 路径存盘,跟 EnvsDir / Models 一样 green-portable),运行时拼 projectRoot 解析。
+        // 绝对路径(用户手动 Browse 选的)原样返回。
+        var rawPath = active?.Path ?? "";
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            throw new McpToolException(
+                McpErrorMapper.InvalidArgument,
+                "未指定 pythonExe,且 Settings 里没有可用的 python 解释器"
+                + $"(ActivePythonInterpreterName=\"{_settings.ActivePythonInterpreterName}\" 未匹配到任何解释器)"
+                + "—— 请显式传入 pythonExe");
+        }
+
+        return !Path.IsPathRooted(rawPath)
+            ? Path.Combine(_projectRoot, rawPath)
+            : rawPath;
     }
 
     /// <summary>校验端口 —— 给了必须在 1-65535 之间。</summary>

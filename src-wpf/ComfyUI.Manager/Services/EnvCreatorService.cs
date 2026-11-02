@@ -216,6 +216,17 @@ public sealed class EnvCreatorService
                 }
                 await _linker.CreateAsync(modelsLink, modelsDirFull, ct);
             }
+            catch (OperationCanceledException)
+            {
+                // T6.1:用户取消 → 上抛,与本文件 step 6.5(pip 升级)/
+                // step 7(wheel 安装)两处的取消分支同形状。
+                //
+                // 取消被误报成失败是比「不给错误码」更糟的错误:AI 读到
+                // MODELS_LINK_FAILED 会去重试 junction,而那永远不会被取消解决。
+                // 回滚 env 根目录后原样上抛,让 caller 走取消语义。
+                try { Directory.Delete(rootPath, recursive: true); } catch { }
+                throw;
+            }
             catch (Exception ex)
             {
                 try { Directory.Delete(rootPath, recursive: true); } catch { }

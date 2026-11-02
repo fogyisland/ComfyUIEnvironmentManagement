@@ -182,6 +182,30 @@ public sealed class EnvLifecycleToolsTests
         string projectRoot = @"C:\ComfyUI")
         => new EnvLifecycleTools(repo, creator, launcher, settings ?? new Settings(), projectRoot);
 
+    /// <summary>
+    /// 造一份「Settings 里有一个当前激活的 python 解释器」的设置。
+    ///
+    /// <para>T6.1:<c>env_create</c> 的 <c>pythonExe</c> 现在是<b>三段式</b>解析
+    /// (显式值优先 → 没传则查 Settings → 查不到报 INVALID_ARGUMENT)⇒
+    /// 默认的 <c>new Settings()</c>(解释器列表为空)会让所有「没传 pythonExe」的
+    /// env_create 调用失败 ⇒ 需要走到创建阶段的测试必须显式提供解释器。</para>
+    /// </summary>
+    /// <param name="interpreterPath">解释器路径(相对或绝对皆可)。</param>
+    /// <param name="interpreterName">解释器名(与 <c>ActivePythonInterpreterName</c> 匹配)。</param>
+    private static Settings SettingsWithPython(string interpreterPath, string interpreterName = "python")
+    {
+        var settings = new Settings
+        {
+            ActivePythonInterpreterName = interpreterName,
+        };
+        settings.PythonInterpreters.Add(new PythonInterpreter
+        {
+            Name = interpreterName,
+            Path = interpreterPath,
+        });
+        return settings;
+    }
+
     /// <summary>读错误 envelope 的 code。</summary>
     private static string ReadErrorCode(string json)
     {
@@ -232,7 +256,11 @@ public sealed class EnvLifecycleToolsTests
                 TemplateKind = "ComfyUI",
             },
         };
-        var tool = CreateTool(new FakeEnvironmentRepository(), creator, new FakeEnvLauncher());
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(),
+            creator,
+            new FakeEnvLauncher(),
+            SettingsWithPython(@"C:\py\python.exe"));
 
         var json = await tool.EnvCreateAsync("demo");
 
@@ -298,7 +326,11 @@ public sealed class EnvLifecycleToolsTests
     public async Task EnvCreateAsync_UnknownKind_FallsBackToDefaultTemplate_WithoutError()
     {
         var creator = new FakeEnvCreator();
-        var tool = CreateTool(new FakeEnvironmentRepository(), creator, new FakeEnvLauncher());
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(),
+            creator,
+            new FakeEnvLauncher(),
+            SettingsWithPython(@"C:\py\python.exe"));
 
         var json = await tool.EnvCreateAsync("demo", templateKind: "NotInstalledKind");
 
@@ -317,7 +349,7 @@ public sealed class EnvLifecycleToolsTests
     [Fact]
     public async Task EnvCreateAsync_KnownKind_UsesTemplateLocalSourceDir_AndCopiesJunctionTargets()
     {
-        var settings = new Settings();
+        var settings = SettingsWithPython(@"C:\py\python.exe");
         settings.Templates["Forge"] = new TemplateConfig
         {
             Kind = "Forge",
@@ -360,7 +392,11 @@ public sealed class EnvLifecycleToolsTests
         {
             ThrowOnCall = new EnvCreatorService.CreateEnvException("ENV_NAME_DUPLICATE", "环境名已存在"),
         };
-        var tool = CreateTool(new FakeEnvironmentRepository(), creator, new FakeEnvLauncher());
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(),
+            creator,
+            new FakeEnvLauncher(),
+            SettingsWithPython(@"C:\py\python.exe"));
 
         var json = await tool.EnvCreateAsync("demo");
 
@@ -371,19 +407,207 @@ public sealed class EnvLifecycleToolsTests
     /// <summary>
     /// T6 fix round 1 / M3:可选参数传空串 ⇒ 当作「没传」(null),不报错。
     /// AI 很容易把「没填」序列化成 <c>""</c>,报错会让它反复重试同一个空串。
+    ///
+    /// <para>🔴 T6.1 语义更新:<c>pythonExe</c> 传空白串 ⇒ <b>等价于没传</b>
+    /// ⇒ 走 Settings 解析 ⇒ 拿到的是解析出的解释器路径(不是 null)。
+    /// <c>notes</c> 传空串仍是 null(它没有「默认值」这层概念)。</para>
     /// </summary>
     [Fact]
     public async Task EnvCreateAsync_BlankOptionalText_IsTreatedAsNotProvided()
     {
         var creator = new FakeEnvCreator();
-        var tool = CreateTool(new FakeEnvironmentRepository(), creator, new FakeEnvLauncher());
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(),
+            creator,
+            new FakeEnvLauncher(),
+            SettingsWithPython(@"C:\py\python.exe"));
 
         var json = await tool.EnvCreateAsync("demo", pythonExe: "   ", notes: "");
 
         AssertNotError(json);
         Assert.Equal(1, creator.CallCount);
-        Assert.Null(creator.LastPythonExe);
+        Assert.Equal(@"C:\py\python.exe", creator.LastPythonExe);
         Assert.Null(creator.LastNotes);
+    }
+
+    // —— T6.1:pythonExe 的三段式解析 ————————————————————————————
+
+    /// <summary>
+    /// T6.1 / notes §1.6 第 1 行:不传 <c>pythonExe</c> + Settings 里的解释器是
+    /// <b>相对路径</b> ⇒ 解析成 <c>&lt;projectRoot&gt;\&lt;relative&gt;</c>
+    /// (v1.0.0.x 的解释器 Path 存相对路径,跟 EnvsDir / Models 一样 green-portable)。
+    /// </summary>
+    [Fact]
+    public async Task EnvCreateAsync_NoPythonExe_UsesSettingsInterpreter_ResolvingRelativePathAgainstProjectRoot()
+    {
+        var creator = new FakeEnvCreator();
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(),
+            creator,
+            new FakeEnvLauncher(),
+            SettingsWithPython(@"runtimes\python\python.exe"),
+            projectRoot: @"C:\ComfyUI");
+
+        var json = await tool.EnvCreateAsync("demo");
+
+        AssertNotError(json);
+        Assert.Equal(1, creator.CallCount);
+        Assert.Equal(
+            System.IO.Path.Combine(@"C:\ComfyUI", @"runtimes\python\python.exe"),
+            creator.LastPythonExe);
+    }
+
+    /// <summary>
+    /// T6.1 / notes §1.6 第 2 行:Settings 里的解释器是<b>绝对路径</b> ⇒ 原样使用,
+    /// 不拼 projectRoot。
+    /// </summary>
+    [Fact]
+    public async Task EnvCreateAsync_NoPythonExe_UsesSettingsInterpreter_AbsolutePathUnchanged()
+    {
+        var creator = new FakeEnvCreator();
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(),
+            creator,
+            new FakeEnvLauncher(),
+            SettingsWithPython(@"D:\Tools\python311\python.exe"),
+            projectRoot: @"C:\ComfyUI");
+
+        var json = await tool.EnvCreateAsync("demo");
+
+        AssertNotError(json);
+        Assert.Equal(1, creator.CallCount);
+        Assert.Equal(@"D:\Tools\python311\python.exe", creator.LastPythonExe);
+    }
+
+    /// <summary>
+    /// T6.1 / notes §1.6 第 3 行:Settings 里 <c>ActivePythonInterpreterName</c>
+    /// <b>匹配不到</b>任何解释器 ⇒ 返回 <c>INVALID_ARGUMENT</c>
+    /// (❌ <b>不是</b> <c>ENV_CREATE_FAILED</c> / <c>VENV_CREATE_FAILED</c>),
+    /// 且<b>不调用</b> <c>_envCreator</c>。
+    ///
+    /// <para>🔴 这是本 task 的立论点:旧行为是「一路走到 <c>VenvCreator</c> 抛异常」,
+    /// AI 读到的是「创建 venv 失败」—— 对它毫无用处 ⇒ 会拿同一组参数反复重试。
+    /// ⇒ 必须报一个<b>可行动</b>的错误码 + 说清要做什么。</para>
+    /// </summary>
+    [Fact]
+    public async Task EnvCreateAsync_NoPythonExe_AndNoInterpreterInSettings_ReturnsInvalidArgument_AndDoesNotCreate()
+    {
+        var creator = new FakeEnvCreator();
+        var tool = CreateTool(new FakeEnvironmentRepository(), creator, new FakeEnvLauncher());
+
+        var json = await tool.EnvCreateAsync("demo");
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
+        Assert.Equal(0, creator.CallCount);
+
+        // 错误消息要说清「要做什么」—— AI 靠它决定下一步动作。
+        using var doc = JsonDocument.Parse(json);
+        var message = doc.RootElement.GetProperty("error").GetProperty("message").GetString() ?? string.Empty;
+        Assert.Contains("pythonExe", message);
+        Assert.Contains("解释器", message);
+    }
+
+    /// <summary>
+    /// T6.1 / notes §1.6 第 4 行:AI <b>显式传了</b> <c>pythonExe</c> 而 Settings 里
+    /// <b>没有</b>解释器 ⇒ <b>显式值优先</b> ⇒ 正常创建(不报 INVALID_ARGUMENT)。
+    /// </summary>
+    [Fact]
+    public async Task EnvCreateAsync_ExplicitPythonExe_WinsOverMissingSettingsInterpreter()
+    {
+        var creator = new FakeEnvCreator();
+        var tool = CreateTool(new FakeEnvironmentRepository(), creator, new FakeEnvLauncher());
+
+        var json = await tool.EnvCreateAsync("demo", pythonExe: @"C:\py\python.exe");
+
+        AssertNotError(json);
+        Assert.Equal(1, creator.CallCount);
+        Assert.Equal(@"C:\py\python.exe", creator.LastPythonExe);
+    }
+
+    /// <summary>
+    /// T6.1 / notes §1.6 第 5 行:显式传<b>空白串</b> ⇒ 等价于没传 ⇒ 走解析分支。
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\t")]
+    public async Task EnvCreateAsync_BlankPythonExe_IsTreatedAsNotProvided_AndResolvesFromSettings(string blank)
+    {
+        var creator = new FakeEnvCreator();
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(),
+            creator,
+            new FakeEnvLauncher(),
+            SettingsWithPython(@"C:\py\python.exe"));
+
+        var json = await tool.EnvCreateAsync("demo", pythonExe: blank);
+
+        AssertNotError(json);
+        Assert.Equal(1, creator.CallCount);
+        Assert.Equal(@"C:\py\python.exe", creator.LastPythonExe);
+    }
+
+    /// <summary>
+    /// T6.1 / notes §1.6 第 3 行的补充:<c>ActivePythonInterpreterName</c> 能匹配到一个
+    /// 解释器,但那个解释器的 <c>Path</c> 是<b>空串</b> ⇒ 同样算「没有可用的解释器」
+    /// ⇒ <c>INVALID_ARGUMENT</c>(不能把空路径塞给服务层,那正是旧行为会掉进去的坑)。
+    /// </summary>
+    [Fact]
+    public async Task EnvCreateAsync_InterpreterFoundButPathBlank_ReturnsInvalidArgument_AndDoesNotCreate()
+    {
+        var creator = new FakeEnvCreator();
+        var tool = CreateTool(
+            new FakeEnvironmentRepository(),
+            creator,
+            new FakeEnvLauncher(),
+            SettingsWithPython("   "));
+
+        var json = await tool.EnvCreateAsync("demo");
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
+        Assert.Equal(0, creator.CallCount);
+    }
+
+    /// <summary>
+    /// T6.1 / notes §1.6 第 3 行的补充:<c>ActivePythonInterpreterName</c> 指向一个
+    /// <b>不存在</b>的解释器名(名字对不上)⇒ <c>INVALID_ARGUMENT</c>。
+    /// </summary>
+    [Fact]
+    public async Task EnvCreateAsync_ActiveInterpreterNameDoesNotMatchAny_ReturnsInvalidArgument_AndDoesNotCreate()
+    {
+        var settings = SettingsWithPython(@"C:\py\python.exe", interpreterName: "python");
+        settings.ActivePythonInterpreterName = "not-installed-python";
+
+        var creator = new FakeEnvCreator();
+        var tool = CreateTool(new FakeEnvironmentRepository(), creator, new FakeEnvLauncher(), settings);
+
+        var json = await tool.EnvCreateAsync("demo");
+
+        Assert.Equal(McpErrorMapper.InvalidArgument, ReadErrorCode(json));
+        Assert.Equal(0, creator.CallCount);
+    }
+
+    /// <summary>
+    /// T6.1 §4:description 必须写明「失败时返回 code=ENV_CREATE_FAILED,
+    /// 细分原因见 detail.cause_code」—— 否则 AI 看不到这个能力(白修)。
+    /// </summary>
+    [Fact]
+    public void EnvCreateToolDescription_MentionsEnvCreateFailedAndCauseCode()
+    {
+        Assert.Contains("ENV_CREATE_FAILED", EnvLifecycleTools.EnvCreateToolDescription);
+        Assert.Contains("cause_code", EnvLifecycleTools.EnvCreateToolDescription);
+    }
+
+    /// <summary>
+    /// T6.1 / Ruling 68:<b>description 承诺的行为必须真的兑现</b> ——
+    /// 「不传则用 Settings 里当前激活的解释器」+「两者都没有时返回 INVALID_ARGUMENT」。
+    /// 这条测试是「description 与实现不得脱节」的守卫。
+    /// </summary>
+    [Fact]
+    public void EnvCreateToolDescription_PromisesSettingsInterpreterAndInvalidArgument()
+    {
+        Assert.Contains("Settings", EnvLifecycleTools.EnvCreateToolDescription);
+        Assert.Contains("INVALID_ARGUMENT", EnvLifecycleTools.EnvCreateToolDescription);
     }
 
     // —— env_start —————————————————————————————————————————————————

@@ -83,6 +83,16 @@ public sealed class ProcessLauncherEnvLauncher : IEnvLauncher
         {
             throw;
         }
+        catch (ArgumentException)
+        {
+            // env 缺关键字段(VenvPath / Port 等)⇒ McpErrorMapper 分流 INVALID_ARGUMENT。
+            //
+            // T6.1:与 StartAsync 对称 —— 两侧的参数错误都必须原样放行,
+            // 否则 StopAsync 侧的 ArgumentException 会被下面的兜底 catch 吞成
+            // SERVICE_LAUNCH_FAILED,AI 就看不到「参数错了」这个可行动的信号,
+            // 只会拿同一个坏 envId 反复重试。
+            throw;
+        }
         catch (Exception ex)
         {
             throw new McpToolException(

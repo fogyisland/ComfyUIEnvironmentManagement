@@ -180,6 +180,34 @@ public sealed class EnvLifecycleAdaptersTests : IDisposable
     }
 
     /// <summary>
+    /// T6.1:<see cref="ProcessLauncherEnvLauncher.StopAsync"/> 也必须原样放行
+    /// <see cref="ArgumentException"/> —— 与 <c>StartAsync</c> 对称。
+    ///
+    /// <para>🔴 为什么这条重要:两侧不对称时,停止侧的参数错误会被兜底 catch 吞成
+    /// <c>SERVICE_LAUNCH_FAILED</c> ⇒ AI 看不到「参数错了」这个<b>可行动</b>的信号,
+    /// 只会拿同一个坏 envId 反复重试。</para>
+    ///
+    /// <para>⚠️ 触发方式:当前 <c>ProcessLauncher.StopEnvAsync</c> 只在
+    /// <c>env is null</c> 时抛 <see cref="ArgumentNullException"/>
+    /// (<see cref="ArgumentException"/> 的子类)⇒ 用它做触发点。
+    /// 这条 catch 的价值是<b>防御性对称</b>:<c>ProcessLauncher</c> 是生产类,
+    /// 将来加了参数校验(比如校验 RootPath / VenvPath)就会命中它 ⇒
+    /// 没有这条 catch,那时的参数错误会被误报成 SERVICE_LAUNCH_FAILED。</para>
+    /// </summary>
+    [Fact]
+    public async Task ProcessLauncherEnvLauncher_StopAsync_PropagatesArgumentException()
+    {
+        using var launcher = NewProcessLauncher();
+        var adapter = new ProcessLauncherEnvLauncher(launcher);
+
+        var ex = await Assert.ThrowsAsync<ArgumentNullException>(
+            () => adapter.StopAsync(null!, 1, CancellationToken.None));
+
+        var mapped = McpErrorMapper.Map(ex);
+        Assert.Equal(McpErrorMapper.InvalidArgument, mapped.Code);
+    }
+
+    /// <summary>
     /// 日志路径是<b>纯路径计算</b>(不碰进程)—— 适配器把它从
     /// <see cref="ProcessLauncher"/> 转发出来,目录布局是
     /// <c>{logsDir}/Logs/env/{envName}/{yyyy-MM-dd}.log</c>。
