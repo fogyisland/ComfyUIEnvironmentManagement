@@ -53,7 +53,19 @@ public class SettingsViewModel : ViewModelBase, IDisposable
     // 不 NRE、不假装「服务已启动」(notes §5.3 的降级要求)。
     private readonly IMcpServerControl? _mcpControl;
     private readonly CancellationTokenSource _addPythonInterpreterCts = new();
-    private Settings _settings;
+    // 🔴 v1.0.0.x (2026-11-03) T12 fix round 1(Fix 5 / 评审 Minor-7):标 readonly。
+    //
+    // 排查结论(grep `_settings\s*=`):全文件只有 **2 处**赋值 —— 构造函数里的
+    //   :202 `_settings = sharedSettings;`
+    //   :207 `_settings = loaded;`
+    // **两处都在构造函数内**(C# 允许 readonly 字段在构造函数里赋值)⇒ 没有「构造之后
+    // 重新赋值」的赋值点。
+    //
+    // 为什么加 readonly:Ruling 12 之后 `ReloadFromSettings` / `DiscardCommand` 走的是
+    // `Settings.CopyInto(_settings, disk)` **原地拷贝**(对象身份不变)⇒ 这份 `_settings`
+    // 必须始终是 app 共享的那一个实例。标 readonly ⇒ 将来谁再写 `_settings = disk;`
+    // 会**编译不过**,从根上防止「Settings 实例分叉」这个幽灵 bug 重新被引入。
+    private readonly Settings _settings;
 
     // v0.6.11+ SDD B T1:dirty tracking。XAML 行内 ⚠️ 通过 {Binding Dirty[Xxx]} 查,
     // SaveCommand 一次性写盘 + 清 dirty,DiscardCommand 用 CopyInto 回滚。

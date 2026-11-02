@@ -24,6 +24,15 @@ namespace ComfyUI.Manager.Mcp;
 /// <see cref="McpServiceRegistration.Register"/> 只做一件事:<b>把这些实例原样注册进去</b>,
 /// 不让容器自己去 new(容器自建 ⇒ 独立状态 ⇒ 「preview 读 A 库、execute 写 B 库」的幽灵 bug)。</para>
 ///
+/// <para>🔴 <b>事实澄清</b>(T12 fix round 1 Fix 6,依据 .NET 8 实测):对<b>未注册的具体类型</b>,
+/// <c>ActivatorUtilities</c> 是<b>直接抛异常</b>
+/// (<c>InvalidOperationException: Unable to resolve service for type 'X' while attempting to
+/// activate 'Y'.</c>),<b>不会</b>递归构造出一个独立副本。
+/// ⇒ 「每个依赖都必须显式注册」的理由是「<b>不注册就直接抛、启动失败</b>」,
+/// 而**不是**「不注册会被悄悄造一份副本」—— 结论不变,理由更正。
+/// (上面「容器自建 ⇒ 独立状态」说的是另一码事:<b>已注册</b>的服务类型,
+/// 容器按自己的注册去 new 实现类,那份实例与 app 手里的不是同一个对象。)</para>
+///
 /// <para>🔴 <b>红线</b>:本类里列的每一个 app 实例都必须是<b>app 自己那份</b>,
 /// 不是容器 new 出来的副本。</para>
 /// </summary>
@@ -223,9 +232,25 @@ public static class McpServiceRegistration
     /// 一份「tool 类清单」⇒ 以后加了新 tool 类不会漏检。</description></item>
     /// <item><description>构造函数参数<b>有默认值</b> ⇒ 容器取不到时 DI 会回落到默认值
     /// ⇒ 不算缺失(如 <c>SettingsTools</c> 的 <c>Dispatcher?</c>)。</description></item>
-    /// <item><description>参数类型出现在注册表里 ⇒ 不算缺失。</description></item>
-    /// <item><description>一个类有多个构造函数时,只要<b>存在一个</b>能全部满足的就算 OK
-    /// (与 <c>ActivatorUtilities</c> 的选择逻辑一致)。</description></item>
+    /// <item><description>参数类型<b>没有</b>出现在注册表里 ⇒ 算缺失。
+    /// <para>🔴 依据(T12 fix round 1 Fix 6):<c>ActivatorUtilities</c> 解析一个<b>未注册</b>的
+    /// 具体类型依赖时是<b>直接抛</b>
+    /// <c>InvalidOperationException: Unable to resolve service for type 'X' while attempting to
+    /// activate 'Y'.</c> ⇒ 它<b>不会</b>递归构造出一个独立副本。
+    /// ⇒ 所以「未注册 ⇒ 缺失」这条规则与容器的真实行为<b>完全一致</b>(不会误报),
+    /// 也正因为如此,**绝不能**指望容器兜底。</para></description></item>
+    /// <item><description>一个类有多个构造函数时,只要<b>存在一个</b>能全部满足的就算 OK。
+    /// <para>🔴 这与 <c>ActivatorUtilities</c> 的真实行为<b>不完全一致</b>
+    /// (T12 fix round 1 Fix 3,.NET 8 实测):<c>ActivatorUtilities.CreateInstance</c> 在
+    /// 「<b>存在多个 public 构造函数</b>、且它们<b>参数个数相同</b>、且这些构造函数
+    /// <b>都能</b>被容器满足」时,会<b>直接抛</b>
+    /// <c>InvalidOperationException: Multiple constructors for type 'X' were found with length N.</c>;
+    /// 而当构造函数<b>参数个数不同</b>(容器挑「能满足且参数最多」的那个)或<b>只有一个</b>
+    /// 能被满足时,则<b>不抛</b>。</para>
+    /// <para>⇒ 在「等长多 ctor」这一形态下,本自检的判定与容器行为<b>不一致</b>:
+    /// 容器启动时会炸,自检却报「不缺」⇒ 这是一处<b>已知的保守化</b>
+    /// (宁可少报,也不误报「启动会失败」)。当前所有 tool 类都<b>恰好 1 个</b> public 构造函数
+    /// ⇒ 该分歧不会发生 ⇒ <b>不改判定逻辑</b>(改逻辑只增风险、零收益)。</para></description></item>
     /// </list></para>
     /// </summary>
     /// <param name="services">已经完成全部注册的 <see cref="IServiceCollection"/>。</param>
@@ -246,29 +271,52 @@ public static class McpServiceRegistration
                 continue;
             }
 
-            var constructors = toolType.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
-            if (constructors.Length == 0)
-            {
-                continue;
-            }
+            missing.AddRange(FindMissingDependenciesForToolType(toolType, registered));
+        }
 
-            // 逐个构造函数算「缺哪些」;存在一个完全不缺的 ⇒ 这个类型没问题。
-            var perConstructor = constructors
-                .Select(ctor => FindMissingParameters(ctor, registered))
-                .ToList();
+        return missing;
+    }
 
-            if (perConstructor.Any(missingParams => missingParams.Count == 0))
-            {
-                continue;
-            }
+    /// <summary>
+    /// 单个 tool 类型的依赖判定 —— 从 <see cref="FindMissingToolDependencies"/> 里
+    /// <b>原样抽出</b>(判定逻辑逐字未变,只是把「一个类型」的判定拆成可单测的单元)。
+    /// <para>抽出来的唯一目的:让单测能直接喂一个「有多个 public 构造函数」的**假 tool 类**
+    /// 进来,验证 XML 注释里写明的那条<b>已知保守化</b>(自检的判定与容器行为不一致)。
+    /// 之前判定逻辑内联在 <see cref="FindMissingToolDependencies"/> 的循环体里,
+    /// 而 tool 类型是从只读的 <see cref="McpToolRegistry.CreateAll"/> 反推出来的
+    /// ⇒ 外部**无法**注入假 tool 类 ⇒ 没有这个接缝就没法写那条测试。</para>
+    /// </summary>
+    /// <param name="toolType">待判定的 tool 类。</param>
+    /// <param name="registered">容器里已注册的服务类型集合。</param>
+    /// <returns>该类型缺失依赖的描述列表(空 = 该类型可解析)。</returns>
+    internal static IReadOnlyList<string> FindMissingDependenciesForToolType(
+        Type toolType,
+        HashSet<Type> registered)
+    {
+        var missing = new List<string>();
 
-            // 所有构造函数都缺 ⇒ 报最「轻」的那个(缺的项最少)——
-            // 这样信息量最大、误报最少。
-            var best = perConstructor.OrderBy(m => m.Count).First();
-            foreach (var item in best)
-            {
-                missing.Add($"{toolType.Name}:{item}");
-            }
+        var constructors = toolType.GetConstructors(BindingFlags.Public | BindingFlags.Instance);
+        if (constructors.Length == 0)
+        {
+            return missing;
+        }
+
+        // 逐个构造函数算「缺哪些」;存在一个完全不缺的 ⇒ 这个类型没问题。
+        var perConstructor = constructors
+            .Select(ctor => FindMissingParameters(ctor, registered))
+            .ToList();
+
+        if (perConstructor.Any(missingParams => missingParams.Count == 0))
+        {
+            return missing;
+        }
+
+        // 所有构造函数都缺 ⇒ 报最「轻」的那个(缺的项最少)——
+        // 这样信息量最大、误报最少。
+        var best = perConstructor.OrderBy(m => m.Count).First();
+        foreach (var item in best)
+        {
+            missing.Add($"{toolType.Name}:{item}");
         }
 
         return missing;

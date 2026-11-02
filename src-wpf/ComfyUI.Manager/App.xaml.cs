@@ -796,8 +796,16 @@ public partial class App : Application
         // v1.0.0.x (2026-11-03) T12:启动 MCP server
         // ============================================================
         // ⚠️ 必须在 main.Show() **之后**(brief §Step 3 的硬要求)+ ProcessLauncher 之后。
-        // ⚠️ 必须在首启动 wizard **之前** —— token 写进共享的 settings 实例,
-        //    wizard 的快照才带上它(wizard Finish 整份写回时不会把 token 抹掉)。
+        // ⚠️ 必须在首启动 wizard **之前** —— 这样 wizard 还没 Finish 时 server 已经在跑,
+        //    且启动路径生成的 token 已经**整份**落盘(settingsRepo.Save(settings))。
+        //
+        // 🔴 事实澄清(T12 fix round 1 Fix 2):wizard 的 Finish() **不用**这里的共享 settings 实例 ——
+        //    它走的是 `new Models.Settings()`(全新对象)+ 整份 Save ⇒ MCP 三字段在 wizard 这条
+        //    路径上**不会**被自动带上;恰恰相反,整份写回本来会把它们**抹成默认值**。
+        //    现在由 FirstRunWizardViewModel.Finish()(T12 fix round 1 Fix 1)在 Save 之前
+        //    **重新读盘**并把 McpEnabled / McpPort / McpToken 带回后再写 ⇒ 「先后顺序」
+        //    已不再是 token 的唯一保障,但仍保持「先启 server、后弹 wizard」
+        //    (用户在 wizard 开着的时候就能用 MCP 探针)。
         //
         // 🔴 红线 3:启动失败**不阻断** app 启动 —— 只 warn。
         // 🔴 token 绝不能进日志:只写「已生成」,不写值。

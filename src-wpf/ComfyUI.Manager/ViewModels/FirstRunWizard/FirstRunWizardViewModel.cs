@@ -366,7 +366,43 @@ public class FirstRunWizardViewModel : INotifyPropertyChanged
         // settings.inf / firstrun.inf 写到嵌套 config/config/。
         // _projectRoot 才是真正的项目根(H:\ComfyUIManagement),LocalDataPaths 会自动
         // 拼上 config/ 子目录。
-        new SettingsRepository(new LocalDataPaths(_projectRoot)).Save(s);
+        // 🔴 v1.0.0.x (2026-11-03) T12 fix round 1(Fix 1):MCP 三字段**不能**被整份覆盖写盘抹掉。
+        //
+        // 根因:上面 `var s = new Models.Settings();` 是**全新对象**(不是 app 共享的那份实例)
+        //       ⇒ s.McpEnabled / McpPort / McpToken 全是**默认值**;
+        //       下面 `Save(s)` 是**整份覆盖**写盘 ⇒ 把用户盘上已有的 MCP 三字段静默抹掉。
+        //
+        // 为什么可触发:首启动时 wizard 是 **modeless** 的(App.xaml.cs 启动时 wizard.Show(),
+        //       main 窗口同时可见)⇒ 用户完全可以在 wizard 开着的时候切到 Settings 页
+        //       勾「启用 MCP」;SettingsRepository.SaveMcpFields 是**窄落盘** ⇒ 那一刻
+        //       磁盘上确实有 MCP 三字段 ⇒ wizard 一 Finish 就被抹掉。
+        //       用户可见后果:UI 显示「未启用」但 server 还持旧 token;再勾一次生成新 token
+        //       ⇒ 已配置的客户端 401;重启后 MCP 不再启动。
+        //
+        // 修法:在 Save 之前**重新从磁盘读一次**,把这 3 个字段带回来再写。
+        //       🔴 必须在 **Finish() 时**读 —— 构造函数里那次 LoadWithRawJson 是**构造时刻**的
+        //       快照(那时用户还没启用 MCP)⇒ 用它等于没修。
+        //       用 wizard **自己已有的** SettingsRepository(零新注入、零新依赖):
+        //       与下面 Save 用的是同一个实例、同一份 <projectRoot>/config/settings.inf。
+        //       只带这 3 个字段 —— wizard 写 8 个路径字段的既有语义**不动**。
+        var repo = new SettingsRepository(new LocalDataPaths(_projectRoot));
+        try
+        {
+            var (onDisk, _) = repo.LoadWithRawJson();
+            s.McpEnabled = onDisk.McpEnabled;
+            s.McpPort = onDisk.McpPort;
+            s.McpToken = onDisk.McpToken;
+        }
+        catch (Exception ex)
+        {
+            // 读失败(IO 异常 / 文件被占用等)不能炸 —— 降级成「保留默认值」并继续 Save。
+            // 宁可这一次把 MCP 三字段写成默认值,也不能让 wizard 整个 Finish 失败。
+            Console.WriteLine($"[FirstRunWizard] 读取现有 MCP 设置失败,保留默认值继续保存:{ex.Message}");
+        }
+
+        // (T12 fix round 1 Fix 1:改用上面那个 repo 实例 —— 读盘 + 整份 Save 是同一个
+        //  SettingsRepository、同一个 <projectRoot>/config/settings.inf。)
+        repo.Save(s);
 
         // 同样修 MarkComplete:FirstRunDetector.IsFirstRun 内部 Path.Combine(appDataDir, "config", "firstrun.inf"),
         // _appDataDir 已经是 config 目录 → firstrun.inf 写到 config/config/。改传 _projectRoot 让它自己拼 config。

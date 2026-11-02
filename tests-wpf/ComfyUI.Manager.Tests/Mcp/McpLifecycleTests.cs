@@ -343,6 +343,16 @@ public sealed class McpLifecycleTests : IDisposable
 
         var expected = new[]
         {
+            // T12 fix round 1 Fix 4:HealthTools 之前漏在 expected 之外 ⇒
+            // 「自检看不见 HealthTools」也会假绿。
+            // 排查结论:HealthTools **确实**在 DI 反推集合里 ——
+            //   它的两个探针(mcp_ping / mcp_server_info)由 McpServerHost.CreateDefaultTools()
+            //   注册进 McpToolRegistry.CreateAll()(McpToolRegistry.cs:56),
+            //   而 CreateAll() 的每个 tool 描述符都能反射出 AIFunction.UnderlyingMethod.DeclaringType
+            //   ⇒ DeclaringType == typeof(HealthTools) ⇒ 自检**看得见**它。
+            //   (探针方法本身是 static ⇒ 走 McpToolFactory.CreateStatic,不需要实例化 HealthTools;
+            //    但 HealthTools 本身有隐式 public 无参 ctor ⇒ Tool_ResolvesFromContainer 也能解析。)
+            typeof(HealthTools),
             typeof(SystemTools), typeof(MarketTools), typeof(EnvTools), typeof(NodeTools),
             typeof(EnvLifecycleTools), typeof(NodeLifecycleTools), typeof(DestructiveTools),
             typeof(DependencyTools), typeof(DownloadTools), typeof(SettingsTools),
@@ -352,6 +362,84 @@ public sealed class McpLifecycleTests : IDisposable
         {
             Assert.Contains(toolType, toolTypes);
         }
+    }
+
+    // —— T12 fix round 1 Fix 3:多 public 构造函数的语义(已知保守化) ————————————
+
+    /// <summary>
+    /// 假 tool 类:<b>两个 public 构造函数、参数个数相同</b>、两个都能被容器满足。
+    /// <para>这正是 .NET 8 <c>ActivatorUtilities.CreateInstance</c> 会抛
+    /// <c>InvalidOperationException: Multiple constructors for type 'X' were found with length 1.</c>
+    /// 的形态(实测)。</para>
+    /// </summary>
+    private sealed class MultiCtorTool
+    {
+        public MultiCtorTool(IEnvCreator envCreator) { }
+        public MultiCtorTool(IEnvLauncher envLauncher) { }
+    }
+
+    /// <summary>
+    /// 断言「自检的判定」与「容器的真实行为」在这条边界上的关系是**已知且被文档化**的:
+    /// <list type="bullet">
+    /// <item>容器(<c>ActivatorUtilities.CreateInstance</c>)⇒ <b>抛</b>
+/// <c>InvalidOperationException</c>(Multiple constructors ...)。</item>
+    /// <item>自检(<c>FindMissingDependenciesForToolType</c>)⇒ 判「不缺」(返回空列表),
+    /// 因为它的规则是「存在一个能全部满足的构造函数就算 OK」。</item>
+    /// </list>
+    /// ⇒ 两者<b>不一致</b> ⇒ 这是一处<b>已知的保守化</b>:宁可少报,也不误报「启动会失败」。
+    /// (当前所有 tool 类都恰好 1 个 public 构造函数 ⇒ 这条分歧不会发生。)
+    /// </summary>
+    [Fact]
+    public void StartupSelfCheck_MultiPublicConstructor_IsKnownConservatism()
+    {
+        var services = new ServiceCollection();
+        McpServiceRegistration.Register(services, _app);
+        using var sp = services.BuildServiceProvider();
+
+        // —— 1. 容器侧:确实抛(这就是注释里描述的事实)——
+        var containerError = Assert.Throws<InvalidOperationException>(
+            () => ActivatorUtilities.CreateInstance(sp, typeof(MultiCtorTool)));
+        Assert.Contains("Multiple constructors", containerError.Message);
+
+        // —— 2. 自检侧:判「不缺」(不报缺失)⇒ 与容器行为不一致,但方向是保守的 ——
+        var registered = new HashSet<Type>(services.Select(d => d.ServiceType));
+        var missing = McpServiceRegistration.FindMissingDependenciesForToolType(
+            typeof(MultiCtorTool),
+            registered);
+
+        Assert.Empty(missing);
+    }
+
+    /// <summary>
+    /// 对照用例:<b>两个 public 构造函数、参数个数不同</b>时,容器<b>不抛</b>
+    /// (它挑「能满足且参数最多」的那个)⇒ 此时自检与容器行为<b>一致</b>。
+    /// ⇒ 证明 Fix 3 注释里写的分歧范围是「等长多 ctor」,不是「多 ctor 一律抛」。
+    /// </summary>
+    [Fact]
+    public void StartupSelfCheck_DifferentLengthPublicConstructors_MatchContainerBehavior()
+    {
+        var services = new ServiceCollection();
+        McpServiceRegistration.Register(services, _app);
+        using var sp = services.BuildServiceProvider();
+
+        // 容器侧:不抛。
+        var instance = ActivatorUtilities.CreateInstance(sp, typeof(DifferentLengthCtorTool));
+        Assert.NotNull(instance);
+
+        // 自检侧:也判「不缺」⇒ 一致。
+        var registered = new HashSet<Type>(services.Select(d => d.ServiceType));
+        var missing = McpServiceRegistration.FindMissingDependenciesForToolType(
+            typeof(DifferentLengthCtorTool),
+            registered);
+
+        Assert.Empty(missing);
+    }
+
+    /// <summary>假 tool 类:两个 public 构造函数,<b>参数个数不同</b>,都能被满足。</summary>
+    private sealed class DifferentLengthCtorTool
+    {
+        public DifferentLengthCtorTool(IEnvCreator envCreator) { }
+        public DifferentLengthCtorTool(IEnvCreator envCreator, IEnvLauncher envLauncher) { }
     }
 
     [Fact]
