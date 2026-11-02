@@ -29,7 +29,8 @@ public static class McpToolRegistry
     /// 创建全部 tool 的描述符 —— T12 装配 MCP server 时的唯一入口。
     /// </summary>
     /// <returns>
-    /// tool 描述符列表:健康探针(2) + 系统状态类(4) + 市场搜索类(3) + 环境类(4) + 节点类(2) = 15 个。
+    /// tool 描述符列表:健康探针(2) + 系统状态类(4) + 市场搜索类(3) + 环境类(4) + 节点类(2)
+    /// + 环境生命周期类(3) = 18 个。
     /// </returns>
     /// <exception cref="ArgumentException">
     /// 某个 tool 的 description 为空,或 tool 方法里混进了服务对象参数 ——
@@ -112,6 +113,22 @@ public static class McpToolRegistry
             nameof(NodeTools.NodeRescanAsync),
             NodeTools.NodeRescanToolName,
             NodeTools.NodeRescanToolDescription));
+
+        // —— L2 写 tool:环境生命周期类(3)——
+        tools.Add(McpToolFactory.CreateInstance<EnvLifecycleTools>(
+            nameof(EnvLifecycleTools.EnvCreateAsync),
+            EnvLifecycleTools.EnvCreateToolName,
+            EnvLifecycleTools.EnvCreateToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<EnvLifecycleTools>(
+            nameof(EnvLifecycleTools.EnvStartAsync),
+            EnvLifecycleTools.EnvStartToolName,
+            EnvLifecycleTools.EnvStartToolDescription));
+
+        tools.Add(McpToolFactory.CreateInstance<EnvLifecycleTools>(
+            nameof(EnvLifecycleTools.EnvStopAsync),
+            EnvLifecycleTools.EnvStopToolName,
+            EnvLifecycleTools.EnvStopToolDescription));
 
         return tools;
     }

@@ -15,7 +15,7 @@ namespace ComfyUI.Manager.Tests.Mcp;
 /// <para><b>本测试锁死三件事</b>(conventions §5 / Ruling 14 + Ruling 7):
 /// <list type="number">
 /// <item><description><see cref="McpToolRegistry.CreateAll"/> 是 tool 清单的<b>单一来源</b> ——
-/// 含健康探针(2)+ 系统状态类(4)+ 市场搜索类(3)+ 环境类(4)+ 节点类(2)= 15 个;</description></item>
+/// 含健康探针(2)+ 系统状态类(4)+ 市场搜索类(3)+ 环境类(4)+ 节点类(2)+ 环境生命周期类(3)= 18 个;</description></item>
 /// <item><description>每个 tool 的 description 非空(AI 判断不了语义 = 功能性缺陷);</description></item>
 /// <item><description>tool 的 JSON schema <b>不泄漏服务对象</b> —— 依赖走构造注入,
 /// AI 看到的参数表只有标量。</description></item>
@@ -25,7 +25,7 @@ namespace ComfyUI.Manager.Tests.Mcp;
 public sealed class McpToolRegistryTests
 {
     /// <summary>
-    /// T4 交付 7 个 + T5 交付 6 个 = 13 个业务 tool 名 —— 与各 brief 的清单逐一对应。
+    /// T4 交付 7 个 + T5 交付 6 个 + T6 交付 3 个 = 16 个业务 tool 名 —— 与各 brief 的清单逐一对应。
     /// </summary>
     private static readonly string[] ExpectedToolNames =
     {
@@ -42,6 +42,9 @@ public sealed class McpToolRegistryTests
         EnvTools.EnvLogTailToolName,
         NodeTools.NodeListToolName,
         NodeTools.NodeRescanToolName,
+        EnvLifecycleTools.EnvCreateToolName,
+        EnvLifecycleTools.EnvStartToolName,
+        EnvLifecycleTools.EnvStopToolName,
     };
 
     [Fact]
@@ -60,7 +63,7 @@ public sealed class McpToolRegistryTests
             Assert.Contains(expected, names);
         }
 
-        Assert.Equal(15, tools.Count);
+        Assert.Equal(18, tools.Count);
     }
 
     [Fact]
@@ -147,6 +150,23 @@ public sealed class McpToolRegistryTests
         var envLogTailRequired = ReadRequiredNames(envLogTail.ProtocolTool.InputSchema);
         Assert.Contains("envId", envLogTailRequired);
         Assert.DoesNotContain("maxBytes", envLogTailRequired);
+
+        // —— T6 的 env 生命周期 tool 同样遵守这条:带默认值的参数不进 required ——
+        var envCreate = tools.Single(t => t.ProtocolTool.Name == EnvLifecycleTools.EnvCreateToolName);
+        var envCreateRequired = ReadRequiredNames(envCreate.ProtocolTool.InputSchema);
+        Assert.Contains("name", envCreateRequired);
+        Assert.DoesNotContain("templateKind", envCreateRequired);
+        Assert.DoesNotContain("pythonExe", envCreateRequired);
+        Assert.DoesNotContain("port", envCreateRequired);
+        Assert.DoesNotContain("notes", envCreateRequired);
+
+        var envStart = tools.Single(t => t.ProtocolTool.Name == EnvLifecycleTools.EnvStartToolName);
+        Assert.Contains("envId", ReadRequiredNames(envStart.ProtocolTool.InputSchema));
+
+        var envStop = tools.Single(t => t.ProtocolTool.Name == EnvLifecycleTools.EnvStopToolName);
+        var envStopRequired = ReadRequiredNames(envStop.ProtocolTool.InputSchema);
+        Assert.Contains("envId", envStopRequired);
+        Assert.DoesNotContain("timeoutSeconds", envStopRequired);
     }
 
     /// <summary>读 schema 的 <c>required</c> 数组(没有则返回空)。</summary>
