@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -487,7 +488,19 @@ public class SettingsViewModel : ViewModelBase, IDisposable
             _ =>
             {
                 var onDisk = _repo.Load();
+                // 🔴 v1.0.0.x (2026-11-03) T11 fix I-1:MCP 三字段走「立即落盘」,
+                //    内存值可能比磁盘新(窄落盘失败时尤其明显:内存 enabled=true / 磁盘 false)。
+                //    Settings.CopyInto 会把磁盘上的旧值拷回来 ⇒ 「放弃修改」会把 MCP 开关 /
+                //    端口 / token 悄悄改回去,而磁盘上还是旧值 ⇒ 内存与磁盘不一致。
+                //    ⇒ 先记住内存值,CopyInto 之后单独还原这三个字段。
+                var mcpEnabled = _settings.McpEnabled;
+                var mcpPort = _settings.McpPort;
+                var mcpToken = _settings.McpToken;
                 Settings.CopyInto(_settings, onDisk);
+                // 🔴 Models/Settings.cs 在禁改清单里 ⇒ 还原直接写三个属性(不新增字段/方法)。
+                _settings.McpEnabled = mcpEnabled;
+                _settings.McpPort = mcpPort;
+                _settings.McpToken = mcpToken;
                 // G3:ThemeMode 即使即时预览,Discard 也得反向 Apply 才能回滚
                 _themeService?.Apply(ParseThemeMode(_settings.ThemeMode));
                 RaiseAllPropertiesChanged();
@@ -1934,21 +1947,15 @@ public class SettingsViewModel : ViewModelBase, IDisposable
                     RaisePropertyChanged(nameof(McpTokenText));
                     _copyMcpTokenCommand.RaiseCanExecuteChanged();
                 }
-                _settings.McpEnabled = true;
-                RaisePropertyChanged();
-                // 🔴 立即落盘(不等用户点「保存」)—— 见区域注释 ②
-                SaveMcpSettings();
-                PendingMcpOperation = ApplyMcpEnabledAsync(true);
-                return;
             }
-
-            _settings.McpEnabled = false;
+            _settings.McpEnabled = value;
             RaisePropertyChanged();
-            // 🔴 立即落盘(与启用路径对称,见区域注释 ②)——
-            //    否则「取消勾选」没写进磁盘 ⇒ 重启后 MCP 又会自己起来 ⇒ 用户以为「取消勾选没用」。
-            //    停机失败时下面会把开关回滚成 true 并**再落一次盘**(见 ApplyMcpEnabledAsync)。
+            // 🔴 立即落盘(不等用户点「保存」)—— 见区域注释 ②
+            //    停机失败时链上的 reconcile 会把开关回滚成 true 并**再落一次盘**。
             SaveMcpSettings();
-            PendingMcpOperation = ApplyMcpEnabledAsync(false);
+            // 🔴 I-2:入队(而不是直接开跑)⇒ MCP 的所有异步操作在 VM 层串行。
+            var intentVersion = Interlocked.Increment(ref _mcpIntentVersion);
+            EnqueueMcpOperation(() => ReconcileMcpServerAsync(intentVersion));
         }
     }
 
@@ -1971,7 +1978,6 @@ public class SettingsViewModel : ViewModelBase, IDisposable
                 RaisePropertyChanged();  // 让 UI 的输入框弹回旧值
                 return;
             }
-            var oldPort = _settings.McpPort;
             _settings.McpPort = value;
             RaisePropertyChanged();
             RaisePropertyChanged(nameof(McpAddressText));
@@ -1991,11 +1997,12 @@ public class SettingsViewModel : ViewModelBase, IDisposable
                 return;
             }
             // 🔴 立即落盘(端口是「改了就要用」的关键参数,不能等用户点保存)
-            // ⚠️ 先落盘再重启:重启失败时会回滚端口并**再**落盘一次(见 RestartMcpServerAsync),
+            // ⚠️ 先落盘再换端口:换端口失败时会回滚端口并**再**落盘一次,
             //     最终磁盘上的值与运行中的 host 一致。
             SaveMcpSettings();
-            // 🔴 端口变了必须真的换端口(host 的 _port 是 readonly ⇒ 只能重建实例)
-            PendingMcpOperation = RestartMcpServerAsync(oldPort, value);
+            // 🔴 I-2:入队 ⇒ 换端口一定排在前面那条(启用/停用)之后跑,不会与它重叠。
+            var intentVersion = Interlocked.Increment(ref _mcpIntentVersion);
+            EnqueueMcpOperation(() => ReconcileMcpServerAsync(intentVersion));
         }
     }
 
@@ -2041,47 +2048,213 @@ public class SettingsViewModel : ViewModelBase, IDisposable
     /// 测试 seam:最近一次 MCP 异步操作(启停 / 换端口)的 Task。
     /// <para>VM 的 setter 不能 await(属性 setter 是同步的)⇒ 用 fire-and-forget
     /// 起异步流程,测试通过 await 本属性拿到确定性结果。</para>
+    /// <para>🔴 I-2:它现在**永远指向串行链的链尾** ⇒ await 它 == 「所有 MCP 操作都跑完」,
+    /// 不会再被后一条操作覆盖成「只代表最后一条」。</para>
     /// </summary>
     internal Task PendingMcpOperation { get; private set; } = Task.CompletedTask;
 
-    private async Task ApplyMcpEnabledAsync(bool desired)
+    // ============================================================
+    // v1.0.0.x (2026-11-03) T11 fix round 1 —— I-2:MCP 异步操作的串行链
+    // ============================================================
+
+    /// <summary>
+    /// 🔴 MCP 串行链的锁 —— 只保护「取旧链尾 / 挂新链尾」这两个动作。
+    /// <para>⚠️ 链上的操作体**绝不能**在锁里同步跑完(会阻塞 UI 线程);
+    /// 这里只在锁里创建链尾 Task,真正的执行由 <see cref="RunMcpOperationAsync"/> 排队。</para>
+    /// </summary>
+    private readonly object _mcpChainLock = new();
+
+    /// <summary>MCP 串行链的当前链尾(最新一条已入队的操作)。</summary>
+    private Task _mcpChain = Task.CompletedTask;
+
+    /// <summary>
+    /// 🔴 「意图版本号」—— 每次用户改动 MCP 开关 / 端口就 +1。
+    /// <para>用途:失败回滚的**隔离**。某条操作失败时若它的版本号已经落后于当前版本号,
+    /// 说明「有更新的意图排在后面」⇒ 本次失败**不回滚**(由更新的那条按最新期望对账),
+    /// 否则会出现「旧操作的失败回调把新操作刚写好的状态改回去」。</para>
+    /// </summary>
+    private int _mcpIntentVersion;
+
+    /// <summary>
+    /// 当前运行中的 host 所占的端口(0 = 没有 host 在跑 / 端口未知)。
+    /// <para>用于 reconcile 判定「该 Start / Restart / Stop / 空操作」。</para>
+    /// </summary>
+    private int _mcpActivePort;
+
+    /// <summary>
+    /// 🔴 I-2:把一条 MCP 操作挂到串行链尾上。
+    /// <para><see cref="PendingMcpOperation"/> 永远指向**链尾** ⇒ 外部 await 它
+    /// 就能等到「全部 MCP 操作完成」,而不是「最后一条操作完成」。</para>
+    /// </summary>
+    private void EnqueueMcpOperation(Func<Task> body)
+    {
+        Task chained;
+        lock (_mcpChainLock)
+        {
+            var previous = _mcpChain;
+            chained = RunMcpOperationAsync(previous, body);
+            _mcpChain = chained;
+        }
+        PendingMcpOperation = chained;
+    }
+
+    /// <summary>
+    /// 串行链的执行体:先等前一条跑完,再跑自己。
+    /// <para>⚠️ <b>不要加 <c>.ConfigureAwait(false)</c></b> —— VM 的 await 必须留在
+    /// UI 线程的 SynchronizationContext 上,否则续体回到后台线程,改绑定属性会跨线程抛异常。</para>
+    /// </summary>
+    private async Task RunMcpOperationAsync(Task previous, Func<Task> body)
+    {
+        try
+        {
+            await previous;
+        }
+        catch (Exception ex)
+        {
+            // 前序操作的异常由它自己消化(各自写状态文本并按版本号回滚)——
+            // 这里只是防御性地接住,绝不让一条失败的操作把整条链卡死。
+            Debug.WriteLine($"[SettingsViewModel] 前序 MCP 操作失败(已由其自身处理):{ex.Message}");
+        }
+
+        try
+        {
+            await body();
+        }
+        catch (Exception ex)
+        {
+            // 🔴 不允许异常逃逸出链尾 Task —— 否则 PendingMcpOperation 变成 faulted,
+            // 后续 await 会把异常抛给调用方(WPF 下还会打到 DispatcherUnhandledException)。
+            Debug.WriteLine($"[SettingsViewModel] MCP 操作异常(已记录,不外泄):{ex}");
+        }
+    }
+
+    /// <summary>本次失败是否由「当前这条意图」负责回滚(没有更新的意图排队时才可以)。</summary>
+    private bool IsLatestMcpIntent(int intentVersion) =>
+        intentVersion == Volatile.Read(ref _mcpIntentVersion);
+
+    /// <summary>
+    /// 🔴 I-2:合并后的**唯一** MCP 对账入口(启停 / 换端口走同一条路)。
+    ///
+    /// <para><b>为什么合并</b>:以前「启用」与「改端口」是两条独立路径,各自 fire-and-forget,
+    /// 会并发跑(Start 与 Restart 重叠)且互相覆盖状态。现在它们只是**意图**,
+    /// 真正的动作由这一条 reconcile 按**执行那一刻**的期望状态决定。</para>
+    ///
+    /// <para><b>判定表</b>(执行时重新读 <c>_settings.McpEnabled</c> / <c>_settings.McpPort</c>):
+    /// <code>
+    /// 期望 enabled=false  →  没在跑 ⇒ 空操作(记「已停止」);在跑 ⇒ StopAsync
+    /// 期望 enabled=true   →  没在跑 ⇒ StartAsync(期望端口)
+    ///                        在跑 且 活动端口==期望端口 ⇒ 空操作(已在运行)
+    ///                        在跑 且 活动端口!=期望端口 ⇒ RestartAsync(期望端口)
+    /// </code></para>
+    /// </summary>
+    private async Task ReconcileMcpServerAsync(int intentVersion)
     {
         if (_mcpControl is null)
         {
             // 降级路径:控制面没装配(单测 / T12 尚未接线)⇒ 只报状态,不报错,
             // 也**不假装**「服务已启动」(notes §5.3)。
-            McpStatusText = desired
+            McpStatusText = _settings.McpEnabled
                 ? "已启用并保存设置(当前进程未装配 MCP 服务,端口不会真正监听)。"
                 : "已停用并保存设置。";
             // ⚠️ 落盘已在 setter 里做过(启用 / 停用两条路径都是「立即落盘」),这里不重复写盘。
             return;
         }
+
+        // 🔴 执行时**重新读取**期望状态(不依赖入队那一刻的快照)——
+        //    用户在上一条操作还没跑完时就改了开关 / 端口,这里看到的是最新意图。
+        var desiredEnabled = _settings.McpEnabled;
+        var desiredPort = _settings.McpPort;
+
+        if (desiredEnabled && !McpPortRange.IsValid(desiredPort))
+        {
+            McpStatusText =
+                $"端口 {desiredPort} 必须在 {McpPortRange.Describe()} 之间,MCP 服务未启动。";
+            return;
+        }
+
+        if (!desiredEnabled)
+        {
+            await StopMcpServerAsync(intentVersion);
+            return;
+        }
+
+        if (!_mcpControl.IsRunning)
+        {
+            await StartMcpServerAsync(intentVersion, desiredPort);
+            return;
+        }
+
+        var activePort = _mcpActivePort != 0 ? _mcpActivePort : ResolveRunningPort(desiredPort);
+        if (activePort != desiredPort)
+        {
+            await RestartMcpServerAsync(intentVersion, desiredPort, activePort);
+            return;
+        }
+
+        // 已经在期望端口上跑着 ⇒ 空操作(不要再动 server)。
+        _mcpActivePort = activePort;
+        McpStatusText = "MCP 服务已在运行。";
+    }
+
+    /// <summary>
+    /// 从控制面给出的 BaseUrl 里解析当前监听的端口(解析不出就退回 <paramref name="fallback"/>)。
+    /// <para>用于「host 不是我启动的」(例如 T12 在 app 启动时就拉起了 server)这种
+    /// <see cref="_mcpActivePort"/> 未知的场景,避免无谓地重启一次。</para>
+    /// </summary>
+    private int ResolveRunningPort(int fallback)
+    {
+        var url = _mcpControl?.BaseUrl;
+        if (string.IsNullOrWhiteSpace(url)) return fallback;
+        var colon = url.LastIndexOf(':');
+        if (colon < 0 || colon == url.Length - 1) return fallback;
+        var tail = url.Substring(colon + 1);
+        var slash = tail.IndexOf('/');
+        if (slash >= 0) tail = tail.Substring(0, slash);
+        return int.TryParse(tail, NumberStyles.Integer, CultureInfo.InvariantCulture, out var port)
+               && McpPortRange.IsValid(port)
+            ? port
+            : fallback;
+    }
+
+    /// <summary>启动 server;失败 ⇒ 回滚开关为 false(仅当本条意图仍是最新的)。</summary>
+    private async Task StartMcpServerAsync(int intentVersion, int port)
+    {
         try
         {
-            if (desired)
-            {
-                await _mcpControl.StartAsync();
-                McpStatusText = "MCP 服务已启动。";
-            }
-            else
-            {
-                await _mcpControl.StopAsync();
-                McpStatusText = "MCP 服务已停止。";
-            }
+            await _mcpControl!.StartAsync();
+            _mcpActivePort = port;
+            McpStatusText = "MCP 服务已启动。";
         }
         catch (Exception ex)
         {
-            if (desired)
+            _mcpActivePort = 0;
+            McpStatusText = $"MCP 启动失败(端口 {port}):{ex.Message}";
+            if (IsLatestMcpIntent(intentVersion))
             {
-                // 🔴 启动失败 ⇒ 回滚开关为 false + 落盘 + 提示错误摘要
+                // 🔴 启动失败 ⇒ 回滚开关为 false + 再落盘 + 提示错误摘要
                 // (setter 里已经落过一次 true ⇒ 这里必须**再**落一次 false,
                 //  否则磁盘上留的是「启用中」,重启后 MCP 会去抢一个没监听的端口。)
                 _settings.McpEnabled = false;
                 RaisePropertyChanged(nameof(McpEnabled));
-                McpStatusText = $"MCP 启动失败(端口 {_settings.McpPort}):{ex.Message}";
                 SaveMcpSettings();
             }
-            else
+        }
+        RaisePropertyChanged(nameof(McpAddressText));
+    }
+
+    /// <summary>停止 server;失败 ⇒ 回滚开关为 true(服务其实还在跑)。</summary>
+    private async Task StopMcpServerAsync(int intentVersion)
+    {
+        try
+        {
+            if (_mcpControl!.IsRunning) await _mcpControl.StopAsync();
+            _mcpActivePort = 0;
+            McpStatusText = "MCP 服务已停止。";
+        }
+        catch (Exception ex)
+        {
+            McpStatusText = $"MCP 停止失败:{ex.Message}";
+            if (IsLatestMcpIntent(intentVersion))
             {
                 // 🔴 停机失败 ⇒ 回滚开关为 true(与「启动失败 ⇒ 回滚为 false」完全对称)
                 //    理由:notes §3.1 的原则是「启停状态必须与落盘状态一致」——
@@ -2089,8 +2262,58 @@ public class SettingsViewModel : ViewModelBase, IDisposable
                 //    否则用户看到的勾选框与实际运行状态不符,排查无从下手。
                 _settings.McpEnabled = true;
                 RaisePropertyChanged(nameof(McpEnabled));
-                McpStatusText = $"MCP 停止失败:{ex.Message}";
                 SaveMcpSettings();
+            }
+        }
+        RaisePropertyChanged(nameof(McpAddressText));
+    }
+
+    /// <summary>
+    /// 换端口(重建 host);失败 ⇒ 回滚端口,并按「旧端口有没有恢复回来」决定要不要连开关一起关掉。
+    /// </summary>
+    private async Task RestartMcpServerAsync(int intentVersion, int newPort, int oldPort)
+    {
+        try
+        {
+            await _mcpControl!.RestartAsync(newPort);
+            _mcpActivePort = newPort;
+            McpStatusText = $"MCP 服务已切换到端口 {newPort}。";
+        }
+        catch (Exception ex)
+        {
+            // 🔴 对账:换端口失败后看控制面还有没有 host 在跑。
+            //    IsRunning=true ⇒ 适配器把旧端口恢复回来了 ⇒ 只回滚端口,开关保持 enabled。
+            //    IsRunning=false ⇒ 旧端口也没恢复 ⇒ 进程里一个 host 都不剩 ⇒ 端口回滚 **且** 关闭开关。
+            var stillRunning = _mcpControl!.IsRunning;
+            if (stillRunning)
+            {
+                _mcpActivePort = oldPort;
+                McpStatusText = $"端口切换到 {newPort} 失败,已回滚到 {oldPort}:{ex.Message}";
+                if (IsLatestMcpIntent(intentVersion))
+                {
+                    // 🔴 换端口失败 ⇒ 回滚到旧端口(与启动失败回滚开关对称)
+                    _settings.McpPort = oldPort;
+                    RaisePropertyChanged(nameof(McpPort));
+                    // 回滚后必须再落盘一次 —— 否则磁盘上留的是「换失败的新端口」,
+                    // 下次启动会拿一个根本没监听的端口去起 host。
+                    SaveMcpSettings();
+                }
+            }
+            else
+            {
+                // 🔴 I-3:旧端口也没恢复起来 ⇒ 服务实际已停 ⇒
+                //    界面若还显示「已启用」就是骗人(用户把地址填给 AI 客户端必然连不上)。
+                _mcpActivePort = 0;
+                McpStatusText =
+                    $"端口切换到 {newPort} 失败,已回滚到 {oldPort};服务已停止,请重新启用:{ex.Message}";
+                if (IsLatestMcpIntent(intentVersion))
+                {
+                    _settings.McpPort = oldPort;
+                    _settings.McpEnabled = false;
+                    RaisePropertyChanged(nameof(McpPort));
+                    RaisePropertyChanged(nameof(McpEnabled));
+                    SaveMcpSettings();
+                }
             }
         }
         RaisePropertyChanged(nameof(McpAddressText));
@@ -2101,12 +2324,14 @@ public class SettingsViewModel : ViewModelBase, IDisposable
     /// (由 <see cref="McpStatusText"/> 的 setter 自动追加到状态文本尾部)。
     /// <para>🔴 写盘失败**不能**静默吞掉 —— 否则用户看到「已启用」,重启后 MCP 却没起来,
     /// 而磁盘上没有任何线索。</para>
+    /// <para>🔴 I-1:走**窄落盘**(<see cref="SettingsRepository.SaveMcpFields"/>)——
+    /// 只写 MCP 三个字段,绝不把 Settings 页其它「还没保存」的改动顺带写进磁盘。</para>
     /// </summary>
     private void SaveMcpSettings()
     {
         try
         {
-            _repo.Save(_settings);
+            _repo.SaveMcpFields(_settings.McpEnabled, _settings.McpPort, _settings.McpToken);
             SetMcpSaveError(null);
         }
         catch (Exception saveEx)
@@ -2123,26 +2348,6 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         if (_mcpSaveError == error) return;
         _mcpSaveError = error;
         RaisePropertyChanged(nameof(McpStatusText));
-    }
-
-    private async Task RestartMcpServerAsync(int oldPort, int newPort)
-    {
-        try
-        {
-            await _mcpControl!.RestartAsync(newPort);
-            McpStatusText = $"MCP 服务已切换到端口 {newPort}。";
-        }
-        catch (Exception ex)
-        {
-            // 🔴 换端口失败 ⇒ 回滚到旧端口(与启动失败回滚开关对称)
-            _settings.McpPort = oldPort;
-            RaisePropertyChanged(nameof(McpPort));
-            McpStatusText = $"端口切换到 {newPort} 失败,已回滚到 {oldPort}:{ex.Message}";
-            // 回滚后必须再落盘一次 —— 否则磁盘上留的是「换失败的新端口」,
-            // 下次启动会拿一个根本没监听的端口去起 host。
-            SaveMcpSettings();
-        }
-        RaisePropertyChanged(nameof(McpAddressText));
     }
 
     /// <summary>

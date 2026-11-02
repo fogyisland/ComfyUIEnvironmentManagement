@@ -1,5 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ComfyUI.Manager.Infrastructure;
@@ -339,11 +343,81 @@ public class SettingsRepository
         if (s.ThemeModeMigrated is null) s.ThemeModeMigrated = true;
 
         var dict = InfSettingsSerializer.SerializeToDict(s);
-        InfWriter.Write(_settingsInfPath, dict, new[]
+        InfWriter.Write(_settingsInfPath, dict, SettingsInfHeaderLines);
+    }
+
+    /// <summary>
+    /// settings.inf 的文件头注释 —— <see cref="Save"/> 与
+    /// <see cref="SaveMcpFields"/> 共用,保证两种写盘方式产出同一个文件形状。
+    /// </summary>
+    private static readonly string[] SettingsInfHeaderLines =
+    {
+        "settings.inf — main user config",
+        "Located at <projectRoot>/config/settings.inf",
+        "Simple fields: direct key=value. Complex fields (List/Dict): JSON-encoded value.",
+    };
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-03) T11 fix round 1(I-1):**窄落盘** —— 只写 MCP 三个字段
+    /// (<c>mcp_enabled</c> / <c>mcp_port</c> / <c>mcp_token</c>),磁盘上其它字段**一字不动**。
+    ///
+    /// <para>🔴 <b>为什么不能用整对象 <see cref="Save"/></b>:Settings 页的普通字段走
+    /// 「未保存」语义(改完要点「保存」),而 MCP 开关走「立即落盘」语义 —— 若 MCP 落盘
+    /// 顺手 <see cref="Save"/> 整个 <see cref="Settings"/>>,用户在别的字段上还没保存的改动
+    /// (比如最大并发下载数)会被 MCP 勾选**顺带写进磁盘**;随后点「放弃修改」也撤不回来
+    /// (磁盘已经是新值)⇒ 用户的意图静默落空。</para>
+    ///
+    /// <para>🔴 <b>实现方式</b>:原地改写 .inf 文本里对应的三行 —— 其它行(注释、未知键、
+    /// 用户手写的值)**逐行保留**,不做「读成对象 → 整对象序列化写回」的往返
+    /// (那会丢掉手写注释与未知键)。</para>
+    ///
+    /// <para>⚠️ <b>必须 virtual</b>:单测用子类 fake 覆写它 —— 否则 fake 拦不住写盘,
+    /// 既有用例对 SaveCount / LastSavedMcpEnabled / SaveException 的断言会全部失效。</para>
+    /// </summary>
+    /// <param name="enabled">MCP 开关值(写 <c>mcp_enabled</c>)。</param>
+    /// <param name="port">MCP 监听端口(写 <c>mcp_port</c>)。</param>
+    /// <param name="token">MCP 访问令牌(写 <c>mcp_token</c>)。</param>
+    public virtual void SaveMcpFields(bool enabled, int port, string token)
+    {
+        var updates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            "settings.inf — main user config",
-            "Located at <projectRoot>/config/settings.inf",
-            "Simple fields: direct key=value. Complex fields (List/Dict): JSON-encoded value.",
-        });
+            ["mcp_enabled"] = enabled.ToString(),
+            ["mcp_port"] = port.ToString(CultureInfo.InvariantCulture),
+            ["mcp_token"] = token ?? "",
+        };
+
+        var dir = Path.GetDirectoryName(_settingsInfPath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        if (!File.Exists(_settingsInfPath))
+        {
+            // 磁盘上还没有这个文件 ⇒ 没有「别的字段」需要保护 ⇒ 直接建一个只含 MCP 三键的文件。
+            InfWriter.Write(_settingsInfPath, updates, SettingsInfHeaderLines);
+            return;
+        }
+
+        var lines = File.ReadAllLines(_settingsInfPath);
+        var pending = new Dictionary<string, string>(updates, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < lines.Length && pending.Count > 0; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (trimmed.Length == 0 || trimmed.StartsWith("#")) continue;
+            var sep = trimmed.IndexOf('=');
+            if (sep < 0) sep = trimmed.IndexOf(':');
+            if (sep <= 0) continue;
+            var key = trimmed.Substring(0, sep).Trim();
+            if (!pending.TryGetValue(key, out var value)) continue;
+            lines[i] = $"{key} = {value}";
+            pending.Remove(key);
+        }
+
+        var sb = new StringBuilder();
+        foreach (var line in lines) sb.AppendLine(line);
+        // 磁盘上原本没有的键 → 追加到末尾(顺序稳定,便于 git diff)。
+        foreach (var kvp in pending.OrderBy(k => k.Key, StringComparer.Ordinal))
+            sb.AppendLine($"{kvp.Key} = {kvp.Value}");
+
+        File.WriteAllText(_settingsInfPath, sb.ToString());
     }
 }

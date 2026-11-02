@@ -59,6 +59,28 @@ public sealed class McpServerControlAdapter : IMcpServerControl, IAsyncDisposabl
         _hostFactory = hostFactory ?? throw new ArgumentNullException(nameof(hostFactory));
         _portProvider = portProvider ?? throw new ArgumentNullException(nameof(portProvider));
         _logger = logger;
+        // 🔴 I-3 / M-1:_currentPort 必须在构造期就有值(兜底 0)——
+        //    否则「还没 StartAsync 就直接 RestartAsync」时 oldPort=0,
+        //    恢复旧端口会变成「恢复旧端口 0 失败:端口必须在 1024-65535」,
+        //    用户完全看不懂、排查方向被带偏。
+        _currentPort = TryGetCurrentPort();
+    }
+
+    /// <summary>
+    /// 读当前期望端口(读不到就兜底 0)。
+    /// <para>🔴 读端口本身可能抛(装配期的 provider 还没准备好)⇒ 不能让构造函数炸掉。</para>
+    /// </summary>
+    private int TryGetCurrentPort()
+    {
+        try
+        {
+            return _portProvider();
+        }
+        catch (Exception ex)
+        {
+            _logger?.Warn($"MCP 读取当前端口失败(兜底 0):{ex.Message}");
+            return 0;
+        }
     }
 
     /// <inheritdoc />
@@ -124,33 +146,46 @@ public sealed class McpServerControlAdapter : IMcpServerControl, IAsyncDisposabl
         {
             ThrowIfDisposed();
             var oldPort = _currentPort;
+            // 🔴 I-3:「之前到底有没有 host 在跑」—— 没有 host 时恢复旧端口毫无意义
+            //    (会把 oldPort=0 / 未监听的端口当成「要恢复」,报出无法理解的错误)。
+            var hadHost = _host is not null;
             // ⚠️ 端口是构造时定死的 ⇒ 必须先彻底释放旧 host,再起新端口的。
             await DisposeHostAsync();
-            _host = _hostFactory(port);
-            _currentPort = port;
             try
             {
-                await StartHostWithRetryAsync(_host, ct);
+                var newHost = _hostFactory(port);
+                _host = newHost;
+                _currentPort = port;
+                await StartHostWithRetryAsync(newHost, ct);
             }
             catch (Exception ex)
             {
-                await DisposeHostAsync();
+                await DisposeHostAsync();   // _host=null,_currentPort=0
                 // 失败 ⇒ 尽力把旧端口恢复回去(调用方还会把设置回滚到旧端口,
                 // 两边保持一致,用户仍能用旧端口连上)。
-                try
+                // 🔴 只有「之前确实有 host 在跑」且「旧端口是合法端口」才尝试恢复。
+                if (hadHost && oldPort >= McpPortRange.Min)
                 {
-                    var restored = _hostFactory(oldPort);
-                    await restored.StartAsync(ct);
-                    _host = restored;
-                    _currentPort = oldPort;
-                }
-                catch (Exception restoreEx)
-                {
-                    _logger?.Warn(
-                        $"MCP 切换端口失败且恢复旧端口({oldPort})也失败:{restoreEx.Message}");
-                    throw new InvalidOperationException(
-                        $"MCP 切换端口 {port} 失败:{ex.Message};恢复旧端口 {oldPort} 失败:{restoreEx.Message}",
-                        ex);
+                    try
+                    {
+                        var restored = _hostFactory(oldPort);
+                        await restored.StartAsync(ct);
+                        _host = restored;
+                        _currentPort = oldPort;
+                    }
+                    catch (Exception restoreEx)
+                    {
+                        _logger?.Warn(
+                            $"MCP 切换端口失败且恢复旧端口({oldPort})也失败:{restoreEx.Message}");
+                        // 🔴 I-3:恢复也失败 ⇒ 进程里一个 host 都不剩 ⇒
+                        //    _host 保持 null、_currentPort 归 0,让 IsRunning 与事实一致
+                        //    (调用方据此把开关也回滚掉)。
+                        _host = null;
+                        _currentPort = 0;
+                        throw new InvalidOperationException(
+                            $"MCP 切换端口 {port} 失败:{ex.Message};恢复旧端口 {oldPort} 失败:{restoreEx.Message}",
+                            ex);
+                    }
                 }
                 throw;
             }
@@ -203,6 +238,9 @@ public sealed class McpServerControlAdapter : IMcpServerControl, IAsyncDisposabl
     {
         var host = _host;
         _host = null;
+        // 🔴 I-3:_host 没了 ⇒ 端口上也没有服务了 ⇒ _currentPort 必须一起归 0,
+        //    否则 IsRunning=false 而 _currentPort 还指着新端口 ⇒ 状态自相矛盾。
+        _currentPort = 0;
         if (host is null) return;
         try
         {

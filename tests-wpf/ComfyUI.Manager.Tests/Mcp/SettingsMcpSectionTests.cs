@@ -455,6 +455,152 @@ public sealed class SettingsMcpSectionTests
     }
 
     // ============================================================
+    // 15. I-1 回归:窄落盘 —— 勾 MCP 不能把别的设置页的脏字段一起写进磁盘
+    // ============================================================
+
+    [Fact]
+    public async Task McpPersist_DoesNotWriteOtherDirtyFields()
+    {
+        var infPath = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(), $"mcp-narrow-{Guid.NewGuid():N}.inf");
+        try
+        {
+            // 🔴 用**真实**仓库(临时 .inf)—— 只有真实落盘才能验出「有没有连坐写盘」
+            var realRepo = new SettingsRepository(infPath);
+            realRepo.Save(new Settings
+            {
+                MaxConcurrentDownloads = 2,
+                McpEnabled = false,
+                McpPort = 17890,
+                McpToken = "",
+            });
+
+            var settings = realRepo.Load();
+            var vm = new SettingsViewModel(
+                realRepo,
+                HttpProxyConfig.Disabled,
+                new FakeValidator(),
+                settings,
+                mcpControl: new FakeMcpServerControl());
+
+            // 用户在别的字段改了值(还没点「保存」⇒ 磁盘上此刻应该还是 2)
+            settings.MaxConcurrentDownloads = 3;
+
+            // 勾选 MCP ⇒ 立即落盘
+            vm.McpEnabled = true;
+            await vm.PendingMcpOperation;
+
+            var onDisk = realRepo.Load();
+            // 🔴 别的脏字段一个字都不能被带进磁盘(I-1)
+            Assert.Equal(2, onDisk.MaxConcurrentDownloads);
+            // MCP 三字段必须真的落盘了
+            Assert.True(onDisk.McpEnabled);
+            Assert.Equal(17890, onDisk.McpPort);
+            Assert.False(string.IsNullOrWhiteSpace(onDisk.McpToken));
+        }
+        finally
+        {
+            if (System.IO.File.Exists(infPath)) System.IO.File.Delete(infPath);
+        }
+    }
+
+    // ============================================================
+    // 16. I-1 变体:窄落盘失败(内存 true / 磁盘 false)时,
+    //     「放弃修改」不能把 MCP 三字段悄悄改回去
+    // ============================================================
+
+    [Fact]
+    public void Discard_DoesNotRollBackMcpFields()
+    {
+        var control = new FakeMcpServerControl();
+        var (vm, repo, settings) = MakeVm(mcpControl: control);
+
+        // 写盘失败 ⇒ 内存 enabled=true,磁盘仍是 false
+        repo.SaveException = new System.IO.IOException("settings.inf 被占用");
+        vm.McpEnabled = true;
+
+        Assert.True(vm.McpEnabled);
+        Assert.True(settings.McpEnabled);
+        Assert.False(repo.LastSavedMcpEnabled);   // 确实没写进磁盘
+
+        // 点「放弃修改」⇒ 其它字段回滚到磁盘值,但 MCP 三字段必须保持内存值
+        vm.DiscardCommand.Execute(null);
+
+        Assert.True(vm.McpEnabled);
+        Assert.True(settings.McpEnabled);
+    }
+
+    // ============================================================
+    // 17. I-2 回归:「启用(还在跑)→ 立刻改端口」两条操作必须串行
+    // ============================================================
+
+    [Fact]
+    public async Task EnableThenPortChange_SerializesOperations()
+    {
+        var gate = new TaskCompletionSource<bool>();
+        var control = new GatedMcpServerControl(gate.Task);
+        var (vm, repo, settings) = MakeVm(mcpControl: control);
+
+        // 启用 —— 启动被闸门卡住(还在飞)
+        vm.McpEnabled = true;
+        // 立刻改端口
+        vm.McpPort = 20003;
+
+        // 🔴 启动没放行之前,换端口**不能**开始(两条操作不能重叠)
+        Assert.True(control.StartInFlight);
+        Assert.Equal(0, control.RestartCount);
+        Assert.False(control.RestartOverlappedStart);
+
+        // 放闸 —— 链尾(PendingMcpOperation 永远指向链尾)全部跑完
+        gate.SetResult(true);
+        await vm.PendingMcpOperation;
+
+        Assert.False(control.RestartOverlappedStart);
+        Assert.Equal(1, control.RestartCount);
+        Assert.Equal(20003, control.LastRestartPort);
+        Assert.True(vm.McpEnabled);
+        Assert.True(settings.McpEnabled);
+        // 磁盘上也必须是一致的
+        Assert.True(repo.LastSavedMcpEnabled);
+        Assert.Equal(20003, repo.LastSavedMcpPort);
+    }
+
+    // ============================================================
+    // 18. I-3 回归:换端口失败 **且** 旧端口恢复也失败 ⇒ 开关必须被置 false
+    // ============================================================
+
+    [Fact]
+    public async Task PortChangeFailureWithRestoreFailure_DisablesMcp()
+    {
+        var control = new FakeMcpServerControl
+        {
+            RestartException = new InvalidOperationException("新端口被占用"),
+            // 旧端口也恢复失败 ⇒ 进程里一个 host 都不剩
+            StopRunningOnRestartFailure = true,
+        };
+        var (vm, repo, settings) = MakeVm(mcpControl: control);
+
+        vm.McpEnabled = true;
+        await vm.PendingMcpOperation;
+        Assert.True(control.IsRunning);
+
+        vm.McpPort = 20004;
+        await vm.PendingMcpOperation;
+
+        // 🔴 服务实际已停 ⇒ 开关必须回滚为 false(否则界面显示「已启用」而端口是空的)
+        Assert.False(vm.McpEnabled);
+        Assert.False(settings.McpEnabled);
+        Assert.False(repo.LastSavedMcpEnabled);
+        // 端口也要回滚到旧端口
+        Assert.Equal(17890, vm.McpPort);
+        // 状态文案必须说清楚「已停止 / 请重新启用」
+        Assert.Contains("已停止", vm.McpStatusText);
+        Assert.Contains("请重新启用", vm.McpStatusText);
+        Assert.Contains("回滚", vm.McpStatusText);
+        Assert.Contains("20004", vm.McpStatusText);
+    }
+
+    // ============================================================
     // 辅助
     // ============================================================
 
@@ -500,6 +646,12 @@ public sealed class SettingsMcpSectionTests
         public Exception? StopException { get; init; }
         public Exception? RestartException { get; init; }
 
+        /// <summary>
+        /// 🔴 I-3 用:换端口失败时**旧端口也恢复失败** ⇒ 进程里一个 host 都不剩
+        /// (IsRunning 变 false)。默认 false = 旧端口恢复成功(服务还在跑)。
+        /// </summary>
+        public bool StopRunningOnRestartFailure { get; init; }
+
         public bool IsRunning { get; private set; }
 
         public string BaseUrl { get; private set; } = "";
@@ -525,7 +677,68 @@ public sealed class SettingsMcpSectionTests
         {
             RestartCount++;
             LastRestartPort = port;
-            if (RestartException is not null) throw RestartException;
+            if (RestartException is not null)
+            {
+                // 恢复旧端口也失败 ⇒ 没有任何 host 在跑 ⇒ IsRunning 必须变 false,
+                // VM 侧靠这个信号把开关也回滚掉(I-3)。
+                if (StopRunningOnRestartFailure) IsRunning = false;
+                throw RestartException;
+            }
+            IsRunning = true;
+            BaseUrl = $"http://127.0.0.1:{port}/mcp";
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
+    /// 🔴 I-2 回归用的「闸门」替身:<see cref="StartAsync"/> 会被 gate 卡住 ⇒
+    /// 用来验证「启用(还在跑)→ 立刻改端口」两条操作**不会重叠**。
+    /// <para><see cref="RestartOverlappedStart"/> 记录「换端口时启动还没结束」——
+    /// 修好串行链之后它必须是 false。</para>
+    /// </summary>
+    private sealed class GatedMcpServerControl : IMcpServerControl
+    {
+        private readonly Task _gate;
+
+        public GatedMcpServerControl(Task gate) => _gate = gate;
+
+        public int StartCount { get; private set; }
+        public int RestartCount { get; private set; }
+        public int LastRestartPort { get; private set; }
+        public bool StartInFlight { get; private set; }
+        public bool RestartOverlappedStart { get; private set; }
+
+        public bool IsRunning { get; private set; }
+
+        public string BaseUrl { get; private set; } = "";
+
+        public async Task StartAsync(CancellationToken ct = default)
+        {
+            StartCount++;
+            StartInFlight = true;
+            try
+            {
+                await _gate;
+            }
+            finally
+            {
+                StartInFlight = false;
+            }
+            IsRunning = true;
+            BaseUrl = "http://127.0.0.1:17890/mcp";
+        }
+
+        public Task StopAsync(CancellationToken ct = default)
+        {
+            IsRunning = false;
+            return Task.CompletedTask;
+        }
+
+        public Task RestartAsync(int port, CancellationToken ct = default)
+        {
+            RestartCount++;
+            LastRestartPort = port;
+            RestartOverlappedStart = StartInFlight;
             IsRunning = true;
             BaseUrl = $"http://127.0.0.1:{port}/mcp";
             return Task.CompletedTask;
@@ -536,17 +749,27 @@ public sealed class SettingsMcpSectionTests
     /// 只记录 <c>Save</c> 的假仓库(<see cref="SettingsRepository.Save"/> 是 virtual ⇒ 可覆写)。
     /// ⚠️ 断言用<b>快照</b>(<c>LastSavedMcpEnabled</c> / <c>LastSavedMcpPort</c>)而不是
     /// 保留 settings 引用 —— 因为 VM 改的是同一个 Settings 实例,留引用会「看着对其实没验到落盘」。
+    ///
+    /// <para>🔴 v1.0.0.x (2026-11-03) T11 fix I-1:新增 <see cref="SaveMcpFields"/> 覆写 ——
+    /// 窄落盘方法必须声明成 <c>virtual</c>,否则这里覆写不掉,VM 会真的去写磁盘,
+    /// 既有用例的 SaveCount / LastSavedMcpEnabled / SaveException 断言会**全部失效**。
+    /// 本覆写与 <see cref="Save"/> 语义保持一致(同样计数、同样记快照、同样抛注入的异常),
+    /// 另加 <see cref="McpFieldSaveCount"/> 专门统计窄落盘次数。</para>
     /// </summary>
     private sealed class FakeSettingsRepository : SettingsRepository
     {
         public int SaveCount { get; private set; }
         public bool LastSavedMcpEnabled { get; private set; }
         public int LastSavedMcpPort { get; private set; }
+        public string LastSavedMcpToken { get; private set; } = "";
+
+        /// <summary>窄落盘(<see cref="SaveMcpFields"/>)被调用的次数。</summary>
+        public int McpFieldSaveCount { get; private set; }
 
         /// <summary>注入的写盘异常(用来验证写盘失败会被显示出来)。</summary>
         public Exception? SaveException { get; set; }
 
-        private Settings _stored = new();
+        private readonly Settings _stored = new();
 
         public FakeSettingsRepository()
             : base(System.IO.Path.Combine(
@@ -562,7 +785,27 @@ public sealed class SettingsMcpSectionTests
             if (SaveException is not null) throw SaveException;
             LastSavedMcpEnabled = s.McpEnabled;
             LastSavedMcpPort = s.McpPort;
-            _stored = s;
+            LastSavedMcpToken = s.McpToken;
+            // 🔴 存**快照**而不是引用 —— 真实仓库的 Load 是从磁盘重新读的,
+            //    若这里存引用,「放弃修改」的 CopyInto 会变成自我拷贝 ⇒ 测不出任何东西。
+            Settings.CopyInto(_stored, s);
+        }
+
+        /// <summary>
+        /// 🔴 窄落盘的 fake 覆写 —— 必须与 <see cref="Save"/> 语义一致:
+        /// 计数、记快照、抛注入的异常(写盘失败对窄路径同样生效)。
+        /// </summary>
+        public override void SaveMcpFields(bool enabled, int port, string token)
+        {
+            SaveCount++;
+            McpFieldSaveCount++;
+            if (SaveException is not null) throw SaveException;
+            LastSavedMcpEnabled = enabled;
+            LastSavedMcpPort = port;
+            LastSavedMcpToken = token;
+            _stored.McpEnabled = enabled;
+            _stored.McpPort = port;
+            _stored.McpToken = token;
         }
     }
 }
