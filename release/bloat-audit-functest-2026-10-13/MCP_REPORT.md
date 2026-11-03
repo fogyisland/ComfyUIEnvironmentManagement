@@ -4,12 +4,23 @@
 **SDK**: .NET SDK `10.0.102`(两侧同一份 —— 见下文「可复现性」)
 **结论一句话**: MCP 让 self-contained publish **净增 25.82 MB**(dll+exe 口径)——
 比 spec §12 风险表里 D5 决策预期的「+10-15MB」**超出约 11 MB**。
-多出来的部分**全部可归因**:ASP.NET Core 共享框架被整体拉进来(20.05 MB),
-而 MCP SDK 闭包(3 个本体 dll + 1 个直接依赖 dll)只有 2.12 MiB。
+多出来的部分**全部可归因**:ASP.NET Core 共享框架被整体拉进来(**23.88 MiB**),
+而 **MCP 的 NuGet 闭包 = 15 个发布文件 / 2,749,464 B = 2.62 MiB**;
+扣除 MCP 覆盖掉的 3 个 .NET 8 运行时文件(−1.06 MiB)后,
+**MCP 的真实净成本 = 1,632,784 B = 1.56 MiB**(含我们自己的 `ComfyUI.Manager.dll` 则为 **1.94 MiB**)。
 
 ⚠️ **单位口径**:本报告全文标注的「MB」一律指 **MiB(2^20 = 1,048,576 B)**,
 例:§1.1 的「164.26 MB」= 172,242,552 B ÷ 2^20。
 本次更正新增/改写的数字**统一写「MiB」**,以免与上述沿用口径混淆。
+
+> ⚠️ **2026-11-03 更正说明(fix round 2)** —— 本报告 fix round 1 的归因口径建立在一条**已被证伪**的前提上:
+> 「`System.Text.Json/10.0.13` 是 ASP.NET Core 共享框架带来的新版」。实测:两侧 ASP.NET Core
+> runtimepack **同为 8.0.23**,且该 runtimepack **根本不提供**那三个文件
+> ⇒ 它们是 **MCP 的 NuGet 包**带来的(详见 §0 更正说明表与 §2.2)。
+> ⇒ 归因链已整条重写:**原写「MCP SDK 闭包 = 4 个 dll / 2.12 MiB」「ASP.NET Core 20.05 MB」,
+> 现更正为「MCP 的 NuGet 闭包 = 15 个文件 / 2.62 MiB」「ASP.NET Core runtimepack = 23.88 MiB」**,
+> 并新增「版本偏斜」小节(§2.2.1)。
+> ⇒ **净增数字不变**(+25.82 MB dll+exe / +25.93 MB 全目录),**D6 决策不重开**。
 
 ---
 
@@ -22,8 +33,14 @@
 | **无 MCP** | `D:/Temp/mcp-baseline-publish`(独立 worktree) | `44df0e94a` | 基点 |
 | **有 MCP** | `D:/ToolDevelop/ComfyUI`(主仓库当前工作树) | `b3ae25c8f` | 实测对象 |
 
-`44df0e94a` 是**第一个 MCP commit `84242e714` 的父**(已用 `git log --oneline -1 84242e714^` 核实)
-⇒ 两端**只差 MCP 这一个变量**,且**只差 1 个 commit**。
+| 项 | 值 |
+|---|---|
+| **基点怎么定的** | `44df0e94a` = **第一个 MCP commit `84242e714` 的父**(已用 `git log --oneline -1 84242e714^` 核实) |
+| **区间长度** | `git log --oneline 44df0e94a..b3ae25c8f` = **37 个 commit**(**36 个 MCP 的 + 1 个非 MCP 的**) |
+| **唯一的非 MCP commit** | `d800a1b6c fix(services): GitRunner stdout 管道死锁 —— 4KB 缓冲写满 ⇒ 双向死等`(`src-wpf/ComfyUI.Manager/Services/GitRunner.cs`,**+18/−2**)⇒ **字节影响可忽略** |
+
+⇒ 除这 **1 个非 MCP 的 commit** 外,两端**没有第二个变量**。
+⚠️ **不是「只差 1 个 commit」** —— 区间里实际有 37 个 commit,只是其中 36 个属于 MCP。
 
 ⚠️ **没有**用 `D:/Temp/baseline-bloat`(那个 worktree 已损坏,190 个文件状态为 `D`,
 含全部 WPF 编译必需的 XAML ⇒ publish 必然失败)。
@@ -97,6 +114,36 @@ cd D:/Temp/mcp-baseline-publish && git status --porcelain
 | 基点 build/publish 退出码 | `0` |
 | 当前侧 build/publish 退出码 | `0` |
 
+### 0.7 🔴 fix round 1 的前提**被证伪**(fix round 2 更正依据)
+
+fix round 1 采用的「4 dll / 2.12 MiB 保守闭包」口径,建立在下面这条**错误前提**上:
+
+> 「`System.Text.Json/10.0.13` 是 ASP.NET Core 共享框架带来的新版」
+
+**实测证伪**:
+
+| 事实 | 证据 |
+|---|---|
+| 两侧 ASP.NET Core runtimepack **同为 8.0.23** | `deps.json` 当前侧 `runtimepack.Microsoft.AspNetCore.App.Runtime.win-x64/8.0.23`;基线侧**没有** runtimepack 项 |
+| ASP.NET Core runtimepack **根本不提供** `System.Text.Json.dll` / `System.Text.Encodings.Web.dll` / `System.Diagnostics.DiagnosticSource.dll` | 实测 `%USERPROFILE%/.nuget/packages/microsoft.aspnetcore.app.runtime.win-x64/8.0.23/runtimes/win-x64/lib/net8.0/` ⇒ 三者 **MISSING** |
+| 这三个文件当前侧是 **NuGet package 10.0.13**,不是框架程序集 | `deps.json` `libraries` 里三者 `type=package`;磁盘 ProductVersion `10.0.13+4099f839…`(基线 `8.0.23+c96cd11c…`) |
+| 引入链**完全在 MCP 之下** | `ModelContextProtocol.Core/2.3.0 → Microsoft.Extensions.AI.Abstractions/10.11.0 → System.Text.Json/10.0.13 → System.Text.Encodings.Web/10.0.13`;`ModelContextProtocol.Core → Microsoft.Extensions.Logging.Abstractions/10.0.13 → System.Diagnostics.DiagnosticSource/10.0.13` |
+
+⇒ 「ASP.NET Core 共享框架带来 10.x 版 System.Text.Json」**不成立**。
+⇒ 连带:fix round 1 把 `System.IO.Pipelines` / `System.Net.ServerSentEvents` 排除出 MCP 闭包的理由
+(「与 ASP.NET Core 重复计算」)**同样不成立** —— 它们 100% 属 MCP。
+
+### 0.8 🔴 两侧构建环境**不等价**
+
+- **基线侧**:`D:/Temp/mcp-baseline-publish` 是一个**干净 worktree**
+  (`git status --porcelain` 为空,见 §0.5)⇒ 产物里只有该 commit 声明的内容。
+- **当前侧**:`D:/ToolDevelop/ComfyUI` 是**脏的主工作树**(publish 时工作区里存在大量未跟踪/未提交文件)
+  ⇒ 产物里会带进工作区文件。已实测确认的一处:全目录口径比 dll+exe 口径多出的 4 个文件里,
+  `assets/wechatgroup.png`(4,739 B)**就是工作区未跟踪文件**,与 MCP 无关。
+
+⇒ ⚠️ 因此全目录口径的「+143」里混着 **1 个与 MCP 无关的文件**(见 §1.2 的拆分)。
+⇒ 这 4,739 B 已在 §1.2 的全目录桥接里**单列**,**不计入 MCP 归因**。
+
 ---
 
 ## 1. 体积数字
@@ -109,16 +156,42 @@ cd D:/Temp/mcp-baseline-publish && git status --porcelain
 | 有 MCP(`b3ae25c8f`) | 610 | 199,321,488 B = **190.09 MB** | `D:/temp/mcp-current-out` |
 | **总差值** | **+142** | **+27,078,936 B = +25.82 MB** | — |
 
+⇒ **桥接(dll+exe 口径)——「新增」怎么变成「净增」**:
+```
+新增 142 个文件                        +27,793,696 B
+3 个被 MCP 覆盖的 .NET 8 运行时文件        − 1,116,680 B
+我们自己的 ComfyUI.Manager.dll            +   401,920 B
+                                          ─────────────
+= 净增                                    +27,078,936 B = 25.82 MiB
+```
+(两行减项/加项的逐项依据见 §2.1 与 §2.2;版本偏斜的 −500,552 B 已包含在第一行里,
+**不重复计入** —— 见 §2.2.1。)
+
 ### 1.2 辅口径 —— 整个输出目录(所有文件)
 
 | 侧 | 文件数 | 总大小 |
 |---|---|---|
 | 无 MCP | 480 | 177,289,689 B = 169.08 MB |
 | 有 MCP | 623 | 204,479,954 B = 195.01 MB |
-| **差值** | **+143** | **+27,190,265 B = +25.93 MB** |
+| **差值** | **+142(MCP 可归因)+ 1(工作区未跟踪文件)** | **+27,190,265 B = +25.93 MB** |
 
-⇒ 两个口径一致(25.82 / 25.93 MB)⇒ 差值**不是**由某几个异常大文件造成的,
-是**均匀铺开**的 142 个新文件。
+⇒ 「+143」里的 **+1** 是工作区未跟踪文件 `assets/wechatgroup.png`(4,739 B),
+**与 MCP 无关**(见 §0.8)⇒ **MCP 可归因的新增文件是 142 个**。
+
+⇒ **桥接(全目录口径)—— dll+exe 之外多出的 4 个文件**:
+```
+dll+exe 净增                          +27,078,936 B
+ComfyUI.Manager.pdb                   +    72,764 B
+ComfyUI.Manager.deps.json             +    33,733 B
+ComfyUI.Manager.runtimeconfig.json    +        93 B
+assets/wechatgroup.png                +     4,739 B   ← 工作区未跟踪文件,非 MCP
+                                      ─────────────
+= 净增                                  +27,190,265 B = 25.93 MiB
+```
+
+⇒ 两个口径**几乎一致**(25.82 MiB dll+exe / 25.93 MiB 全目录),
+差值只来自上面这 4 个非 dll/exe 文件 ⇒ 说明差值**不是**由某几个异常大文件造成的,
+而是**均匀铺开**的 142 个新文件。
 
 ### 1.3 与 D5 决策预期的对照
 
@@ -135,46 +208,66 @@ cd D:/Temp/mcp-baseline-publish && git status --porcelain
 ## 2. 多出来的部分是什么 —— 逐个新增 dll 的清单
 
 **这是本报告最有说服力的部分**:142 个新增文件,**每一个**都能归因到
-ASP.NET Core / Kestrel / ModelContextProtocol —— **没有第二个变量**。
+ASP.NET Core runtimepack 或 MCP 的 NuGet 包 —— 除 **1 个非 MCP 的 commit**
+(`d800a1b6c` GitRunner stdout 管道死锁,`Services/GitRunner.cs` +18/−2,字节影响可忽略)外,
+**没有第二个变量**。
 
-### 2.1 按来源归类
+### 2.1 按来源归类(两分区,互不重叠)
 
-| 来源 | 文件数 | 总大小 | 说明 |
+142 个新增文件按**字节归属**分成两个互不重叠的区:
+
+| 归属 | 文件数 | 字节 | MiB |
 |---|---|---|---|
-| `Microsoft.AspNetCore.*` | **86** | 21,028,504 B = **20.05 MB** | ASP.NET Core 共享框架主体(★ 大头) |
-| `Microsoft.Extensions.*`(**不含** `Microsoft.Extensions.AI.Abstractions.dll`,见下行) | 46 | 3,504,968 B = 3.34 MiB | 共享框架的 DI / Configuration / Logging / Hosting 等 |
-| **`ModelContextProtocol*`** | **3** | **1,541,632 B = 1.47 MiB** | ★ **MCP SDK 本体**(`Core` 1.24 MiB + `AspNetCore` 145 KB + 门面 89 KB) |
-| **`Microsoft.Extensions.AI.Abstractions.dll`** | **1** | **681,272 B = 0.65 MiB** | ★ **MCP SDK 闭包成员** —— `ModelContextProtocol.Core` 的**直接依赖**(`deps.json` 实测),且**基线侧不存在** ⇒ 属 MCP 引入 |
-| `aspnetcorev2_inprocess.dll` | 1 | 383,512 B = 0.37 MB | ASP.NET Core 进程内运行时 native |
-| `Microsoft.Net.Http.Headers.dll` | 1 | 223,536 B = 0.21 MB | 共享框架依赖 |
-| `System.Threading.RateLimiting.dll` | 1 | 166,200 B = 0.16 MB | 共享框架依赖 |
-| `Microsoft.JSInterop.dll` | 1 | 145,680 B = 0.14 MB | 共享框架依赖 |
-| `System.IO.Pipelines.dll` | 1 | 77,136 B = 0.07 MB | MCP Core 的直接依赖 |
-| `System.Net.ServerSentEvents.dll` | 1 | 41,256 B = 0.04 MB | MCP Core 的直接依赖 |
-| **合计** | **142** | **≈ 26.51 MB** | |
+| **ASP.NET Core runtimepack**(8.0.23) | **127** | **25,044,232** | **23.88** |
+| **MCP 的 NuGet 包**(18 个包) | **15** | **2,749,464** | **2.62** |
+| **合计** | **142** | **27,793,696** | **26.51** |
 
-⇒ ★ **MCP SDK 闭包 = `ModelContextProtocol*` 3 个 + `Microsoft.Extensions.AI.Abstractions.dll` 1 个
-= 4 个 dll / 2,222,904 B = 2.12 MiB** —— 这才是「MCP 代码」的真实成本。
+⚠️ 这两个区**互不重叠**,加总恰为 **142 个文件 / 27,793,696 B**
+(与 §1.1 桥接里的「新增 142 文件」完全对上)。
 
-⚠️ **闭包边界**:`Microsoft.Extensions.AI.Abstractions.dll` 计入闭包的依据是
-`ModelContextProtocol.Core` 的 `deps.json` 依赖声明 + **基线侧不存在该文件**
-⇒ 它是 MCP **带进来**的,不是 ASP.NET Core 共享框架自带的。
-表末另有 `System.IO.Pipelines.dll`(77,136 B)与 `System.Net.ServerSentEvents.dll`(41,256 B)
-同样标为「MCP Core 的直接依赖」,二者**单列、不计入**上面的闭包。
+**MCP 那 15 个文件(逐个)**:
 
-🔴 **为什么这两个不计入闭包**(归因必须唯一,否则会重复计算):
-`deps.json` 实测显示,`System.IO.Pipelines` **同时**被 `System.Text.Json/10.0.13` 依赖 ——
-而 `System.Text.Json` 是 **ASP.NET Core 共享框架带来的新版**(它替换了 .NET 8 自带版,
-见 §2.2 的「反向差值」表)。
-⇒ 这两个 dll 是 **MCP 与 ASP.NET Core 共用**的 ⇒ 归给任一方都会与另一方的分区**重复**
-⇒ ⇒ 故**单列**,既不计入「MCP 闭包」,也不计入「ASP.NET Core 传递依赖」的分组行。
-⇒ 📌 **口径结论**:「MCP SDK 闭包 = 4 个 dll / 2.12 MiB」是**保守口径**
-　　(即**只算 MCP 独占引入**的部分)⇒ 若按「MCP 的所有直接依赖」算则是 6 个 / 2.23 MiB,
-　　但那会把共用项算两遍 ⇒ **本报告统一用 4 个的保守口径**。
+| 文件 | 字节 | 来源包 |
+|---|---|---|
+| `ModelContextProtocol.Core.dll` | 1,302,016 | `ModelContextProtocol.Core/2.3.0` |
+| `Microsoft.Extensions.AI.Abstractions.dll` | 681,272 | `Microsoft.Extensions.AI.Abstractions/10.11.0` |
+| `ModelContextProtocol.AspNetCore.dll` | 148,480 | `ModelContextProtocol.AspNetCore/2.3.0` |
+| `ModelContextProtocol.dll` | 91,136 | `ModelContextProtocol/2.3.0` |
+| `System.IO.Pipelines.dll` | 77,136 | `System.IO.Pipelines/10.0.13` |
+| `Microsoft.Extensions.DependencyInjection.Abstractions.dll` | 64,808 | `Microsoft.Extensions.DependencyInjection.Abstractions/10.0.13` |
+| `Microsoft.Extensions.Logging.Abstractions.dll` | 65,832 | `Microsoft.Extensions.Logging.Abstractions/10.0.13` |
+| `Microsoft.Extensions.Options.dll` | 64,296 | `Microsoft.Extensions.Options/10.0.13` |
+| `Microsoft.Extensions.Hosting.Abstractions.dll` | 53,032 | `Microsoft.Extensions.Hosting.Abstractions/10.0.13` |
+| `Microsoft.Extensions.Primitives.dll` | 43,816 | `Microsoft.Extensions.Primitives/10.0.13` |
+| `System.Net.ServerSentEvents.dll` | 41,256 | `System.Net.ServerSentEvents/10.0.13` |
+| `Microsoft.Extensions.Caching.Abstractions.dll` | 36,648 | `Microsoft.Extensions.Caching.Abstractions/10.0.13` |
+| `Microsoft.Extensions.Diagnostics.Abstractions.dll` | 29,992 | `Microsoft.Extensions.Diagnostics.Abstractions/10.0.13` |
+| `Microsoft.Extensions.Configuration.Abstractions.dll` | 27,432 | `Microsoft.Extensions.Configuration.Abstractions/10.0.13` |
+| `Microsoft.Extensions.FileProviders.Abstractions.dll` | 22,312 | `Microsoft.Extensions.FileProviders.Abstractions/10.0.13` |
+| **合计** | **2,749,464** | |
+
+⇒ ★ **MCP 的 NuGet 闭包 = 上表 15 个文件 / 2,749,464 B = 2.62 MiB**。
+
+🔴 **闭包边界的更正(fix round 2)**:fix round 1 曾把闭包写成「4 个 dll / 2.12 MiB」,
+并把 `System.IO.Pipelines.dll` 与 `System.Net.ServerSentEvents.dll` **排除**在闭包之外,
+理由是「与 ASP.NET Core 重复计算」。**该理由已被证伪**(见 §0.7):
+那三个 10.0.13 版本的文件**不是** ASP.NET Core 共享框架带来的
+(两侧 runtimepack 同为 8.0.23,压根不提供它们),而是 MCP 的 NuGet 依赖链带进来的。
+⇒ `System.IO.Pipelines` / `System.Net.ServerSentEvents` **100% 属 MCP**(基线侧不存在)
+⇒ 现在**计入**闭包 ⇒ 闭包由「4 个 / 2.12 MiB」变为 **15 个 / 2.62 MiB**。
+
+⇒ ★ **MCP 真实净成本(不含我们自己的 dll)**:
+```
+MCP 的 NuGet 闭包                    +2,749,464 B
+MCP 覆盖掉的 .NET 8 运行时三件套      − 1,116,680 B
+                                      ─────────────
+= MCP 真实净成本                      +1,632,784 B = 1.56 MiB
+```
+⇒ ★ **含我们自己的 `ComfyUI.Manager.dll`(+401,920 B)**:2,034,704 B = **1.94 MiB**。
 
 ⇒ 🔴 **归因结论**:
-- **MCP SDK 闭包只有 2.12 MiB**(4 个 dll)—— 这才是「MCP 代码」的真实成本。
-- **其余约 24 MB 全部是 ASP.NET Core 共享框架**(`FrameworkReference Microsoft.AspNetCore.App` 引入),
+- **除 MCP 的 15 个包文件(2.62 MiB)与 MCP 覆盖掉的 3 个 .NET 8 运行时文件(−1.06 MiB)外,
+  其余 23.88 MiB 是 ASP.NET Core 共享框架**(`FrameworkReference Microsoft.AspNetCore.App` 引入),
   因为 Streamable HTTP transport 跑在 Kestrel 上,必须带 ASP.NET Core。
 - ⇒ **D5 决策的 +10-15MB 预期,低估了 ASP.NET Core 共享框架的完整成本**
   —— 那 10-15MB 大概只估了 `Microsoft.AspNetCore.App` 里「用到的那几个 dll」,
@@ -182,24 +275,62 @@ ASP.NET Core / Kestrel / ModelContextProtocol —— **没有第二个变量**�
   SignalR / Identity / Authentication / RateLimiting / StaticFiles …),
   包括本项目**根本不碰**的 MVC、Razor、Blazor Components。
 
-### 2.2 一个反向的差值(不归因于 MCP 代码)
+### 2.2 一个反向的差值(净变化 **−714,760 B** 归 MCP)
 
 有 4 个文件**两侧都有但大小变了**:
 
 | 文件 | 基点 | 当前 | 差值 | 归因 |
 |---|---|---|---|---|
 | `ComfyUI.Manager.dll` | 2,056,704 B | 2,458,624 B | **+401,920 B (+392 KB)** | ★ **MCP 自己的代码**(33 个 tool + 错误契约 + DI 接线 + Settings UI) |
-| `System.Text.Json.dll` | 1,501,456 B | 676,648 B | **−824,808 B (−805 KB)** | ASP.NET Core 共享框架自带**新版**(10.x)替换了 .NET 8 自带版 |
-| `System.Diagnostics.DiagnosticSource.dll` | 416,056 B | 191,784 B | −224,272 B (−219 KB) | 同上 |
-| `System.Text.Encodings.Web.dll` | 133,432 B | 65,832 B | −67,600 B (−66 KB) | 同上 |
+| `System.Text.Json.dll` | 1,501,456 B | 676,648 B | **−824,808 B (−805 KB)** | ★ **MCP 的 NuGet 依赖链**(`System.Text.Json/10.0.13` 包)替换了 .NET 8 自带版 |
+| `System.Diagnostics.DiagnosticSource.dll` | 416,056 B | 191,784 B | −224,272 B (−219 KB) | 同上(`Microsoft.Extensions.Logging.Abstractions/10.0.13 → System.Diagnostics.DiagnosticSource/10.0.13`) |
+| `System.Text.Encodings.Web.dll` | 133,432 B | 65,832 B | −67,600 B (−66 KB) | 同上(`System.Text.Json/10.0.13 → System.Text.Encodings.Web/10.0.13`) |
 | **净变化** | | | **−714,760 B (−698 KB)** | |
 
-⇒ ⇒ 这 3 个**缩小**的文件是 ASP.NET Core 共享框架带来的**版本替换**
-(共享框架里的 10.x 版本比 .NET 8 self-contained 自带的 8.x 版本小)。
-⇒ 🔴 **已明确指出**:这 3 个文件的变化**归因于 ASP.NET Core,不是 MCP 代码**,
-但它们是**负贡献**(让总差值变小),不会污染「MCP 净增」的结论。
+🔴 **归因更正(fix round 2)**:fix round 1 把这三行写成「**归因于 ASP.NET Core,不是 MCP 代码**」,
+理由是「ASP.NET Core 共享框架自带新版(10.x)替换了 .NET 8 自带版」。
+**该理由已被证伪**(见 §0.7):两侧 ASP.NET Core runtimepack **同为 8.0.23**,且该 runtimepack
+**根本不提供** `System.Text.Json.dll` / `System.Text.Encodings.Web.dll` /
+`System.Diagnostics.DiagnosticSource.dll`(`deps.json` 里三者 `type=package`,
+磁盘 ProductVersion `10.0.13+4099f839…`,基线为 `8.0.23+c96cd11c…`)。
+⇒ 真正引入它们的是 **MCP 的 NuGet 依赖链**:
+```
+ModelContextProtocol.Core/2.3.0 → Microsoft.Extensions.AI.Abstractions/10.11.0
+                                  → System.Text.Json/10.0.13 → System.Text.Encodings.Web/10.0.13
+ModelContextProtocol.Core/2.3.0 → Microsoft.Extensions.Logging.Abstractions/10.0.13
+                                  → System.Diagnostics.DiagnosticSource/10.0.13
+```
+⇒ ⇒ **这 −714,760 B 的净变化归 MCP**。它是**负贡献**(让总差值变小),
+不会污染「MCP 净增 25.82 MiB」的结论。
+
+### 2.2.1 🔴 版本偏斜(ASP.NET Core 8.0.23 + `Microsoft.Extensions.*` 10.0.13)
+
+发布产物实际是 **ASP.NET Core 8.0.23 runtimepack + `Microsoft.Extensions.*` 10.0.13 包 +
+`System.Text.Json` 10.0.13 包** 的**版本偏斜**组合。
+有 **10 个同名程序集**同时存在于 runtimepack 与 MCP 的 NuGet 包里,发布时**包版本胜出**,
+runtimepack 的副本**从未被发布**:
+
+| 文件 | runtimepack 8.0.23 | MCP 包 10.0.13 | 差 |
+|---|---|---|---|
+| `System.IO.Pipelines.dll` | 194,872 | 77,136 | −117,736 |
+| `Microsoft.Extensions.Logging.Abstractions.dll` | 149,768 | 65,832 | −83,936 |
+| `Microsoft.Extensions.DependencyInjection.Abstractions.dll` | 141,616 | 64,808 | −76,808 |
+| `Microsoft.Extensions.Options.dll` | 141,616 | 64,296 | −77,320 |
+| `Microsoft.Extensions.Primitives.dll` | 84,232 | 43,816 | −40,416 |
+| `Microsoft.Extensions.Hosting.Abstractions.dll` | 80,184 | 53,032 | −27,152 |
+| `Microsoft.Extensions.Caching.Abstractions.dll` | 59,656 | 36,648 | −23,008 |
+| `Microsoft.Extensions.Configuration.Abstractions.dll` | 47,368 | 27,432 | −19,936 |
+| `Microsoft.Extensions.Diagnostics.Abstractions.dll` | 47,368 | 29,992 | −17,376 |
+| `Microsoft.Extensions.FileProviders.Abstractions.dll` | 39,176 | 22,312 | −16,864 |
+| **合计** | **985,856** | **485,304** | **−500,552** |
+
+⚠️ **这 −500,552 B 已经包含在** §2.1 的「MCP NuGet 包 2,749,464 B」与
+「MCP 覆盖 .NET 8 运行时三件套 −1,116,680 B」里 ⇒ **不要重复计入净额合计**,
+此处**只作版本偏斜的工程说明**。
 
 ### 2.3 完整新增文件清单(142 个,逐个文件名 + 大小)
+
+⇒ 其中 **15 个属 MCP 的 NuGet 包**(逐个清单见 §2.1),其余 **127 个属 ASP.NET Core runtimepack**。
 
 | 文件 | 大小(B) | 大小(KB) |
 |---|---|---|
@@ -368,7 +499,7 @@ ASP.NET Core / Kestrel / ModelContextProtocol —— **没有第二个变量**�
 ⇒ 🔴 **可裁剪空间(仅作记录,本 task 未实施)**:
 Kestrel 只用 `ListenLocalhost` ⇒ socket 传输是唯一必需的;
 `Quic` / `NamedPipes` / `HttpSys` / `IIS` / `IISIntegration` 五个传输实现
-(≈ **1,757,648 B ≈ 1.68 MB**)在本项目里**永远不会被加载**。
+(≈ **1,752,448 B ≈ 1.67 MiB**)在本项目里**永远不会被加载**。
 ASP.NET Core 侧同理 —— MVC / Razor / Blazor Components / SignalR / Identity
 (单 `Microsoft.AspNetCore.Mvc.Core.dll` 就 1.96 MB)全都不需要。
 ⚠️ 这些**不能**靠 `<PublishTrimmed>` 简单解决(WPF + 反射 + DI 的 trim 风险很高),
@@ -426,18 +557,20 @@ spec §12 风险表原文:
 
 | 选项 | 收益 | 代价 / 风险 |
 |---|---|---|
-| **A. 接受 25.82 MB** | 零改动,官方 SDK + Streamable HTTP 一步到位 | 安装包 +25.82 MB(相对 169 MB 基线 = **+15.3%**) |
+| **A. 接受 25.82 MB**(dll+exe 口径;全目录口径 25.93 MB) | 零改动,官方 SDK + Streamable HTTP 一步到位 | 安装包 +25.82 MB(相对 169 MB 基线 = **+15.3%**) |
 | **B. 降级 / 瘦身** | 可能省下 ~5-8 MB | ① `PublishTrimmed` 对 WPF + 反射 + DI 风险高(需实测);② 换掉 ASP.NET Core ⇒ 放弃官方 Streamable HTTP transport,自己实现 HTTP 层 —— **代价远大于收益** |
 
 ### 📌 给协调者 / 用户的建议
 
 **建议 A(接受)**。理由:
 
-1. **MCP SDK 闭包只有 2.12 MiB**(4 个 dll,见 §2.1)—— 真正的「MCP 成本」就是这个数。
-2. 多出的 24 MB 是 **ASP.NET Core 共享框架的完整拷贝**,而不是 MCP 造成的
+1. **MCP 的真实净成本只有 1.56 MiB**(MCP 的 NuGet 闭包 15 个文件 / 2.62 MiB,
+   扣除它覆盖掉的 3 个 .NET 8 运行时文件 −1.06 MiB;含我们自己的 dll 为 **1.94 MiB** —— 见 §2.1)
+   —— 真正的「MCP 成本」就是这个数。
+2. 多出的 **23.88 MiB** 是 **ASP.NET Core 共享框架的完整拷贝**,而不是 MCP 造成的
    ⇒ 即便将来去掉 MCP、只要还用 ASP.NET Core,这些 dll 也得在。
 3. 相对整个安装包(`release/staging/ComfyUIManagement/` = **331.73 MB**),
-   +25.82 MB 占 **7.8%** —— 不是灾难性体积。
+   +25.93 MB 占 **7.8%** —— 不是灾难性体积。
 4. 瘦身路线的**风险收益比很差**:要省的那几 MB 分散在十几个「其实不加载但没法安全裁」的 dll 里
    ⇒ 要么 trim 出兼容性问题,要么自研 HTTP 层。
 
@@ -450,16 +583,16 @@ spec §12 风险表原文:
 
 | 项 | 值 |
 |---|---|
-| **决定** | **接受 +25.93 MB** |
-| **占 staging(331.73 MB)比例** | **+7.8%** |
-| **MCP 自身成本** | **2.12 MiB**(4 个 dll,保守口径,见 §2.1) |
-| **余下约 24 MB** | ASP.NET Core 共享框架整包 —— 由 `FrameworkReference Microsoft.AspNetCore.App` 引入 |
+| **决定** | **接受 +25.93 MB**(全目录口径;**dll+exe 口径为 +25.82 MB**) |
+| **占 staging(331.73 MB)比例** | **+7.8%**(= 25.93 / 331.73;dll+exe 口径 25.82 / 331.73 同样是 **7.8%**) |
+| **MCP 自身成本** | **1.56 MiB**(MCP 的 NuGet 闭包 15 个文件 / 2.62 MiB − 覆盖 .NET 8 运行时三件套 1.06 MiB;含我们自己的 dll 为 **1.94 MiB**) —— 见 §2.1 |
+| **其余 23.88 MiB** | ASP.NET Core 共享框架整包 —— 由 `FrameworkReference Microsoft.AspNetCore.App` 引入 |
 | **风险** | **0**(零代码改动) |
 
 ⇒ 📌 **作为已知取舍记录在案**:后续版本若要减小体积,入口是
 　　① 换 `self-contained=false`(需预装 .NET 8 Desktop Runtime,改变部署形态);
 　　② 换掉 ASP.NET Core ⇒ 放弃官方 Streamable HTTP transport,自研 HTTP 层
-　　　(⇒ MCP 自身反而只需 2.12 MiB)。
+　　　(⇒ MCP 自身反而只需 1.56 MiB)。
 ⇒ ⚠️ 本次**不做**上述任何一项。
 
 
