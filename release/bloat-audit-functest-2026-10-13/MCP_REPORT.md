@@ -162,6 +162,16 @@ ASP.NET Core / Kestrel / ModelContextProtocol —— **没有第二个变量**�
 表末另有 `System.IO.Pipelines.dll`(77,136 B)与 `System.Net.ServerSentEvents.dll`(41,256 B)
 同样标为「MCP Core 的直接依赖」,二者**单列、不计入**上面的闭包。
 
+🔴 **为什么这两个不计入闭包**(归因必须唯一,否则会重复计算):
+`deps.json` 实测显示,`System.IO.Pipelines` **同时**被 `System.Text.Json/10.0.13` 依赖 ——
+而 `System.Text.Json` 是 **ASP.NET Core 共享框架带来的新版**(它替换了 .NET 8 自带版,
+见 §2.2 的「反向差值」表)。
+⇒ 这两个 dll 是 **MCP 与 ASP.NET Core 共用**的 ⇒ 归给任一方都会与另一方的分区**重复**
+⇒ ⇒ 故**单列**,既不计入「MCP 闭包」,也不计入「ASP.NET Core 传递依赖」的分组行。
+⇒ 📌 **口径结论**:「MCP SDK 闭包 = 4 个 dll / 2.12 MiB」是**保守口径**
+　　(即**只算 MCP 独占引入**的部分)⇒ 若按「MCP 的所有直接依赖」算则是 6 个 / 2.23 MiB,
+　　但那会把共用项算两遍 ⇒ **本报告统一用 4 个的保守口径**。
+
 ⇒ 🔴 **归因结论**:
 - **MCP SDK 闭包只有 2.12 MiB**(4 个 dll)—— 这才是「MCP 代码」的真实成本。
 - **其余约 24 MB 全部是 ASP.NET Core 共享框架**(`FrameworkReference Microsoft.AspNetCore.App` 引入),
@@ -433,6 +443,25 @@ spec §12 风险表原文:
 
 ⚠️ **但这是用户的决策范畴**(D5 决策是用户 2026-11-01 拍的,预期值已过时),
 本报告只负责把数字摆出来。
+
+### ✅ 决策结果(2026-11-03,用户已拍板)
+
+⇒ **用户选择「A. 接受现状」** —— 不动 `csproj`、不做 `PublishTrimmed`、不改部署形态。
+
+| 项 | 值 |
+|---|---|
+| **决定** | **接受 +25.93 MB** |
+| **占 staging(331.73 MB)比例** | **+7.8%** |
+| **MCP 自身成本** | **2.12 MiB**(4 个 dll,保守口径,见 §2.1) |
+| **余下约 24 MB** | ASP.NET Core 共享框架整包 —— 由 `FrameworkReference Microsoft.AspNetCore.App` 引入 |
+| **风险** | **0**(零代码改动) |
+
+⇒ 📌 **作为已知取舍记录在案**:后续版本若要减小体积,入口是
+　　① 换 `self-contained=false`(需预装 .NET 8 Desktop Runtime,改变部署形态);
+　　② 换掉 ASP.NET Core ⇒ 放弃官方 Streamable HTTP transport,自研 HTTP 层
+　　　(⇒ MCP 自身反而只需 2.12 MiB)。
+⇒ ⚠️ 本次**不做**上述任何一项。
+
 
 ---
 
