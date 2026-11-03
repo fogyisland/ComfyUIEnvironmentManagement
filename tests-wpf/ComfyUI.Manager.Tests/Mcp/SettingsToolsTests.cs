@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -35,7 +36,14 @@ public sealed class SettingsToolsTests
 {
     // —— 替身 ————————————————————————————————————————————————————
 
-    /// <summary>设置仓库替身 —— 记录 <c>Save</c> 收到的对象与次数。</summary>
+    /// <summary>
+    /// 设置仓库替身 —— 记录<b>窄落盘</b>(<c>SaveFields</c>)收到的键值对与次数。
+    ///
+    /// <para>🔴 v1.0.0.x (2026-11-03)最终评审 I-1:<c>settings_set</c> 已从整对象
+    /// <c>Save(settings)</c> 改成窄写 <c>SaveFields(updates)</c> ⇒ 替身覆写点跟着改。
+    /// <b>为什么必须窄写</b>:整对象 Save 会把用户在 Settings 页还没保存的改动
+    /// 一起写进磁盘 ⇒ 随后点「放弃修改」(从磁盘读回)撤不回来 ⇒ 用户意图静默落空。</para>
+    /// </summary>
     private sealed class FakeSettingsRepository : SettingsRepository
     {
         public FakeSettingsRepository(Settings backing)
@@ -49,14 +57,27 @@ public sealed class SettingsToolsTests
 
         public int SaveCount { get; private set; }
 
-        public Settings? SavedInstance { get; private set; }
+        /// <summary>🔴 窄写收到的键值对(最后一次)。**只有本次改动的键**。</summary>
+        public IReadOnlyDictionary<string, string>? SavedFields { get; private set; }
+
+        /// <summary>
+        /// 🔴 是否有人调用过整对象 <see cref="Save"/> —— 修好后应当**永远为 false**。
+        /// 这是 I-1 的直接回归网:整对象 Save 就是「顺带落盘用户未保存改动」的那条路。
+        /// </summary>
+        public bool WholeObjectSaveCalled { get; private set; }
 
         public override Settings Load() => Backing;
 
         public override void Save(Settings s)
         {
             SaveCount++;
-            SavedInstance = s;
+            WholeObjectSaveCalled = true;
+        }
+
+        public override void SaveFields(IReadOnlyDictionary<string, string> updates)
+        {
+            SaveCount++;
+            SavedFields = updates;
         }
     }
 
@@ -406,9 +427,13 @@ public sealed class SettingsToolsTests
         // 内存态改了。
         Assert.Equal("dark", app.ThemeMode);
 
-        // 落盘了,而且落盘的是 **app 那一份实例**(协调者裁决 3)。
+        // 落盘了 —— 而且是**窄写**(只写本次改动的键)。
+        // 🔴 v1.0.0.x (2026-11-03)最终评审 I-1:整对象 Save 会把用户在 Settings 页
+        // 还没保存的其它字段一起写进磁盘 ⇒「放弃修改」撤不回来 ⇒ 必须窄写。
         Assert.Equal(1, repo.SaveCount);
-        Assert.Same(app, repo.SavedInstance);
+        Assert.False(repo.WholeObjectSaveCalled);
+        Assert.NotNull(repo.SavedFields);
+        Assert.Equal("dark", repo.SavedFields!["theme_mode"]);
 
         // 返回的快照也反映新值。
         var snapshot = Req(doc.RootElement, "settings", json);
@@ -585,8 +610,8 @@ public sealed class SettingsToolsTests
         Assert.True(Req(doc.RootElement, "success", json).GetBoolean());
 
         Assert.Equal("system", app.ThemeMode);
-        Assert.NotNull(repo.SavedInstance);
-        Assert.Equal("system", repo.SavedInstance!.ThemeMode);
+        Assert.NotNull(repo.SavedFields);
+        Assert.Equal("system", repo.SavedFields!["theme_mode"]);
         Assert.Equal(1, repo.SaveCount);
     }
 
@@ -598,7 +623,7 @@ public sealed class SettingsToolsTests
     /// <c>SettingsViewModel.ParseThemeMode</c>(大小写敏感的精确匹配)落定到 <b>Dark</b>
     /// —— 用户说「切浅色」结果 app 变成深色。</para>
     ///
-    /// <para>⚠️ 断言的是<b>落盘的那份</b>(<c>repo.SavedInstance</c>),不是返回值 ——
+    /// <para>⚠️ 断言的是<b>落盘的那份</b>(<c>repo.SavedFields</c>),不是返回值 ——
     /// 返回值只是回显,落盘值才是下次启动真正读的东西。</para>
     /// </summary>
     [Theory]
@@ -622,8 +647,8 @@ public sealed class SettingsToolsTests
         Assert.Equal("light", app.ThemeMode);
 
         // 🔴 落盘的那一份也必须是规范化后的值。
-        Assert.NotNull(repo.SavedInstance);
-        Assert.Equal("light", repo.SavedInstance!.ThemeMode);
+        Assert.NotNull(repo.SavedFields);
+        Assert.Equal("light", repo.SavedFields!["theme_mode"]);
 
         // 返回的快照同样回显规范化后的值。
         var snapshot = Req(doc.RootElement, "settings", json);
@@ -650,8 +675,92 @@ public sealed class SettingsToolsTests
 
         // write 侧:落盘的必须是同一个规范化结果。
         Assert.Equal("dark", app.ThemeMode);
-        Assert.NotNull(repo.SavedInstance);
-        Assert.Equal("dark", repo.SavedInstance!.ThemeMode);
+        Assert.NotNull(repo.SavedFields);
+        Assert.Equal("dark", repo.SavedFields!["theme_mode"]);
+    }
+
+    /// <summary>
+    /// 🔴🔴 <b>I-1 窄落盘的硬断言</b>:窄写落盘的必须是被写字段的<b>规范化后</b>的值。
+    ///
+    /// <para><b>为什么这条要单独存在</b>:I-1 把整对象 <c>Save(settings)</c> 换成了
+    /// 窄写 <c>SaveFields(updates)</c>。整对象 Save 序列化的是<b>内存对象</b>
+    /// ⇒ 天然拿到规范化后的值;窄写若直接写「转换后的原始值」⇒ 绕过了
+    /// <c>field.Write</c> 里的规范化 ⇒ 落盘 <c>"  LiGhT  "</c>
+    /// ⇒ <c>SettingsViewModel.ParseThemeMode</c>(大小写敏感精确匹配)落定到 <b>Dark</b>
+    /// ⇒ 用户说「切浅色」、结果 app 变深色 —— 正是 F-1 要消灭的那个 bug,
+    /// 被 I-1 的修复<b>重新引入</b>。</para>
+    ///
+    /// <para>⇒ 这条测试是<b>窄写等价于整对象 Save</b> 这条不变量的守卫:
+    /// 窄写取的值必须来自 <c>field.Read(settings)</c>(写完之后的内存对象),
+    /// 而不是 <c>plan.Value</c>(转换后的原始值)。</para>
+    /// </summary>
+    [Fact]
+    public async Task SettingsSet_NarrowWritePersistsTheNormalizedValueNotTheRawInput()
+    {
+        var (tool, app, repo) = NewTool();
+
+        var json = await tool.SettingsSetAsync(new[]
+        {
+            new SettingsPatchItem("theme_mode", "  LiGhT  "),
+        });
+
+        using var doc = JsonDocument.Parse(json);
+        Assert.True(Req(doc.RootElement, "success", json).GetBoolean());
+
+        // 内存态:规范化后的值。
+        Assert.Equal("light", app.ThemeMode);
+
+        // 🔴 落盘态:**也**必须是规范化后的值 —— 不是原始输入。
+        Assert.NotNull(repo.SavedFields);
+        Assert.Equal("light", repo.SavedFields!["theme_mode"]);
+        Assert.NotEqual("  LiGhT  ", repo.SavedFields!["theme_mode"]);
+    }
+
+    /// <summary>
+    /// 🔴🔴 <b>I-1 窄落盘与整对象 Save 的等价性</b>:白名单里的**每一个**可写字段,
+    /// 窄写落盘的值必须与「把它写进内存对象后再序列化」得到的值<b>完全一致</b>。
+    ///
+    /// <para>为什么用「逐字段遍历」而不是只测 theme_mode:theme_mode 是唯一
+    /// write 会做转换的字段,只测它<b>证明不了</b>其余字段没被窄写改坏
+    /// (例如 bool 写 "True"/"False"、int 走 InvariantCulture 的写法)。
+    /// 本测试把白名单全跑一遍 ⇒ 任何一个字段的窄写格式偏了都会红。</para>
+    /// </summary>
+    [Fact]
+    public async Task SettingsSet_NarrowWriteMatchesWholeObjectSaveForEveryWritableField()
+    {
+        var (tool, app, repo) = NewTool();
+
+        var json = await tool.SettingsSetAsync(new[]
+        {
+            new SettingsPatchItem("theme_mode", "dark"),
+            new SettingsPatchItem("max_concurrent_downloads", 3),
+            new SettingsPatchItem("catalog_auto_refresh", false),
+            new SettingsPatchItem("language", "zh-CN"),
+            new SettingsPatchItem("default_python_version", "3.11"),
+        });
+
+        using var doc = JsonDocument.Parse(json);
+        Assert.True(Req(doc.RootElement, "success", json).GetBoolean());
+
+        Assert.NotNull(repo.SavedFields);
+
+        // —— 与「内存对象的实际值」逐字段对照 ——
+        // ⚠️ 参照物是内存对象(app),不是硬编码字面量 ——
+        //   这样断言的是「窄写 == 内存态」这个不变量,
+        //   而 format 细节(True/False、InvariantCulture)由 app 的真值兜着。
+        Assert.Equal(app.ThemeMode, repo.SavedFields!["theme_mode"]);
+        Assert.Equal(
+            app.MaxConcurrentDownloads.ToString(CultureInfo.InvariantCulture),
+            repo.SavedFields!["max_concurrent_downloads"]);
+        Assert.Equal(
+            app.CatalogAutoRefresh ? "True" : "False",
+            repo.SavedFields!["catalog_auto_refresh"]);
+        Assert.Equal(app.Language, repo.SavedFields!["language"]);
+        Assert.Equal(app.DefaultPythonVersion, repo.SavedFields!["default_python_version"]);
+
+        // 🔴 窄写**只**写本次改动的键 —— 不能夹带别的键。
+        //   (夹带了 = 又变回整对象 Save 的语义 = I-1 没修好)
+        Assert.Equal(5, repo.SavedFields!.Count);
     }
 
     /// <summary>
@@ -747,8 +856,8 @@ public sealed class SettingsToolsTests
 
         Assert.Equal("dark", app.ThemeMode);
         Assert.Equal(1, repo.SaveCount);
-        Assert.NotNull(repo.SavedInstance);
-        Assert.Equal("dark", repo.SavedInstance!.ThemeMode);
+        Assert.NotNull(repo.SavedFields);
+        Assert.Equal("dark", repo.SavedFields!["theme_mode"]);
     }
 
     /// <summary>
@@ -795,8 +904,8 @@ public sealed class SettingsToolsTests
         // 落盘照样成功。
         Assert.Equal("dark", app.ThemeMode);
         Assert.Equal(1, repo.SaveCount);
-        Assert.NotNull(repo.SavedInstance);
-        Assert.Equal("dark", repo.SavedInstance!.ThemeMode);
+        Assert.NotNull(repo.SavedFields);
+        Assert.Equal("dark", repo.SavedFields!["theme_mode"]);
     }
 
     /// <summary>
@@ -958,4 +1067,209 @@ public sealed class SettingsToolsTests
             .EnumerateArray()
             .Select(item => item.GetString() ?? string.Empty)
             .ToList();
+
+    // —— 🔴 最终评审 I-1 的回归网 ————————————————————————————————————
+
+    /// <summary>
+    /// 🔴🔴 <b>最终评审 I-1 的端到端回归测试</b>:<c>settings_set</c> 落盘时
+    /// <b>绝不能</b>把用户在 Settings 页上<b>还没保存</b>的其它字段一起写进磁盘。
+    ///
+    /// <para><b>这个缺陷的实际后果</b>(用户能亲眼看见):
+    /// <list type="number">
+    /// <item><description>用户在 Settings 页把「最大并发下载数」从 2 改成 8,<b>但没点保存</b>
+    /// ⇒ 这个 8 躺在 app 内存那一份共享 <c>Settings</c> 对象里(UI 的绑定直接写它)。</description></item>
+    /// <item><description>AI 随后调 <c>settings_set</c> 改了个别的字段(比如 theme_mode)。
+    /// 旧实现走整对象 <c>Save(settings)</c> ⇒ <b>8 也被写进了 settings.inf</b>。</description></item>
+    /// <item><description>用户这时点「放弃修改」⇒ <c>DiscardCommand</c> 做
+    /// <c>Settings.CopyInto(_settings, _repo.Load())</c> ⇒ <b>从磁盘读回</b>
+    /// ⇒ 磁盘上现在就是 8 ⇒ <b>「放弃修改」对这一项完全无效</b>。</description></item>
+    /// </list>
+    /// ⇒ 用户的意图静默落空,而且是在用户没点任何确认的情况下发生的。</para>
+    ///
+    /// <para><b>为什么本分支自己就禁止过这个做法</b>:
+    /// <c>SettingsRepository.SaveMcpFields</c> 的类注释逐字写着「若 MCP 落盘顺手
+    /// <c>Save</c> 整个 <c>Settings</c>,用户在别的字段上还没保存的改动会被 MCP 勾选
+    /// <b>顺带写进磁盘</b>;随后点「放弃修改」也撤不回来 ⇒ 用户的意图静默落空」。
+    /// T11 为此专门做了窄落盘;T10 的 <c>settings_set</c> 却用了整对象 <c>Save</c>
+    /// ⇒ <b>两个 task 各自合规、拼起来错</b> —— 正是 task 级评审结构上抓不到的那一类。</para>
+    ///
+    /// <para><b>本测试怎么证</b>:用**真** <see cref="SettingsRepository"/>(真写盘到临时
+    /// <c>.inf</c>),先落一份「磁盘基线」,再模拟用户在内存里改了一个<b>没保存</b>的字段,
+    /// 然后调 <c>settings_set</c> ⇒ 断言磁盘上那个字段**仍是基线值**(没被顺带改掉),
+    /// 而本次真正改的字段**确实落盘了**。</para>
+    /// </summary>
+    [Fact]
+    public async Task SettingsSet_DoesNotClobberUsersUnsavedChangesOnDisk()
+    {
+        var infPath = Path.Combine(
+            Path.GetTempPath(), $"mcp-i1-{Guid.NewGuid():N}.inf");
+
+        try
+        {
+            // —— ① 磁盘基线:max_concurrent_downloads = 2,theme_mode = light ——
+            var diskBaseline = NewAppSettings();
+            diskBaseline.MaxConcurrentDownloads = 2;
+            diskBaseline.ThemeMode = "light";
+            var realRepo = new SettingsRepository(infPath);
+            realRepo.Save(diskBaseline);
+
+            // —— ② app 内存那一份共享对象(= UI 绑定直接写的那个)——
+            var app = NewAppSettings();
+            app.MaxConcurrentDownloads = 2;
+            app.ThemeMode = "light";
+
+            // 用户在 Settings 页把「最大并发下载数」改成 8 —— **但没点保存**。
+            // ⇒ 只改内存,磁盘上仍是 2。
+            app.MaxConcurrentDownloads = 8;
+
+            var tool = new SettingsTools(app, realRepo);
+
+            // —— ③ AI 改一个别的字段 ——
+            var json = await tool.SettingsSetAsync(new[]
+            {
+                new SettingsPatchItem("theme_mode", "dark"),
+            });
+            using var doc = JsonDocument.Parse(json);
+            Assert.True(Req(doc.RootElement, "success", json).GetBoolean());
+
+            // —— ④ 内存态:两个字段都是新值(UI 看到的是对的)——
+            Assert.Equal("dark", app.ThemeMode);
+            Assert.Equal(8, app.MaxConcurrentDownloads);
+
+            // —— ⑤ 磁盘态:🔴 本次改的字段落了盘,🔴 用户没保存的字段**没被动** ——
+            var onDisk = File.ReadAllText(infPath);
+            Assert.Contains("theme_mode = dark", onDisk, StringComparison.OrdinalIgnoreCase);
+
+            // ⇒ 「放弃修改」现在真的能撤回了:
+            //   用户点「放弃修改」⇒ DiscardCommand 从磁盘读回 ⇒ 拿到的是 2(基线),不是 8。
+            var (reloaded, _) = realRepo.LoadWithRawJson();
+            Assert.Equal(2, reloaded.MaxConcurrentDownloads);
+            Assert.Equal("dark", reloaded.ThemeMode);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(infPath)) File.Delete(infPath);
+            }
+            catch (IOException)
+            {
+                Console.WriteLine($"[SettingsToolsTests] 临时 .inf 清理失败: {infPath}");
+            }
+            catch (UnauthorizedAccessException)
+            {
+                Console.WriteLine($"[SettingsToolsTests] 临时 .inf 无权限清理: {infPath}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// 🔴 <c>settings_set</c> 的落盘**绝不能**走整对象 <c>Save(settings)</c>
+    /// —— 那条路会把用户未保存的改动顺带写进磁盘(最终评审 I-1)。
+    ///
+    /// <para>这条断言很「白盒」,但它是 I-1 的<b>最短</b>回归网:
+    /// 将来谁把 <c>settings_set</c> 改回整对象 Save,这条立刻红。</para>
+    /// </summary>
+    [Fact]
+    public async Task SettingsSet_NeverCallsWholeObjectSave()
+    {
+        var (tool, _, repo) = NewTool();
+
+        await tool.SettingsSetAsync(new[]
+        {
+            new SettingsPatchItem("theme_mode", "dark"),
+        });
+
+        Assert.False(repo.WholeObjectSaveCalled,
+            "settings_set 不能用整对象 Save —— 会把用户未保存的改动顺带写进磁盘");
+        Assert.NotNull(repo.SavedFields);
+        Assert.True(repo.SavedFields!.ContainsKey("theme_mode"));
+    }
+
+    /// <summary>
+    /// 🔴🔴 <b>I-1 窄落盘的端到端往返</b>:<c>settings_set</c> → <b>真实</b> <c>.inf</c> 落盘
+    /// → <b>真实</b> <c>Load()</c> 读回 ⇒ 值必须<b>原样回来</b>。
+    ///
+    /// <para><b>为什么 fake 覆盖不到这条</b>:fake 只断言「传给了 SaveFields 什么」,
+    /// 而这条测的是<b>中间那段</b>:.inf 文本格式 ↔ 读侧解析。
+    /// 例如 bool 写 "True"/"False"、int 走 InvariantCulture —— 写侧和读侧的格式
+    /// 必须对得上,否则磁盘上的值和下次启动读出来的值不是同一个。</para>
+    ///
+    /// <para><b>为什么顺带断言「规范化后的值」</b>:这是 Ruling 45 的回归网在<b>真实</b>
+    /// 落盘路径上的表现 —— 窄写若写原始值("  LiGhT  "),磁盘上就是这个,
+    /// 读回来也是这个 ⇒ <c>ParseThemeMode</c> 落定到 Dark。</para>
+    /// </summary>
+    [Fact]
+    public async Task SettingsSet_RealDiskRoundTrip_PreservesTheNormalizedValues()
+    {
+        var infPath = Path.Combine(
+            Path.GetTempPath(), $"mcp-i1-roundtrip-{Guid.NewGuid():N}.inf");
+
+        try
+        {
+            // —— ① 磁盘基线 ——
+            var diskBaseline = NewAppSettings();
+            diskBaseline.ThemeMode = "light";
+            diskBaseline.MaxConcurrentDownloads = 2;
+            diskBaseline.CatalogAutoRefresh = true;
+            diskBaseline.Language = "zh_CN";
+            var realRepo = new SettingsRepository(infPath);
+            realRepo.Save(diskBaseline);
+
+            // —— ② app 内存那一份 ——
+            var app = NewAppSettings();
+            app.ThemeMode = "light";
+            app.MaxConcurrentDownloads = 2;
+            app.CatalogAutoRefresh = true;
+            app.Language = "zh_CN";
+
+            var tool = new SettingsTools(app, realRepo);
+
+            // —— ③ AI 改一批字段(theme_mode 故意用**非规范**的写法)——
+            var json = await tool.SettingsSetAsync(new[]
+            {
+                new SettingsPatchItem("theme_mode", "  DaRk  "),
+                new SettingsPatchItem("max_concurrent_downloads", 7),
+                new SettingsPatchItem("catalog_auto_refresh", false),
+                new SettingsPatchItem("language", "en-US"),
+            });
+
+            using var doc = JsonDocument.Parse(json);
+            Assert.True(Req(doc.RootElement, "success", json).GetBoolean());
+
+            // —— ④ 内存态 = 规范化后的值 ——
+            Assert.Equal("dark", app.ThemeMode);
+            Assert.Equal(7, app.MaxConcurrentDownloads);
+            Assert.False(app.CatalogAutoRefresh);
+            Assert.Equal("en-US", app.Language);
+
+            // —— ⑤ 🔴 真实磁盘往返:读回来必须和内存态**完全一致** ——
+            var (reloaded, _) = realRepo.LoadWithRawJson();
+
+            Assert.Equal("dark", reloaded.ThemeMode);
+            Assert.Equal(7, reloaded.MaxConcurrentDownloads);
+            Assert.False(reloaded.CatalogAutoRefresh);
+            Assert.Equal("en-US", reloaded.Language);
+
+            // —— ⑥ 🔴 窄写必须写迁移标记位,否则下次启动会把 dark 翻回 light ——
+            //    (这正是 Ruling 47 的连带修正在真实链路上的表现)
+            Assert.True(reloaded.ThemeModeMigrated);
+            Assert.Equal("dark", reloaded.ThemeMode);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(infPath)) File.Delete(infPath);
+            }
+            catch (IOException)
+            {
+                Console.WriteLine($"[SettingsToolsTests] 临时 .inf 清理失败: {infPath}");
+            }
+            catch (UnauthorizedAccessException)
+            {
+                Console.WriteLine($"[SettingsToolsTests] 临时 .inf 无权限清理: {infPath}");
+            }
+        }
+    }
 }

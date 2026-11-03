@@ -358,6 +358,12 @@ public class SettingsRepository
     };
 
     /// <summary>
+    /// <c>theme_mode_migrated</c> —— 「这份 settings 已经被新代码写过」的标记位。
+    /// 见 <see cref="SaveFields"/> 里那段注释:任何写盘路径都必须写它。
+    /// </summary>
+    private const string ThemeModeMigratedKey = "theme_mode_migrated";
+
+    /// <summary>
     /// v1.0.0.x (2026-11-03) T11 fix round 1(I-1):**窄落盘** —— 只写 MCP 三个字段
     /// (<c>mcp_enabled</c> / <c>mcp_port</c> / <c>mcp_token</c>),磁盘上其它字段**一字不动**。
     ///
@@ -366,6 +372,11 @@ public class SettingsRepository
     /// 顺手 <see cref="Save"/> 整个 <see cref="Settings"/>>,用户在别的字段上还没保存的改动
     /// (比如最大并发下载数)会被 MCP 勾选**顺带写进磁盘**;随后点「放弃修改」也撤不回来
     /// (磁盘已经是新值)⇒ 用户的意图静默落空。</para>
+    ///
+    /// <para>⚠️ <b>本方法只服务 MCP 三字段</b>。别的「立即落盘」写入路径
+    /// (例如 MCP 的 <c>settings_set</c>)请用 <see cref="SaveFields"/>,它把同一套
+    /// 窄写机制泛化到任意键集合 —— <b>别再回头用整对象 <see cref="Save"/></b>,
+    /// 那正是本段注释在禁止的做法(最终评审 I-1)。</para>
     ///
     /// <para>🔴 <b>实现方式</b>:原地改写 .inf 文本里对应的三行 —— 其它行(注释、未知键、
     /// 用户手写的值)**逐行保留**,不做「读成对象 → 整对象序列化写回」的往返
@@ -383,26 +394,79 @@ public class SettingsRepository
     /// <param name="token">MCP 访问令牌(写 <c>mcp_token</c>)。</param>
     public virtual void SaveMcpFields(bool enabled, int port, string token)
     {
-        var updates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        SaveFields(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["mcp_enabled"] = enabled.ToString(),
             ["mcp_port"] = port.ToString(CultureInfo.InvariantCulture),
             ["mcp_token"] = token ?? "",
-        };
+        });
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-03)最终评审 I-1:<b>泛化的窄落盘</b> —— 只写
+    /// <paramref name="updates"/> 里列出的那些键,磁盘上**其它字段一字不动**。
+    ///
+    /// <para>🔴 <b>为什么必须窄写</b>:Settings 页的普通字段走「未保存」语义
+    /// (改完要点「保存」),而 MCP 的 <c>settings_set</c> 走「立即落盘」语义。
+    /// ⇒ 若用整对象 <see cref="Save"/>,用户在别的字段上还没保存的改动会被 MCP
+    /// **顺带写进磁盘**;随后点「放弃修改」也撤不回来(磁盘已经是新值)
+    /// ⇒ 用户的意图静默落空。详见 <see cref="SaveMcpFields"/> 的类注释。</para>
+    ///
+    /// <para>🔴 <b>实现方式</b>:原地改写 .inf 文本里对应的行 —— 其它行(注释、未知键、
+    /// 用户手写的值)**逐行保留**,不做「读成对象 → 整对象序列化写回」的往返
+    /// (那会丢掉手写注释与未知键)。</para>
+    ///
+    /// <para>🔴 <b>键名即 .inf 键名</b>:调用方传的键必须是 settings.inf 里的键
+    /// (即 <c>Settings</c> 属性的 <c>[JsonPropertyName]</c>)——
+    /// MCP 的白名单键就是这么定义的,所以零映射。</para>
+    ///
+    /// <para>⚠️ <b>必须 virtual</b>:单测用子类 fake 覆写它 —— 否则 fake 拦不住写盘,
+    /// 既有用例对 SaveCount / LastSavedMcpEnabled / SaveException 的断言会全部失效。</para>
+    /// </summary>
+    /// <param name="updates">要写入的键值对(键 = settings.inf 里的键名)。</param>
+    public virtual void SaveFields(IReadOnlyDictionary<string, string> updates)
+    {
+        if (updates is null || updates.Count == 0) return;
 
         var dir = Path.GetDirectoryName(_settingsInfPath);
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
+        var pending = new Dictionary<string, string>(updates, StringComparer.OrdinalIgnoreCase);
+
+        // 🔴 v1.0.0.x (2026-11-03)最终评审 I-1 的连带修正:**必须同时写迁移标记位**。
+        //
+        // 背景:<c>theme_mode_migrated</c> 用来区分两种 dark ——
+        //   null = 这份 settings 从没被新代码写过(老版本留下的)⇒ 允许迁移一次(dark → light);
+        //   true = 新代码写过 ⇒ 用户的显式选择,不再覆盖。
+        // 整对象 <see cref="Save"/> 会顺手把这个标记置 true;窄写**不会**。
+        // ⇒ 若 MCP 用窄写把 theme_mode 写成 "dark",而文件里没有这个标记位
+        //    (老文件)⇒ 下次启动 Load 看到 "标记位 null 且 是 dark" ⇒ 把用户的显式选择
+        //    翻成 light ⇒ **用户明确要求的深色主题被静默改掉**。
+        // ⇒ 任何写盘路径都必须把标记写上 —— 「这份文件被新代码写过」是写盘的事实,与写哪些键无关。
+        //
+        // ⚠️ **调用方不能自己指定这个键** —— 它的值由本方法无条件置为 "True",
+        //   语义是「这次写盘就是新代码干的」:
+        //   - 调用方传了它 ⇒ 忽略调用方的值,仍写 "True"(窄写=新代码写过 ⇒ 置 true 无误);
+        //   - 调用方没传 ⇒ 追加 "True"。
+        //   ⇒ 文件里原本是 "false"(只有用户手写 .inf 才可能产生;代码从不写 false)
+        //      会被改成 "true" —— 这是**正确的**:窄写这件事本身就证明新代码写过这份文件。
+        //
+        // ⚠️ 为什么不设成「文件里没有才追加」:那样一份被用户手写成
+        //   "theme_mode_migrated = false" 的 .inf,会在窄写后仍是 false ⇒
+        //   下次启动 Load 看到「标记位非 null」⇒ 不迁移 —— 语义上没错,但
+        //   「false」这个状态在代码里从未被主动写入,保留它只会让语义含混
+        //   (两种写法都表示「尊重用户选择」,却让读侧多一个分支)。
+        pending[ThemeModeMigratedKey] = "True";
+
         if (!File.Exists(_settingsInfPath))
         {
-            // 磁盘上还没有这个文件 ⇒ 没有「别的字段」需要保护 ⇒ 直接建一个只含 MCP 三键的文件。
-            InfWriter.Write(_settingsInfPath, updates, SettingsInfHeaderLines);
+            // 磁盘上还没有这个文件 ⇒ 没有「别的字段」需要保护 ⇒ 直接建一个只含这些键的文件。
+            InfWriter.Write(_settingsInfPath, pending, SettingsInfHeaderLines);
             return;
         }
 
         var lines = File.ReadAllLines(_settingsInfPath);
-        var pending = new Dictionary<string, string>(updates, StringComparer.OrdinalIgnoreCase);
         // 🔴 M-2:命中过的键(用来区分「要追加」和「已改写」)。
         var rewritten = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < lines.Length; i++)

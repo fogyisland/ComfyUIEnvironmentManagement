@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -290,9 +291,55 @@ public sealed class SettingsTools
             settings.McpPort = originalPort;
 
             // —— ⑤ 落盘(不改就等于没改:重启就没了)——
-            // ⚠️ 落盘的是 **app 内存那一份** ⇒ 用户在 Settings 界面改了还没保存的那些改动
-            // 会**一起落盘**(不丢)—— 这正是我们要的(与 UI 路径同构)。
-            _repository.Save(settings);
+            // 🔴 v1.0.0.x (2026-11-03)最终评审 I-1:**窄落盘** —— 只写本次实际改动的键。
+            //
+            // ⚠️ 为什么**不能**用整对象 Save(settings):
+            //   Settings 页的普通字段走「未保存」语义(改完要点「保存」),
+            //   而 settings_set 走「立即落盘」语义。
+            //   ⇒ 整对象 Save 会把用户在**别的**字段上还没保存的改动一起写进磁盘;
+            //      随后用户点「放弃修改」(DiscardCommand → CopyInto(_settings, onDisk),
+            //      从磁盘读回)⇒ 磁盘上已经是那些值 ⇒ **放弃修改对它们完全无效**,
+            //      用户的意图静默落空。
+            //   ⇒ 这正是 SettingsRepository.SaveMcpFields 的类注释明文禁止的做法
+            //      (T11 为此专门做了窄落盘)—— 本方法(T10 写的)却用了整对象 Save,
+            //      把刚解决的问题重新引入。两个 task 各自合规、拼起来错。
+            //
+            // ⚠️ 键名即 .inf 键名:白名单的 key 就是 Settings 属性的 [JsonPropertyName]
+            //   ⇒ 零映射(已在 McpSettingsFields 的类注释里写明这个不变量)。
+            var updates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var plan in planned)
+            {
+                // 🔴 v1.0.0.x (2026-11-03)I-1 修复的**第二次**修正:
+                //   值的来源必须是 **Read(settings)**(写完之后内存对象上的实际值),
+                //   **不能**是 plan.Value(转换后的原始值)。
+                //
+                // ⚠️ 为什么:plan.Value 是 TryConvert 的输出 —— 对字符串**不规范化**。
+                //   规范化发生在 field.Write 里(theme_mode: McpThemeMode.Normalize)。
+                //   ⇒ 若直接写 plan.Value,落盘的是 "  LiGhT  " 而不是 "light"
+                //      ⇒ SettingsViewModel.ParseThemeMode 大小写敏感精确匹配
+                //      ⇒ 用户说「切浅色」结果 app 落定到 Dark —— 正是 F-1 要消灭的 bug。
+                //   ⇒ 整对象 Save 为什么对?因为它序列化的是**内存对象**,
+                //      而内存对象已被 Write 规范化过 ⇒ 窄写必须等价于「读内存对象」。
+                //
+                // ⚠️ 用 Read 而不是「在 write 之后再算一遍」:
+                //   Read 是字段白名单里与 Write 配对的读函数 ⇒ 任何 write 里的
+                //   规范化 / 钳制 / 转换都自动被反映到落盘值上,
+                //   窄写与整对象 Save 的语义因此**逐字节等价**(零行为差异)。
+                //
+                // ⚠️ 值必须与 InfSettingsSerializer.SerializeToDict 的写法一致 ——
+                //   简单类型走 ToString(),bool 写 "True"/"False"(C# 惯例),
+                //   int 走 InvariantCulture。读取侧 ApplyDictToSettings 用 bool.Parse /
+                //   int.Parse(InvariantCulture)⇒ 两者必须对得上。
+                var actual = plan.Field.Read(settings);
+                updates[plan.Field.Key] = plan.Field.Kind switch
+                {
+                    McpSettingsValueKind.Bool => ((bool)actual!) ? "True" : "False",
+                    McpSettingsValueKind.Int => ((int)actual!).ToString(CultureInfo.InvariantCulture),
+                    _ => (string)actual ?? "",
+                };
+            }
+
+            _repository.SaveFields(updates);
 
             // —— ⑥ 🔴 F-2:改完 theme_mode 立刻在 UI 线程 Apply 主题 ——
             // ⚠️ 放在 Save **之后**:先落盘再切界面 ⇒ 万一 Apply 失败,磁盘上的值仍是对的
