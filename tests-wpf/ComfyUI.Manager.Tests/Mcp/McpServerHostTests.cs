@@ -10,6 +10,7 @@ using ComfyUI.Manager.Infrastructure;
 using ComfyUI.Manager.Mcp;
 using ComfyUI.Manager.Mcp.Tools;
 using ComfyUI.Manager.Services;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -73,27 +74,38 @@ public sealed class McpServerHostTests : IDisposable
     }
 
     /// <summary>
-    /// 起一个 host —— <b>端口被占用时自动换下一个端口重试</b>(fix round 1 / F9.2)。
+    /// 起一个 host —— <b>端口被占用时自动换下一个端口重试</b>(fix round 1 / F9.2;
+    /// 判定方式于 T13 fix round 2 / Minor #6 更正)。
     ///
     /// <para>这条重试是 TOCTOU 窗口的兜底:<see cref="FreePort"/> 探测完就释放了端口,
-    /// 真正起 server 时它可能已被别的进程抢走(并行跑测试时尤其容易发生)。
-    /// 直接抛 <see cref="SocketException"/> 会让测试变成 flaky —— 重试即可消除。</para>
+    /// 真正起 server 时它可能已被别的进程抢走(并行跑测试时尤其容易发生);
+    /// 抢走后若不重试,异常会直接冒到用例上 ⇒ 用例变成 flaky。</para>
+    ///
+    /// <para><b>判定依据(T13 fix round 2 更正)</b>:绑定失败时 ASP.NET Core 抛的是
+    /// <see cref="System.IO.IOException"/>(内层 <see cref="AddressInUseException"/>,
+    /// 再内层 <see cref="SocketException"/>(AddressAlreadyInUse))——
+    /// <b>不是</b> <see cref="SocketException"/> 本身。
+    /// 所以这里必须用 <see cref="IsAddressInUse"/> 沿异常链判定,
+    /// 旧的 <c>catch (SocketException)</c> 永远捕不到 ⇒ 重试形同虚设。</para>
     /// </summary>
     internal static async Task<McpServerHost> StartHostAsync(
         string bearerToken = "test-token",
         IEnumerable<McpServerTool>? tools = null,
-        Action<IServiceCollection>? configureServices = null)
+        Action<IServiceCollection>? configureServices = null,
+        Func<int>? portPicker = null)
     {
+        var pickPort = portPicker ?? FreePort;
+
         for (var attempt = 0; attempt < 20; attempt++)
         {
-            var port = FreePort();
+            var port = pickPort();
             var host = new McpServerHost(port, bearerToken, null, tools, configureServices);
             try
             {
                 await host.StartAsync();
                 return host;
             }
-            catch (SocketException)
+            catch (Exception ex) when (IsAddressInUse(ex))
             {
                 // 端口在探测与绑定之间被抢走 —— 换下一个重试。
                 await host.DisposeAsync();
@@ -101,6 +113,45 @@ public sealed class McpServerHostTests : IDisposable
         }
 
         throw new InvalidOperationException("连续 20 次都没能绑到空闲端口");
+    }
+
+    /// <summary>
+    /// 判断一个异常是不是「地址已被占用」—— T13 fix round 2 / Minor #6。
+    ///
+    /// <para><b>为什么需要它</b>:Kestrel 的 <c>ListenLocalhost</c> 绑定失败时抛的是
+    /// <see cref="AddressInUseException"/>(基类是 <see cref="InvalidOperationException"/>,
+    /// 位于 <c>Microsoft.AspNetCore.Connections.Abstractions.dll</c>),
+    /// <b>不是</b> <see cref="SocketException"/> ⇒ 旧的 <c>catch (SocketException)</c>
+    /// 是<b>死代码</b>,20 次重试一次都不会触发。</para>
+    ///
+    /// <para><b>判定规则</b>:沿 <c>ex</c> / <c>InnerException</c> 链逐层查找,命中下列任一即为 true ——
+    /// <list type="number">
+    /// <item><description><see cref="AddressInUseException"/>;</description></item>
+    /// <item><description><see cref="SocketException"/> 且
+    /// <see cref="SocketException.SocketErrorCode"/> == <see cref="SocketError.AddressAlreadyInUse"/>。</description></item>
+    /// </list>
+    /// 链上没有任何一层命中则返回 false —— 例如 <see cref="SocketError.HostUnreachable"/>
+    /// 这类「也是 SocketException 但不是端口冲突」的错误必须放过,否则
+    /// <see cref="StartHostAsync"/> 会把真错误当成端口冲突一路重试,最后抛出
+    /// 一个误导性的异常。</para>
+    /// </summary>
+    internal static bool IsAddressInUse(Exception ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is AddressInUseException)
+            {
+                return true;
+            }
+
+            if (current is SocketException socketException
+                && socketException.SocketErrorCode == SocketError.AddressAlreadyInUse)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>从 <see cref="McpServerHost.BaseUrl"/> 里取端口号。</summary>
@@ -111,7 +162,7 @@ public sealed class McpServerHostTests : IDisposable
     }
 
     /// <summary>用 SDK 客户端连上 host。</summary>
-    internal static async Task<McpClient> ConnectAsync(string baseUrl, string? bearerToken = null)
+    internal static async Task<McpTestConnection> ConnectAsync(string baseUrl, string? bearerToken = null)
     {
         var http = new HttpClient();
         if (bearerToken is not null)
@@ -120,13 +171,24 @@ public sealed class McpServerHostTests : IDisposable
                 new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearerToken);
         }
 
+        // ownsHttpClient: true ⇒ transport 被释放时会连带释放这个 HttpClient。
         var transport = new HttpClientTransport(
             new HttpClientTransportOptions { Endpoint = new Uri(baseUrl) },
             http,
             loggerFactory: null,
-            ownsHttpClient: false);
+            ownsHttpClient: true);
 
-        return await McpClient.CreateAsync(transport, null, null, CancellationToken.None);
+        try
+        {
+            var client = await McpClient.CreateAsync(transport, null, null, CancellationToken.None);
+            return new McpTestConnection(client, transport, http);
+        }
+        catch
+        {
+            // 建连失败(例如 token 错误)时没有 connection 出来接管这些资源 ⇒ 这里必须自己释放。
+            await transport.DisposeAsync();
+            throw;
+        }
     }
 
     [Fact]
@@ -137,7 +199,9 @@ public sealed class McpServerHostTests : IDisposable
         Assert.True(host.IsRunning);
         Assert.Equal($"http://127.0.0.1:{PortOf(host)}/mcp", host.BaseUrl);
 
-        await using var client = await ConnectAsync(host.BaseUrl, "test-token");
+        await using var connection = await ConnectAsync(host.BaseUrl, "test-token");
+        var client = connection.Client;
+
         var tools = await client.ListToolsAsync();
 
         Assert.Contains(tools, t => t.Name == HealthTools.PingToolName);
@@ -154,7 +218,9 @@ public sealed class McpServerHostTests : IDisposable
     {
         await using var host = await StartHostAsync();
 
-        await using var client = await ConnectAsync(host.BaseUrl, "test-token");
+        await using var connection = await ConnectAsync(host.BaseUrl, "test-token");
+        var client = connection.Client;
+
         var tools = await client.ListToolsAsync();
 
         Assert.NotEmpty(tools);
@@ -170,7 +236,9 @@ public sealed class McpServerHostTests : IDisposable
     {
         await using var host = await StartHostAsync();
 
-        await using var client = await ConnectAsync(host.BaseUrl, "test-token");
+        await using var connection = await ConnectAsync(host.BaseUrl, "test-token");
+        var client = connection.Client;
+
         var result = await client.CallToolAsync(new CallToolRequestParams
         {
             Name = HealthTools.PingToolName,
@@ -203,7 +271,9 @@ public sealed class McpServerHostTests : IDisposable
 
         await using var host = await StartHostAsync(tools: tools);
 
-        await using var client = await ConnectAsync(host.BaseUrl, "test-token");
+        await using var connection = await ConnectAsync(host.BaseUrl, "test-token");
+        var client = connection.Client;
+
         var listed = await client.ListToolsAsync();
 
         var probe = Assert.Single(listed, t => t.Name == "mcp_scalar_probe");
@@ -283,7 +353,8 @@ public sealed class McpServerHostTests : IDisposable
         // 错 token 时 SDK 客户端在**建连**阶段就收到 401 并抛异常(不是等到 ListTools)。
         await Assert.ThrowsAsync<HttpRequestException>(async () =>
         {
-            await ConnectAsync(host.BaseUrl, "wrong-token");
+            // 万一将来 SDK 改成「建连成功、首个请求才 401」,这里也不能把连接漏掉。
+            await using var connection = await ConnectAsync(host.BaseUrl, "wrong-token");
         });
     }
 
@@ -333,7 +404,9 @@ public sealed class McpServerHostTests : IDisposable
         Assert.True(host.IsRunning);
 
         // 并发窗口过后端口依然可用(没有半启动的残留)。
-        await using var client = await ConnectAsync(host.BaseUrl, "t");
+        await using var connection = await ConnectAsync(host.BaseUrl, "t");
+        var client = connection.Client;
+
         var tools = await client.ListToolsAsync();
         Assert.NotEmpty(tools);
     }
@@ -351,7 +424,9 @@ public sealed class McpServerHostTests : IDisposable
         await Task.WhenAll(host.StartAsync(), host.StartAsync());
 
         Assert.True(host.IsRunning);
-        await using var client = await ConnectAsync(host.BaseUrl, "t");
+        await using var connection = await ConnectAsync(host.BaseUrl, "t");
+        var client = connection.Client;
+
         var tools = await client.ListToolsAsync();
         Assert.NotEmpty(tools);
     }
@@ -377,7 +452,9 @@ public sealed class McpServerHostTests : IDisposable
         Assert.True(host.IsRunning);
         Assert.Equal($"http://127.0.0.1:{port}/mcp", host.BaseUrl);
 
-        await using var client = await ConnectAsync(host.BaseUrl, "t");
+        await using var connection = await ConnectAsync(host.BaseUrl, "t");
+        var client = connection.Client;
+
         var tools = await client.ListToolsAsync();
         Assert.NotEmpty(tools);
     }
@@ -452,7 +529,9 @@ public sealed class McpServerHostTests : IDisposable
             tools: tools,
             configureServices: services => services.AddSingleton(new FakeAppService { Value = "注入成功" }));
 
-        await using var client = await ConnectAsync(host.BaseUrl, "test-token");
+        await using var connection = await ConnectAsync(host.BaseUrl, "test-token");
+        var client = connection.Client;
+
         var result = await client.CallToolAsync(new CallToolRequestParams
         {
             Name = "mcp_echo",
@@ -484,7 +563,9 @@ public sealed class McpServerHostTests : IDisposable
 
         Assert.Equal(3, host.ToolCount);
 
-        await using var client = await ConnectAsync(host.BaseUrl, "test-token");
+        await using var connection = await ConnectAsync(host.BaseUrl, "test-token");
+        var client = connection.Client;
+
         var listed = await client.ListToolsAsync();
 
         Assert.Equal(3, listed.Count);
@@ -525,8 +606,185 @@ public sealed class McpServerHostTests : IDisposable
         Assert.Contains("LogTailer", ex.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// T13 fix round 2 / Minor #6(A):<b>端口被占用时 Kestrel 抛的异常类型被钉死</b>。
+    ///
+    /// <para>用 <see cref="TcpListener"/> <b>独占</b>占住一个端口(<c>ExclusiveAddressUse = true</c>
+    /// ⇒ 别的 socket 绑不上)⇒ 让 <see cref="McpServerHost"/> 去绑它 ⇒ 断言抛出的异常
+    /// <b>确实</b>被 <see cref="IsAddressInUse"/> 认出来。</para>
+    ///
+    /// <para>这条测试锁住「重试判定的依据」—— 依据变了(例如 SDK 换异常类型、
+    /// 或 Kestrel 改成先抛别的异常)就会红;它同时钉住「它<b>不是</b> <see cref="SocketException"/>」
+    /// —— 那正是旧实现 <c>catch (SocketException)</c> 变成死代码的原因。</para>
+    /// </summary>
+    [Fact]
+    public async Task StartAsync_PortAlreadyInUse_ThrowsAddressInUseRecognizedByIsAddressInUse()
+    {
+        var port = FreePort();
+        var blocker = new TcpListener(System.Net.IPAddress.Loopback, port);
+        blocker.ExclusiveAddressUse = true;
+        blocker.Start();
+        try
+        {
+            await using var host = new McpServerHost(port, "test-token", null);
+
+            var ex = await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync());
+
+            Assert.True(McpServerHostTests.IsAddressInUse(ex),
+                $"端口被占用时抛的异常是 '{ex.GetType().FullName}',"
+                + $"IsAddressInUse 认不出来 ⇒ 重试逻辑失效。异常链:{ex}");
+            Assert.False(ex is SocketException,
+                $"异常类型变成了 {ex.GetType().FullName} —— 判定逻辑需要同步更新");
+        }
+        finally
+        {
+            blocker.Stop();
+        }
+    }
+
+    /// <summary>
+    /// T13 fix round 2 / Minor #6(B):<b>判定函数自身的单元测试</b>。
+    ///
+    /// <para>命中(返回 true):<list type="bullet">
+    /// <item><description><see cref="AddressInUseException"/>(Kestrel 绑定冲突);</description></item>
+    /// <item><description><see cref="SocketException"/> 且
+    /// <see cref="SocketException.SocketErrorCode"/> == <see cref="SocketError.AddressAlreadyInUse"/>;</description></item>
+    /// <item><description>被 <see cref="InvalidOperationException"/> 包一层的
+    /// <see cref="AddressInUseException"/>(沿 <c>InnerException</c> 链找)。</description></item>
+    /// </list></para>
+    /// </summary>
+    [Fact]
+    public void IsAddressInUse_RecognizesAddressInUseAndAddressAlreadyInUse()
+    {
+        Assert.True(McpServerHostTests.IsAddressInUse(new AddressInUseException("端口已被占用")));
+        Assert.True(McpServerHostTests.IsAddressInUse(new SocketException((int)SocketError.AddressAlreadyInUse)));
+        Assert.True(McpServerHostTests.IsAddressInUse(
+            new InvalidOperationException("包装了一层", new AddressInUseException("端口已被占用"))));
+    }
+
+    /// <summary>
+    /// T13 fix round 2 / Minor #6(B):<b>判定函数不得误伤</b>。
+    /// 普通异常与「地址不可达」类 <see cref="SocketException"/> 都必须返回 false ——
+    /// 否则 <c>StartHostAsync</c> 会把真错误当成端口冲突,一路重试 20 次再抛一个假象的异常。
+    /// </summary>
+    [Fact]
+    public void IsAddressInUse_RejectsUnrelatedExceptions()
+    {
+        Assert.False(McpServerHostTests.IsAddressInUse(new InvalidOperationException("普通错误")));
+        Assert.False(McpServerHostTests.IsAddressInUse(new SocketException((int)SocketError.HostUnreachable)));
+    }
+
+    /// <summary>
+    /// T13 fix round 2 / Minor #6:<b>端口重试必须是活的</b>(不是死代码)。
+    ///
+    /// <para>构造真实的 TOCTOU 场景:<see cref="FreePort"/> 只探测 <b>IPv4 回环</b>,
+    /// 而 Kestrel 的 <c>ListenLocalhost</c> 会<b>同时</b>绑 <c>127.0.0.1</c> 与 <c>[::1]</c>
+    /// ⇒ 只要把 <c>[::1]</c> 那半边占住,IPv4 探测会「通过」,真正绑定时却撞端口。</para>
+    ///
+    /// <para><b>修前</b>:异常类型不是 <see cref="SocketException"/> ⇒ 旧 catch 捕不到
+    /// ⇒ 异常直接逃逸、用例红。<b>修后</b>:换下一个端口重试 ⇒ 拿到一个<b>能用的</b> host。</para>
+    /// </summary>
+    [Fact]
+    public async Task StartHostAsync_PortStolenBetweenProbeAndBind_RetriesOnAnotherPort()
+    {
+        var stolen = FreePort();
+        var blocker = new TcpListener(System.Net.IPAddress.IPv6Loopback, stolen);
+        blocker.ExclusiveAddressUse = true;
+        blocker.Start();
+        try
+        {
+            var picks = 0;
+            Func<int> picker = () => picks++ == 0 ? stolen : FreePort();
+
+            await using var host = await McpServerHostTests.StartHostAsync(portPicker: picker);
+
+            Assert.True(host.IsRunning);
+            Assert.NotEqual(stolen, McpServerHostTests.PortOf(host));
+            Assert.True(picks >= 2, $"应当至少换端口重试一次(实际共取端口 {picks} 次)");
+        }
+        finally
+        {
+            blocker.Stop();
+        }
+    }
+
+    /// <summary>
+    /// T13 fix round 2 / Minor #7:<b>连接用的 <see cref="HttpClient"/> 不能泄漏</b>。
+    ///
+    /// <para><b>修前</b>:<c>ConnectAsync</c> 里 <c>new HttpClient()</c> 之后交给
+    /// <c>HttpClientTransport(..., ownsHttpClient: false)</c> ⇒ transport 不释放它、
+    /// 也没有第二个人释放它 ⇒ <b>每连一次泄漏一个 HttpClient</b>。</para>
+    ///
+    /// <para><b>修后</b>:<see cref="McpTestConnection"/> 一次性持有
+    /// <see cref="McpClient"/> + <see cref="HttpClientTransport"/> + <see cref="HttpClient"/>,
+    /// 释放它 ⇒ transport 连带释放 HttpClient ⇒ 本用例断言「释放连接之后再用这个
+    /// HttpClient 发请求会抛 <see cref="ObjectDisposedException"/>」。</para>
+    /// </summary>
+    [Fact]
+    public async Task ConnectAsync_DisposingTheConnection_DisposesTheUnderlyingHttpClient()
+    {
+        await using var host = await StartHostAsync();
+
+        var connection = await ConnectAsync(host.BaseUrl, "test-token");
+        var http = connection.Http;
+
+        await connection.DisposeAsync();
+
+        var ex = await Record.ExceptionAsync(async () => await http.GetAsync("http://127.0.0.1:1/"));
+        Assert.IsType<ObjectDisposedException>(ex);
+    }
+
     public void Dispose()
     {
+    }
+}
+
+/// <summary>
+/// 一次 MCP 连接 —— <b>同时持有客户端、transport 与底层 <see cref="HttpClient"/>,
+/// 由本对象统一负责释放</b>(T13 fix round 2 / Minor #7)。
+///
+/// <para><b>为什么要有这个包装类</b>(实测结论,见 fix round 2 报告):
+/// MCP SDK 2.3.0 里 <c>McpClient.DisposeAsync()</c> <b>不会</b>连带释放
+/// <c>HttpClientTransport</c>;真正会释放底层 <see cref="HttpClient"/> 的是
+/// <c>HttpClientTransport.DisposeAsync()</c>(且要求 <c>ownsHttpClient: true</c>)。
+/// 所以只释放 <c>McpClient</c> 是<b>不够</b>的 —— 必须有人负责释放 transport。
+/// 本包装类就是那个人:<b>调用方 <c>await using</c> 它一次,三样东西全部释放。</b></para>
+///
+/// <para><b>用法</b>:<c>await using var connection = await ConnectAsync(url, token);</c>
+/// 然后用 <c>connection.Client</c> 发请求。<b>不要</b>单独 Dispose
+/// <see cref="Http"/> —— 它由本对象统一释放(<see cref="HttpClient.Dispose()"/> 本身幂等,
+/// 但混用所有权会让「谁负责释放」这件事再次说不清)。</para>
+/// </summary>
+internal sealed class McpTestConnection : IAsyncDisposable
+{
+    private readonly HttpClientTransport _transport;
+    private bool _isDisposed;
+
+    internal McpTestConnection(McpClient client, HttpClientTransport transport, HttpClient http)
+    {
+        Client = client;
+        _transport = transport;
+        Http = http;
+    }
+
+    /// <summary>SDK 客户端 —— 发请求用它。</summary>
+    internal McpClient Client { get; }
+
+    /// <summary>底层 HttpClient —— <b>仅供观察</b>,不要单独释放。</summary>
+    internal HttpClient Http { get; }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        _isDisposed = true;
+
+        await Client.DisposeAsync();
+        // transport 以 ownsHttpClient: true 创建 ⇒ 这里会连带释放底层 HttpClient。
+        await _transport.DisposeAsync();
     }
 }
 

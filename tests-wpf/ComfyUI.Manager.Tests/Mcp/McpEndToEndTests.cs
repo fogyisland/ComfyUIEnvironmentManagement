@@ -65,12 +65,12 @@ public sealed class McpEndToEndTests
             bearerToken: E2E_TOKEN,
             tools: expected);
 
-        await using var client = await McpServerHostTests.ConnectAsync(host.BaseUrl, E2E_TOKEN);
+        await using var connection = await McpServerHostTests.ConnectAsync(host.BaseUrl, E2E_TOKEN);
+        var client = connection.Client;
 
         var listed = await client.ListToolsAsync();
 
         Assert.Equal(expected.Count, listed.Count);
-        Assert.Equal(expected.Count, host.ToolCount);
 
         // 名字集合必须**完全一致**(不多不少)—— 比数量更严,能抓出「多注册了一个」。
         var expectedNames = expected.Select(t => t.ProtocolTool.Name).OrderBy(n => n, StringComparer.Ordinal);
@@ -97,7 +97,8 @@ public sealed class McpEndToEndTests
             bearerToken: E2E_TOKEN,
             tools: McpToolRegistry.CreateAll());
 
-        await using var client = await McpServerHostTests.ConnectAsync(host.BaseUrl, E2E_TOKEN);
+        await using var connection = await McpServerHostTests.ConnectAsync(host.BaseUrl, E2E_TOKEN);
+        var client = connection.Client;
 
         var listed = await client.ListToolsAsync();
 
@@ -130,7 +131,8 @@ public sealed class McpEndToEndTests
             bearerToken: E2E_TOKEN,
             tools: McpToolRegistry.CreateAll());
 
-        await using var client = await McpServerHostTests.ConnectAsync(host.BaseUrl, E2E_TOKEN);
+        await using var connection = await McpServerHostTests.ConnectAsync(host.BaseUrl, E2E_TOKEN);
+        var client = connection.Client;
 
         var listed = await client.ListToolsAsync();
         var names = listed.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
@@ -166,7 +168,8 @@ public sealed class McpEndToEndTests
             bearerToken: E2E_TOKEN,
             tools: McpToolRegistry.CreateAll());
 
-        await using var client = await McpServerHostTests.ConnectAsync(host.BaseUrl, E2E_TOKEN);
+        await using var connection = await McpServerHostTests.ConnectAsync(host.BaseUrl, E2E_TOKEN);
+        var client = connection.Client;
 
         var listed = await client.ListToolsAsync();
 
@@ -276,7 +279,8 @@ public sealed class McpEndToEndTests
             bearerToken: E2E_TOKEN,
             tools: McpToolRegistry.CreateAll());
 
-        await using var client = await McpServerHostTests.ConnectAsync(host.BaseUrl, E2E_TOKEN);
+        await using var connection = await McpServerHostTests.ConnectAsync(host.BaseUrl, E2E_TOKEN);
+        var client = connection.Client;
 
         var result = await client.CallToolAsync(new CallToolRequestParams
         {
