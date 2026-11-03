@@ -209,10 +209,24 @@ public sealed class McpLifecycleTests : IDisposable
         // 先从容器拿一次(让容器真的持有这个常量服务)
         Assert.NotNull(sp.GetService<DownloadsQueueService>());
 
+        // 🔴 处置前:队列当然是「没被 Dispose」的。
+        Assert.False(_app.DownloadsQueueService.IsDisposed);
+
         sp.Dispose();
 
-        // 容器只 Dispose「自己 new 出来的」对象;以实例方式注册的常量服务不在其列
-        // ⇒ app 的下载队列不受影响(否则 MCP server 一停就 cancel 掉 UI 的在飞下载)。
+        // 🔴🔴 核心断言:**容器 Dispose 没有连带 Dispose app 的下载队列**。
+        //
+        // ⚠️ 这里的断言**必须**是 IsDisposed,不能是「Enqueue 之后 item.Id != Guid.Empty」——
+        //   Enqueue 根本不碰 `_slots` / `_shutdownCts` ⇒ 即使队列真的被 Dispose 了,
+        //   那条断言**照样绿** ⇒ 假绿的回归网。
+        //   (最终评审 M-4:老版本正是这个假绿测试 —— 将来若有人把注册方式改成
+        //    AddSingleton<DownloadsQueueService>(),容器就会接管它的 Dispose,
+        //    app 的在飞下载会在用户改个端口时莫名取消,而老测试绿灯通过。)
+        Assert.False(
+            _app.DownloadsQueueService.IsDisposed,
+            "容器 Dispose 不该连带 Dispose app 的下载队列 —— 否则 MCP server 一停就 cancel 掉 UI 的在飞下载");
+
+        // 队列仍然可用(顺带证明它没被 Dispose 到半残状态)。
         var item = _app.DownloadsQueueService.Enqueue(
             new ModelEntry { Title = "T12 冒烟", Source = ModelSourceKind.CivitAi, SourceId = "t12" },
             new ModelVersionEntry { Name = "v1" },
@@ -220,6 +234,50 @@ public sealed class McpLifecycleTests : IDisposable
             Path.Combine(_tempDir, "models", "t12.safetensors"));
 
         Assert.NotEqual(Guid.Empty, item.Id);
+    }
+
+    [Fact]
+    public void DisposingTheContainerTwice_StillDoesNotDisposeTheAppQueue()
+    {
+        var sp = BuildContainer();
+        Assert.NotNull(sp.GetService<DownloadsQueueService>());
+
+        sp.Dispose();
+        sp.Dispose();
+
+        // 幂等性检查:第二次 Dispose 不该把 app 的队列带走。
+        Assert.False(_app.DownloadsQueueService.IsDisposed);
+    }
+
+    /// <summary>
+    /// 🔴 最终评审 M-4 的**反向护栏**:证明 <see cref="DownloadsQueueService.IsDisposed"/>
+    /// 这个探针**真的会变 true** —— 否则上面那条测试就是「断言一个永远为 false 的常量」,
+    /// 等于换了个壳的假绿。
+    ///
+    /// <para>做法:直接 Dispose 队列本身,断言标记位翻成 true。</para>
+    /// </summary>
+    [Fact]
+    public void TheQueueItself_ReportsDisposed_WhenItIsActuallyDisposed()
+    {
+        var probe = new DownloadsQueueService(
+            (version, modelsDir, log, progress, kind, ct) =>
+                Task.FromResult(new ModelDownloadResult { Success = true }),
+            new DownloadsRepository(_tempDir, _logger),
+            Path.Combine(_tempDir, "models"),
+            maxConcurrent: 1,
+            logger: _logger);
+
+        Assert.False(probe.IsDisposed);
+
+        probe.Dispose();
+
+        Assert.True(probe.IsDisposed, "队列真被 Dispose 了,探针必须能观测到");
+
+        // 幂等:第二次 Dispose 也不能漏置标记位
+        // (Dispose 开头有 `_shutdownCts.IsCancellationRequested` 的 early-return,
+        //  标记位必须在它之前置 —— 见生产代码里的注释)。
+        probe.Dispose();
+        Assert.True(probe.IsDisposed);
     }
 
     // —— 红线 4:工具集合来自 McpToolRegistry.CreateAll ——————————————————

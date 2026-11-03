@@ -26,6 +26,25 @@ public sealed class DownloadsQueueService : IDisposable
     public ObservableCollection<DownloadItem> Failed { get; } = new();
     public ObservableCollection<DownloadItem> Cancelled { get; } = new();
 
+    /// <summary>
+    /// 🔴 v1.0.0.x (2026-11-03)最终评审 M-4:<b>本服务是否已被 Dispose</b>。
+    ///
+    /// <para><b>为什么需要这个标记</b>:Ruling 33 是一条**真实且重要**的不变量 ——
+    /// 「停止 MCP server 不能取消 app 的在飞下载」(下载队列是 app 级实例,
+    /// 不是 MCP 容器 new 的 ⇒ 容器 Dispose 时不该连带 Dispose 它)。
+    /// 原来的回归网测的是 <c>Enqueue</c> 之后 <c>item.Id != Guid.Empty</c>,
+    /// 而 <c>Enqueue</c> **根本不碰</c> <c>_slots</c> / <c>_shutdownCts</c>
+    /// ⇒ 即使容器真的 Dispose 了队列,那条断言**照样绿**
+    /// ⇒ 将来若有人把注册方式改成 <c>AddSingleton&lt;DownloadsQueueService&gt;()</c>,
+    /// 容器就会接管它的 Dispose,app 的在飞下载会在用户改个端口时莫名取消,
+    /// 而那条测试**绿灯通过** —— 假绿的回归网。</para>
+    ///
+    /// <para><b>为什么是 <c>internal</c></b>:这是给测试用的可观测痕迹,
+    /// 不属于生产 API 面 ⇒ 用 <c>internal</c> + 项目已有的
+    /// <c>InternalsVisibleTo("ComfyUI.Manager.Tests")</c> 暴露给测试程序集。</para>
+    /// </summary>
+    internal bool IsDisposed { get; private set; }
+
     private readonly Func<ModelVersionEntry, string, IProgress<string>?, IProgress<ModelDownloadProgress>?, ModelKind?, CancellationToken, Task<ModelDownloadResult>> _downloadAsync;
     // v1.0.0.x (2026-09-23) T57:可选 size probe 委托 — Enqueue 时若 version.SizeBytes=0
     // 用 HEAD 拿 Content-Length。null 时跳过 probe 走原 Enqueue 路径。
@@ -426,6 +445,12 @@ public sealed class DownloadsQueueService : IDisposable
 
     public void Dispose()
     {
+        // 🔴 v1.0.0.x (2026-11-03)最终评审 M-4:标记 Dispose 已发生。
+        // ⚠️ 必须放在下面的幂等 early-return **之前** —— 否则第二次调用 Dispose
+        //    会因为 `_shutdownCts.IsCancellationRequested` 直接返回 ⇒ 标记位漏置 ⇒
+        //    回归网又变成假绿。
+        IsDisposed = true;
+
         // 1. Signal shutdown to worker + all in-flight RunOneAsync (their itemCts is linked to _shutdownCts).
         // 2. Wait for worker to exit. WorkerLoop checks ct.IsCancellationRequested on every iteration.
         // 3. Worker only exits after all in-flight RunOne have reached their finally blocks (which release slots).

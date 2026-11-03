@@ -207,21 +207,31 @@ public static class McpErrorMapper
     /// <summary>
     /// <see cref="ServiceLaunchException"/> 的四义分流:端口冲突 vs 其它启动失败。
     ///
-    /// <para><b>⚠️ 脆弱点(文案依赖)</b>:判定依据是生产文案里的「被占用」三个字。
-    /// 生产代码的文案是「端口 {port} <b>已被占用</b>,无法启动 env '{env.Name}'」
-    /// (<c>Infrastructure/ProcessLauncher.cs:181</c>),「已被占用」同样包含「被占用」子串。
-    /// <b>如果将来把这句文案本地化 / 改写,必须同步修改这里的判定字符串</b>,
-    /// 否则端口冲突会被误报成 SERVICE_LAUNCH_FAILED(AI 不再提示换端口)。</para>
+    /// <para>🔴 v1.0.0.x (2026-11-03)最终评审 M-3:<b>优先用结构化标记判定</b>。
+    /// 异常现在携带 <c>IsPortConflict</c>(见
+    /// <c>Infrastructure/ServiceLaunchException.cs</c>),端口冲突的抛出点
+    /// (<c>ProcessLauncher.cs:181</c>)会显式标注 ⇒ <b>不再依赖生产文案</b>。</para>
     ///
-    /// <para>更好的做法是给 <see cref="ServiceLaunchException"/> 加一个结构化成员
-    /// (如 <c>bool IsPortConflict</c>),但那要改生产代码 <c>ProcessLauncher.cs</c>,
-    /// 超出本 task 范围 —— 已记入 task-3-report.md 交由控制者裁决。</para>
+    /// <para><b>⚠️ 为什么保留文案匹配作为兜底</b>:判定必须对
+    /// <b>所有</b> <see cref="ServiceLaunchException"/> 实例保持向后兼容 ——
+    /// 第三方 / 测试代码可以用旧的构造方式抛,它们没有标记位。
+    /// ⇒ 规则:<b>标记位为 true ⇒ 端口冲突</b>(确定);
+    /// <b>标记位缺失 ⇒ 回退到旧的文案匹配</b>(兼容既有行为,行为不变)。
+    /// 这样本次改动是<b>纯粹的加固</b>:对既有实例的行为逐字节相同,
+    /// 只是让「确定的」那部分不再依赖文案。</para>
+    ///
+    /// <para><b>剩下的残余风险</b>:旧的兜底路径仍是文案依赖。
+    /// 但生产代码里**唯一**的端口冲突抛出点已经改用结构化标记 ⇒
+    /// 兜底路径实际上只在第三方 / 测试抛出的旧式异常上生效 ——
+    /// 那条路上文案本来就是调用方自己写的,耦合由调用方自己负责。</para>
     /// </summary>
     private static McpError MapServiceLaunch(ServiceLaunchException ex, string safeMessage)
     {
         const string portConflictMarker = "被占用";
 
-        var isPortConflict = safeMessage.Contains(portConflictMarker, StringComparison.Ordinal);
+        // 🔴 结构化判定优先(新代码的端口冲突抛出点都走这条)。
+        var isPortConflict = ex.IsPortConflict
+            || safeMessage.Contains(portConflictMarker, StringComparison.Ordinal);
         var code = isPortConflict ? PortInUse : ServiceLaunchFailed;
 
         return new McpError(code, safeMessage, Detail("exception", nameof(ServiceLaunchException)));

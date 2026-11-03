@@ -178,8 +178,11 @@ public sealed class ProcessLauncher : IDisposable
 
             if (IsPortInUse("127.0.0.1", port))
             {
+                // 🔴 v1.0.0.x (2026-11-03)最终评审 M-3:带上结构化的「端口冲突」标记。
+                //   判定方读 IsPortConflict,**不再**匹配消息里的「被占用」三个字
+                //   ⇒ 这句文案将来被本地化 / 改写也不会让错误分流静默失效。
                 throw new ServiceLaunchException(
-                    $"端口 {port} 已被占用,无法启动 env '{env.Name}'");
+                    $"端口 {port} 已被占用,无法启动 env '{env.Name}'", port);
             }
 
             // v0.6.7.3 + v0.6.11+ T2:启动前检查并重建 Models junction(改 DefaultModelsDirectory 后自动生效)。

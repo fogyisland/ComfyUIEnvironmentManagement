@@ -60,6 +60,57 @@ public sealed class McpErrorMapperTests
     }
 
     /// <summary>
+    /// 🔴 v1.0.0.x (2026-11-03)最终评审 M-3:<b>结构化标记 ⇒ 不依赖文案也能判端口冲突</b>。
+    ///
+    /// <para><b>为什么这条测试是 M-3 的全部价值所在</b>:旧的判定靠消息里有没有
+    /// 「被占用」三个字 ⇒ 只要有人把那句生产文案本地化 / 改写,端口冲突就会
+    /// 被误报成 <c>SERVICE_LAUNCH_FAILED</c> ⇒ AI 不再提示换端口 ⇒ 用同一个坏端口
+    /// 反复重试。⇒ 本测试的消息里<b>刻意没有</b>「被占用」三个字 ——
+    /// 它证明判定已经**不依赖文案**了。</para>
+    /// </summary>
+    [Fact]
+    public void Map_ServiceLaunchException_PortConflictFlag_WorksWithoutTheChineseMarker()
+    {
+        // ⚠️ 消息里**故意不含**「被占用」三个字 —— 这正是本测试的意义。
+        var ex = new ServiceLaunchException("启动 env 失败:端口 8188 不可用", 8188);
+        var err = McpErrorMapper.Map(ex);
+
+        Assert.Equal(McpErrorMapper.PortInUse, err.Code);
+        Assert.Equal(8188, ex.Port);
+        Assert.True(ex.IsPortConflict);
+    }
+
+    /// <summary>
+    /// 🔴 M-3 的**向后兼容护栏**:没有标记位的旧式异常,行为**必须**与改动前完全一致
+    /// (含「被占用」⇒ 端口冲突;不含 ⇒ 笼统启动失败)。
+    /// </summary>
+    [Fact]
+    public void Map_ServiceLaunchException_LegacyExceptionWithoutFlag_KeepsItsPreviousBehavior()
+    {
+        // 旧式 + 含标记词 ⇒ 端口冲突(兜底路径)。
+        var withMarker = McpErrorMapper.Map(new ServiceLaunchException("端口 8188 被占用"));
+        Assert.Equal(McpErrorMapper.PortInUse, withMarker.Code);
+
+        // 旧式 + 不含标记词 ⇒ 笼统启动失败。
+        var withoutMarker = McpErrorMapper.Map(new ServiceLaunchException("进程提前退出"));
+        Assert.Equal(McpErrorMapper.ServiceLaunchFailed, withoutMarker.Code);
+    }
+
+    /// <summary>
+    /// 🔴 M-3:非端口冲突的启动失败**不许**被误判成端口冲突
+    /// (否则 AI 会去换端口 —— 而问题根本不在这)。
+    /// </summary>
+    [Fact]
+    public void Map_ServiceLaunchException_NonPortConflict_StaysServiceLaunchFailed()
+    {
+        var ex = new ServiceLaunchException("无法启动 python 进程: 找不到文件");
+        var err = McpErrorMapper.Map(ex);
+
+        Assert.Equal(McpErrorMapper.ServiceLaunchFailed, err.Code);
+        Assert.False(ex.IsPortConflict);
+    }
+
+    /// <summary>
     /// 粗粒度码留在 Code,细粒度原因码放 Detail["cause_code"] —— 两边信息都不丢。
     /// </summary>
     [Fact]
