@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading;
@@ -76,22 +75,6 @@ public sealed class McpToolSchemaProbeTests
         throw new InvalidOperationException("找不到空闲端口");
     }
 
-    /// <summary>用 SDK 客户端连上 host。</summary>
-    private static async Task<McpClient> ConnectAsync(string baseUrl, string bearerToken)
-    {
-        var http = new HttpClient();
-        http.DefaultRequestHeaders.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearerToken);
-
-        var transport = new HttpClientTransport(
-            new HttpClientTransportOptions { Endpoint = new Uri(baseUrl) },
-            http,
-            loggerFactory: null,
-            ownsHttpClient: false);
-
-        return await McpClient.CreateAsync(transport, null, null, CancellationToken.None);
-    }
-
     /// <summary>
     /// 探针本体:参数形状刻意覆盖「必填 / 有默认值 / 可空 / 可空枚举 / CancellationToken」五类。
     /// </summary>
@@ -131,7 +114,8 @@ public sealed class McpToolSchemaProbeTests
         await using var host = new McpServerHost(port, "probe-token", null, tools);
         await host.StartAsync();
 
-        await using var client = await ConnectAsync(host.BaseUrl, "probe-token");
+        await using var connection = await McpServerHostTests.ConnectAsync(host.BaseUrl, "probe-token");
+        var client = connection.Client;
         var list = await client.ListToolsAsync();
         var tool = Assert.Single(list);
 
@@ -188,7 +172,8 @@ public sealed class McpToolSchemaProbeTests
         await using var host = new McpServerHost(port, "probe-token", null, tools);
         await host.StartAsync();
 
-        await using var client = await ConnectAsync(host.BaseUrl, "probe-token");
+        await using var connection = await McpServerHostTests.ConnectAsync(host.BaseUrl, "probe-token");
+        var client = connection.Client;
         var result = await client.CallToolAsync(new CallToolRequestParams
         {
             Name = "schema_probe",
@@ -231,7 +216,8 @@ public sealed class McpToolSchemaProbeTests
         await using var host = new McpServerHost(port, "probe-token", null, tools);
         await host.StartAsync();
 
-        await using var client = await ConnectAsync(host.BaseUrl, "probe-token");
+        await using var connection = await McpServerHostTests.ConnectAsync(host.BaseUrl, "probe-token");
+        var client = connection.Client;
         var result = await client.CallToolAsync(new CallToolRequestParams
         {
             Name = "schema_probe",
@@ -290,7 +276,8 @@ public sealed class McpToolSchemaProbeTests
         await using var host = new McpServerHost(port, "probe-token", null, tools);
         await host.StartAsync();
 
-        await using var client = await ConnectAsync(host.BaseUrl, "probe-token");
+        await using var connection = await McpServerHostTests.ConnectAsync(host.BaseUrl, "probe-token");
+        var client = connection.Client;
 
         // —— schema 里必须是 camelCase ——
         var list = await client.ListToolsAsync();
@@ -408,7 +395,8 @@ public sealed class McpToolSchemaProbeTests
             });
         await host.StartAsync();
 
-        await using var client = await ConnectAsync(host.BaseUrl, "probe-token");
+        await using var connection = await McpServerHostTests.ConnectAsync(host.BaseUrl, "probe-token");
+        var client = connection.Client;
 
         // —— ① schema 形状 ——
         var list = await client.ListToolsAsync();

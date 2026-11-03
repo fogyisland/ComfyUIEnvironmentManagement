@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading;
@@ -77,22 +76,6 @@ public sealed class McpToolCtorInjectionTests
         throw new InvalidOperationException("找不到空闲端口");
     }
 
-    /// <summary>用 SDK 客户端连上 host。</summary>
-    private static async Task<McpClient> ConnectAsync(string baseUrl, string bearerToken)
-    {
-        var http = new HttpClient();
-        http.DefaultRequestHeaders.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearerToken);
-
-        var transport = new HttpClientTransport(
-            new HttpClientTransportOptions { Endpoint = new Uri(baseUrl) },
-            http,
-            loggerFactory: null,
-            ownsHttpClient: false);
-
-        return await McpClient.CreateAsync(transport, null, null, CancellationToken.None);
-    }
-
     /// <summary>测试用的假服务 —— 有一个标记值,用来证明 tool 真的拿到了容器里的实例。</summary>
     public sealed class MarkerService
     {
@@ -133,7 +116,8 @@ public sealed class McpToolCtorInjectionTests
 
         await host.StartAsync();
 
-        await using var client = await ConnectAsync(host.BaseUrl, "ctor-token");
+        await using var connection = await McpServerHostTests.ConnectAsync(host.BaseUrl, "ctor-token");
+        var client = connection.Client;
         var result = await client.CallToolAsync(new CallToolRequestParams
         {
             Name = "ctor_probe",
@@ -219,7 +203,8 @@ public sealed class McpToolCtorInjectionTests
 
         await host.StartAsync();
 
-        await using var client = await ConnectAsync(host.BaseUrl, "e2e-token");
+        await using var connection = await McpServerHostTests.ConnectAsync(host.BaseUrl, "e2e-token");
+        var client = connection.Client;
 
         var dashboard = await client.CallToolAsync(new CallToolRequestParams
         {
