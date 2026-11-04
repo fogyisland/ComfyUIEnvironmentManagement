@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ComfyUI.Manager.Data;
@@ -57,6 +58,30 @@ public class NodeOperationsProgressTests : IDisposable
         _logger.Dispose();
     }
 
+    /// <summary>
+    /// 🔴 v1.0.0.x (2026-11-05):**条件等待**替代固定 <c>Task.Delay(200)</c>。
+    ///
+    /// <para><b>为什么</b>:<see cref="NodeOperations.WrapProgress"/> 返回的是
+    /// <c>new Progress&lt;string&gt;(...)</c> —— 它<b>异步投递</b>到捕获的
+    /// SynchronizationContext(测试里没有 SyncContext ⇒ 走线程池)。
+    /// 测试自己又用了一层 <c>new Progress&lt;string&gt;</c> ⇒ <b>双层异步投递</b>。
+    /// 固定 <c>Delay(200)</c> 在空闲机器上够,但在全量套件并行跑、线程池被占满时
+    /// 可能一行都还没回调完 ⇒ <c>Assert.Equal(2, lines.Count)</c> 假红。</para>
+    ///
+    /// <para><b>做法</b>:每 10ms 检查一次条件,满足就立刻继续,最多等
+    /// <paramref name="timeout"/>。超时不抛 —— 由调用方的断言给出真实失败信息
+    /// (那比「等待超时」更有诊断价值)。</para>
+    /// </summary>
+    private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition()) return;
+            await Task.Delay(10);
+        }
+    }
+
     /// <summary>既有 InstallAsync/UpgradeAsync/DownloadAsync 测试不关心 diff — noop service。</summary>
     private static NodeInstallDiffService NoopDiffService() =>
         new((_, _, _, _) => Task.FromResult(new ProcessResult(true, 0, "[]", "")));
@@ -88,7 +113,7 @@ public class NodeOperationsProgressTests : IDisposable
     public async Task DownloadAsync_WithProgress_ForwardsProgressToGitRunner()
     {
         var lines = new List<string>();
-        var progress = new Progress<string>(line => lines.Add(line));
+        var progress = new Progress<string>(line => { lock (lines) { lines.Add(line); } });
         _git.NextStderrLines = new[] { "Receiving objects:  45%", "Receiving objects: 100%" };
 
         SeedEnv("env-x", _tmpDir);
@@ -96,32 +121,35 @@ public class NodeOperationsProgressTests : IDisposable
         var result = await _ops.DownloadAsync(_tmpDir, "test-node", "https://example.com/repo.git", progress: progress);
 
         Assert.True(result.Success);
-        await Task.Delay(200);
-        Assert.Equal(2, lines.Count);
-        Assert.Equal("Receiving objects:  45%", lines[0]);
+        await WaitUntilAsync(() => { lock (lines) { return lines.Count >= 2; } }, TimeSpan.FromSeconds(10));
+        lock (lines)
+        {
+            Assert.Equal(2, lines.Count);
+            Assert.Equal("Receiving objects:  45%", lines[0]);
+        }
     }
 
     [Fact]
     public async Task InstallAsync_WithProgress_ForwardsProgressToGitRunner()
     {
         var lines = new List<string>();
-        var progress = new Progress<string>(line => lines.Add(line));
+        var progress = new Progress<string>(line => { lock (lines) { lines.Add(line); } });
         _git.NextStderrLines = new[] { "Receiving objects:  25%", "Resolving deltas: 100%" };
 
         SeedEnv("env-x", _tmpDir);
 
         var result = await _ops.InstallAsync("env-x", "test-node", "https://example.com/repo.git", progress: progress);
 
-        await Task.Delay(200);
+        await WaitUntilAsync(() => { lock (lines) { return lines.Count >= 2; } }, TimeSpan.FromSeconds(10));
         Assert.True(result.Success);
-        Assert.Equal(2, lines.Count);
+        lock (lines) { Assert.Equal(2, lines.Count); }
     }
 
     [Fact]
     public async Task UpgradeAsync_WithProgress_ForwardsProgressToGitRunner()
     {
         var lines = new List<string>();
-        var progress = new Progress<string>(line => lines.Add(line));
+        var progress = new Progress<string>(line => { lock (lines) { lines.Add(line); } });
         _git.NextStderrLines = new[] { "remote: Counting objects: 100", "Receiving objects:  60%" };
 
         // Prep: 已有 env + node row + targetDir
@@ -139,9 +167,9 @@ public class NodeOperationsProgressTests : IDisposable
 
         var result = await _ops.UpgradeAsync("env-x", "test-node", progress: progress);
 
-        await Task.Delay(200);
+        await WaitUntilAsync(() => { lock (lines) { return lines.Count >= 2; } }, TimeSpan.FromSeconds(10));
         Assert.True(result.Success);
-        Assert.Equal(2, lines.Count);
+        lock (lines) { Assert.Equal(2, lines.Count); }
     }
 
     [Fact]
@@ -154,7 +182,9 @@ public class NodeOperationsProgressTests : IDisposable
 
         await _ops.DownloadAsync(_tmpDir, "test-node", "https://example.com/repo.git", progress: progress);
 
-        await Task.Delay(500); // let logger flush
+        await WaitUntilAsync(
+            () => _logger.ReadLines().Any(l => l.Contains("Receiving objects:  50%")),
+            TimeSpan.FromSeconds(10));
         var lines = _logger.ReadLines();
         Assert.Contains(lines, l => l.Contains("Receiving objects:  50%"));
     }
