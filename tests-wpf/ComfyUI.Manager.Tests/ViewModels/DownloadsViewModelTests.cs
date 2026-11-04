@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -11,19 +12,185 @@ using Xunit;
 
 namespace ComfyUI.Manager.Tests.ViewModels;
 
-public class DownloadsViewModelTests
+/// <summary>
+/// 🔴 v1.0.0.x (2026-11-03)—— 本类必须实现 <see cref="IDisposable"/>,
+/// 否则**每跑一次全量套件就泄漏 54 个永不停止的 worker 循环**。
+///
+/// <para><b>机理</b>:<see cref="DownloadsQueueService"/> 的构造器会起
+/// <c>Task.Run(RunWorkerLoopAsync)</c>,循环体是 <c>await Task.Delay(100, ct)</c> ——
+/// 这个循环<b>只有</b> <c>Dispose()</c> 里的 <c>_shutdownCts.Cancel()</c> 能让它退出。
+/// 而本文件此前 <c>new DownloadsQueueService</c> 3 次、<c>Dispose</c> <b>0 次</b>,
+/// 类也<b>没</b>实现 <see cref="IDisposable"/> ⇒ 54 个用例各泄漏一个常驻轮询循环。</para>
+///
+/// <para><b>后果</b>:这些循环每 100ms 醒一次,持续争抢线程池线程。
+/// xUnit v2 的 collection 工作线程池是<b>固定大小</b>,被阻塞的 collection 占满线程后
+/// 后续 collection 排不上队 ⇒ 全量套件表现为「<b>卡死</b>」且<b>卡点每轮不同</b>
+/// (详见 <c>release/bloat-audit-functest-2026-10-13/FULLSUITE_HANG_DIAGNOSIS.md</c> §7.6)。</para>
+///
+/// <para><b>修法</b>:本类实现 <see cref="IDisposable"/>,把所有 new 出来的
+/// <see cref="DownloadsQueueService"/> 登记到 <c>_createdServices</c>,
+/// 由 <see cref="Dispose"/> 统一回收。<see cref="DownloadsQueueService.Dispose"/>
+/// 本身是<b>幂等</b>的(有 <c>_shutdownCts.IsCancellationRequested</c> early-return),
+/// 重复调用安全。</para>
+///
+/// <para>⚠️ <b>为什么这不是「顺手优化」</b>:它是全量套件能否跑出完整 summary 的
+/// <b>前置条件</b> —— 没有它,回归门实际上是失效的。</para>
+/// </summary>
+public class DownloadsViewModelTests : IDisposable
 {
-    private static (DownloadsQueueService svc, DownloadsViewModel vm, RecordingSink sink) Setup()
+    /// <summary>
+    /// 本用例创建的所有 <see cref="DownloadsQueueService"/>(含 helper 里的),
+    /// 由 <see cref="Dispose"/> 统一回收 ⇒ 每个 worker 循环都能被 cancel 掉。
+    /// </summary>
+    private readonly List<DownloadsQueueService> _createdServices = new();
+
+    /// <summary>
+    /// 登记并返回新建的 <see cref="DownloadsQueueService"/>(保证一定会被 Dispose)。
+    /// </summary>
+    private DownloadsQueueService Track(DownloadsQueueService svc)
+    {
+        _createdServices.Add(svc);
+        return svc;
+    }
+
+    /// <summary>
+    /// 回收本用例创建的全部 <see cref="DownloadsQueueService"/> ⇒ 停掉它们的 worker 循环。
+    ///
+    /// <para>⚠️ <b>为什么单个 svc 的 Dispose 失败不直接抛</b>:它不该让**断言已经通过**的
+    /// 其它侧效应变成失败 —— 但也<b>不静默</b>:失败会写进 xUnit 的测试输出
+    /// (构造函数注入的 <see cref="Xunit.Abstractions.ITestOutputHelper"/>,与本仓库其它测试一致),
+    /// 排障时能看到「哪个 svc 没被回收干净」。</para>
+    ///
+    /// <para>🔴 <b>但「回收后 IsDisposed 仍为 false」必须让用例失败</b> ——
+    /// 那才是本类存在的全部意义:worker 循环没被停掉 ⇒ 泄漏一个常驻轮询任务。
+    /// 这里用 <b>Dispose 后读探针</b>做断言,而不是「Dispose 没抛异常」:
+    /// 后者与「有没有真的停掉 worker」不是同一件事(见 memory
+    /// <c>feedback-false-green-regression-net</c>)。</para>
+    /// </summary>
+    public void Dispose()
+    {
+        var notReclaimed = new List<string>();
+
+        foreach (var svc in _createdServices)
+        {
+            try
+            {
+                svc.Dispose();
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException || ex is InvalidOperationException)
+            {
+                var message = $"[警告] DownloadsQueueService 回收抛异常(不影响断言): {ex.Message}";
+                if (_output is not null)
+                {
+                    _output.WriteLine(message);
+                }
+                else
+                {
+                    Console.WriteLine(message);
+                }
+            }
+
+            // 🔴 探针在 `Dispose()` 的幂等 early-return **之前**置位,
+            //    所以「Dispose 真的执行过」必然令 IsDisposed 变 true。
+            if (!svc.IsDisposed)
+            {
+                notReclaimed.Add($"svc#{_createdServices.IndexOf(svc)}");
+            }
+        }
+
+        _createdServices.Clear();
+
+        if (notReclaimed.Count > 0)
+        {
+            // 🔴 让用例失败(而不是只留一行输出):漏回收 = worker 循环仍在跑
+            //    = 全量套件线程池被逐步榨干 ⇒ 回归门失效。
+            throw new InvalidOperationException(
+                $"本用例有 {notReclaimed.Count} 个 DownloadsQueueService 未被回收"
+                + $"(IsDisposed 仍为 false ⇒ worker 循环仍在跑):{string.Join(", ", notReclaimed)}");
+        }
+    }
+
+    /// <summary>
+    /// xUnit 的测试输出通道(用于 Dispose 失败时留下痕迹)。构造函数注入,可能为 null。
+    /// </summary>
+    private readonly Xunit.Abstractions.ITestOutputHelper? _output;
+
+    public DownloadsViewModelTests(Xunit.Abstractions.ITestOutputHelper? output = null)
+    {
+        _output = output;
+    }
+
+    private (DownloadsQueueService svc, DownloadsViewModel vm, RecordingSink sink) Setup()
     {
         var repo = new DownloadsRepository(Path.GetTempPath());  // ignore actual file
-        var svc = new DownloadsQueueService(
+        var svc = Track(new DownloadsQueueService(
             downloadAsync: (_, _, _, _, _, _) => Task.FromResult(new ModelDownloadResult { Success = true }),
             repo: repo,
-            modelsDir: Path.GetTempPath());
+            modelsDir: Path.GetTempPath()));
         var sink = new RecordingSink();
         var settings = new Settings { DefaultModelsDirectory = Path.GetTempPath() };
         var vm = new DownloadsViewModel(svc, sink.ResolveImportAsync, sink.ShowDialogAsync, settings, logger: null);
         return (svc, vm, sink);
+    }
+
+    // ==================================================================================
+    // 🔴 登记完整性护栏(`Track` 的三个构造点各一条)
+    //
+    // 为什么需要:本类的防泄漏能力**完全依赖**「每个 new 出来的
+    // DownloadsQueueService 都经过 Track」。若将来有人新增一个构造点却忘了 Track,
+    // 那个 svc 就永远不会被 Dispose ⇒ worker 循环泄漏 ⇒ 全量套件线程池被榨干,
+    // 而 `Dispose()` 的判据(遍历 `_createdServices`)会**因为它不在列表里而照样通过**
+    // ⇒ 典型的假绿。
+    //
+    // 这三条断言的是「Setup / 两个 helper 确实把实例登记进了 _createdServices」——
+    // **语义断言**,不是对源码文本做 grep(文件级 grep 会被注释里的字面量误伤,
+    // 见 memory `feedback-static-grep-test-scope`)。
+    // ==================================================================================
+
+    /// <summary>
+    /// <see cref="Setup"/> 必须登记它创建的队列服务,否则 49 个用例各泄漏一个 worker。
+    /// </summary>
+    [Fact]
+    public void Setup_RegistersTheQueueService_SoItsWorkerCanBeStoppedOnDispose()
+    {
+        var before = _createdServices.Count;
+
+        var (svc, _, _) = Setup();
+
+        Assert.Equal(before + 1, _createdServices.Count);
+        Assert.Contains(svc, _createdServices);
+    }
+
+    /// <summary>
+    /// <see cref="CreateVmWithDialogMock"/> 创建的队列服务也必须登记
+    /// (它此前是 helper 里 new 的、连回收路径都没有)。
+    /// </summary>
+    [Fact]
+    public void CreateVmWithDialogMock_RegistersTheQueueService_SoItsWorkerCanBeStoppedOnDispose()
+    {
+        var before = _createdServices.Count;
+
+        _ = CreateVmWithDialogMock(
+            (ModelKind.LORA, DownloadToModelsDialogViewModel.DownloadMode.Enqueue, "loras", "x.safetensors"),
+            out var queueMock,
+            out _);
+
+        Assert.Equal(before + 1, _createdServices.Count);
+        Assert.Contains(queueMock, _createdServices);
+    }
+
+    /// <summary>
+    /// <see cref="CreateVmWithDefaultDialog"/> 创建的队列服务也必须登记。
+    /// </summary>
+    [Fact]
+    public void CreateVmWithDefaultDialog_RegistersTheQueueService_SoItsWorkerCanBeStoppedOnDispose()
+    {
+        var before = _createdServices.Count;
+
+        _ = CreateVmWithDefaultDialog(out var queueMock);
+
+        Assert.Equal(before + 1, _createdServices.Count);
+        Assert.Contains(queueMock, _createdServices);
     }
 
     [Fact]
@@ -949,17 +1116,17 @@ public class DownloadsViewModelTests
 
     // 4-tuple showDialog mock helper — 模拟 MainViewModel.ShowDownloadToModelsDialogAndEnqueueAsync
     // 4-tuple 返 (kind, mode, subfolder, fileName)。Cancel 路径返 (Unknown, Cancel, "", "")。
-    private static DownloadsViewModel CreateVmWithDialogMock(
+    private DownloadsViewModel CreateVmWithDialogMock(
         (ModelKind kind, DownloadToModelsDialogViewModel.DownloadMode mode, string subfolder, string fileName) dialogReturns,
         out DownloadsQueueService queueMock,
         out Action dialogCalledAssertion)
     {
         var dir = TestModelsDir;
         var repo = new DownloadsRepository(Path.GetTempPath());
-        var svc = new DownloadsQueueService(
+        var svc = Track(new DownloadsQueueService(
             downloadAsync: (_, _, _, _, _, _) => Task.FromResult(new ModelDownloadResult { Success = true }),
             repo: repo,
-            modelsDir: dir);
+            modelsDir: dir));
         var settings = new Settings { DefaultModelsDirectory = dir };
         bool dialogCalled = false;
         var vm = new DownloadsViewModel(
@@ -977,15 +1144,15 @@ public class DownloadsViewModelTests
         return vm;
     }
 
-    private static DownloadsViewModel CreateVmWithDefaultDialog(
+    private DownloadsViewModel CreateVmWithDefaultDialog(
         out DownloadsQueueService queueMock)
     {
         var dir = TestModelsDir;
         var repo = new DownloadsRepository(Path.GetTempPath());
-        var svc = new DownloadsQueueService(
+        var svc = Track(new DownloadsQueueService(
             downloadAsync: (_, _, _, _, _, _) => Task.FromResult(new ModelDownloadResult { Success = true }),
             repo: repo,
-            modelsDir: dir);
+            modelsDir: dir));
         var settings = new Settings { DefaultModelsDirectory = dir };
         // Default dialog 返 (LORA, Enqueue, "loras", "Foo Bar-v1.0.safetensors")
         var vm = new DownloadsViewModel(
