@@ -222,19 +222,34 @@ public class NodelistIngestorTests : IDisposable
         await _ingestor.IngestAsync(jsonPath, "github.com", null,
             forceFull: false, progress: capture, ct: CancellationToken.None);
 
-        // 断言:7 种 Kind 都至少出现 1 次
+        // 断言:各 Kind 都至少出现 1 次
         Assert.Contains(events, e => e.Kind == NodelistIngestor.IngestEventKind.Started);
         Assert.Contains(events, e => e.Kind == NodelistIngestor.IngestEventKind.EntryUpserted);
-        Assert.Contains(events, e => e.Kind == NodelistIngestor.IngestEventKind.EntrySkipped);
+        // 🔴 v1.0.0.x (2026-11-05):这里原来断言的是 EntrySkipped —— 那条路径已在
+        // nodelist-cloud-sync-field-diff spec §4.3 删除(enum 值保留只为 binary compat,
+        // 生产代码**不再 emit**,见 NodelistIngestor.cs 的 [Obsolete])。
+        // 现在的语义:每条 entry 都触发 GitHub fetch ⇒「已存在」不再跳过,而是
+        // upsert 后由 UpsertEntry 的返回值区分 **EntryUpserted(字段有变化)**
+        // 与 **EntryUnchanged(字段无变化)**。
+        // ⇒ 断言跟着契约走,断 EntryUnchanged。
+        Assert.Contains(events, e => e.Kind == NodelistIngestor.IngestEventKind.EntryUnchanged);
         Assert.Contains(events, e => e.Kind == NodelistIngestor.IngestEventKind.DetailFailed);
         var completed = events.FindLast(e => e.Kind == NodelistIngestor.IngestEventKind.Completed);
         Assert.NotNull(completed);
         Assert.NotNull(completed!.Result);
         Assert.Equal(2, completed.Result.EntriesScanned);
-        Assert.Equal(1, completed.Result.EntriesNew);    // authorA
-        Assert.Equal(1, completed.Result.EntriesSkipped); // authorB
-        // queryService=null → 1 条 detail fetch 抛 NRE → DetailsFailed=1
-        Assert.Equal(1, completed.Result.DetailsFailed);
+        Assert.Equal(1, completed.Result.EntriesNew);       // authorA
+        // 🔴 v1.0.0.x (2026-11-05):`EntriesSkipped` 已 deprecated,运行时**恒为 0**
+        // (见 NodelistIngestor.cs 的字段注释 + IngestResult 构造处的 `0, //  deprecated`)。
+        // 原断言 `Assert.Equal(1, ...EntriesSkipped)` 断的是**已删除的旧语义**。
+        // 「已存在且无字段变化」现在计入 EntriesUnchanged。
+        Assert.Equal(0, completed.Result.EntriesSkipped);
+        Assert.Equal(1, completed.Result.EntriesUnchanged);  // authorB
+        // 🔴 v1.0.0.x (2026-11-05):DetailsFailed 从 1 改成 2 —— 同一个契约变更的下游。
+        // 旧语义:authorB 被「跳过」⇒ 不 fetch detail ⇒ 只有 authorA 失败 ⇒ 1。
+        // 新语义(**每条 entry 都 fetch**):authorA 与 authorB 各失败一次 ⇒ 2。
+        // queryService=null,两条都在 `_queryService.FetchRepoMetadataAsync(...)` 抛 NRE。
+        Assert.Equal(2, completed.Result.DetailsFailed);
         Assert.Equal(0, completed.Result.DetailsWritten);
 
         // payload 字段正确
@@ -245,9 +260,10 @@ public class NodelistIngestorTests : IDisposable
             e.Kind == NodelistIngestor.IngestEventKind.EntryUpserted && e.Author == "authorA")!;
         Assert.Equal("repoA", upserted.RepoName);
 
-        var skipped = events.Find(e =>
-            e.Kind == NodelistIngestor.IngestEventKind.EntrySkipped && e.Author == "authorB")!;
-        Assert.Equal("repoB", skipped.RepoName);
+        // 🔴 v1.0.0.x (2026-11-05):EntrySkipped → EntryUnchanged(理由见上面的断言处)。
+        var unchanged = events.Find(e =>
+            e.Kind == NodelistIngestor.IngestEventKind.EntryUnchanged && e.Author == "authorB")!;
+        Assert.Equal("repoB", unchanged.RepoName);
     }
 
     /// <summary>Helper:简单 IProgress&lt;T&gt; 实现,同步执行 callback(测试同步断言用)。</summary>
