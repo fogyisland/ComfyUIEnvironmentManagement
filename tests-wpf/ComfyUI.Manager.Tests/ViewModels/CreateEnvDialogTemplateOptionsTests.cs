@@ -34,7 +34,6 @@ public class CreateEnvDialogTemplateOptionsTests
         Dictionary<string, TemplateConfig>? templates = null,
         string projectRoot = "C:/fake-root")
     {
-        File.AppendAllText(@"C:\tmp\t32_debug.log", $"--- BuildVm start templates={(templates?.Count ?? -1)} ---\n");
         // SystemTemplateLibraryDir 指向一个真实临时目录 + 给每个 template 建子目录
         // → LocalDirExists 返 true(否则 LocalSourceDir = "<Kind>" 找不到,filter 把所有
         // template 都过滤掉,TemplateOptions 永远是空)。
@@ -55,14 +54,6 @@ public class CreateEnvDialogTemplateOptionsTests
                 File.WriteAllText(Path.Combine(dir, ".gitkeep"), "");
             }
         }
-        // Debug
-        var debugLog = $"[T32 debug] templates.Count={settings.Templates.Count}, systemLib={systemLib}\n";
-        foreach (var kvp in settings.Templates)
-        {
-            var resolved = Path.Combine(systemLib, kvp.Value.LocalSourceDir);
-            debugLog += $"  template {kvp.Key} Kind={kvp.Value.Kind} LocalSrc={kvp.Value.LocalSourceDir} Verified={kvp.Value.Verified} DirExists={Directory.Exists(resolved)} NotDeveloped={kvp.Value.NotDeveloped}\n";
-        }
-        File.WriteAllText(@"C:\tmp\t32_debug.log", debugLog);
 
         var creator = new EnvCreatorService(
             new SqliteConnectionFactory(TempDbPath()),

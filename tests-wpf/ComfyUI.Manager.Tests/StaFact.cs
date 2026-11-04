@@ -25,6 +25,26 @@ namespace ComfyUI.Manager.Tests;
 public static class StaFact
 {
     /// <summary>
+    /// 🔴 v1.0.0.x (2026-11-04):STA action 的**有界**等待上限。
+    ///
+    /// <para>为什么需要上限:原实现是 <c>t.Join()</c>(无参 = 永久等待)。
+    /// 若 <paramref name="action"/> 内部阻塞(例如在同一个 STA 线程上
+    /// <c>Dispatcher.Invoke</c> 到自己、或等一个永远不会被 <c>Set</c> 的
+    /// <see cref="ManualResetEventSlim"/>)⇒ 主 runner 线程**永久挂住**
+    /// ⇒ 整个 testhost 卡死,只能靠外部 timeout 收尸(本项目已因此卡过多次)。</para>
+    ///
+    /// <para>为什么是 120s:正常 STA load test 在**毫秒~秒级**;
+    /// 120s 是「已经彻底不对劲」的量级,不会误伤慢机器上的正常用例。
+    /// 超时后<b>抛异常让该用例失败</b>,而不是挂死整个套件。</para>
+    ///
+    /// <para>⚠️ 超时后那个 STA 线程 <b>仍在跑</b> —— .NET Core 的
+    /// <see cref="Thread.Abort"/> 抛 <see cref="PlatformNotSupportedException"/>,
+    /// 无法强行终止。这是有意的取舍:<b>泄漏一个线程 + 一条明确失败</b>
+    /// 远好过<b>挂死整个测试宿主</b>。</para>
+    /// </summary>
+    private static readonly TimeSpan StaActionTimeout = TimeSpan.FromSeconds(120);
+
+    /// <summary>
     /// 在 STA thread 上跑 <paramref name="action"/>,并确保
     /// <c>Resources/Theme.xaml</c> + <c>Themes/Palette.Light.xaml</c> 已合并到
     /// <see cref="Application.Resources"/>(缺省 Application.Current 在测试下为
@@ -49,7 +69,17 @@ public static class StaFact
         });
         t.SetApartmentState(ApartmentState.STA);
         t.Start();
-        t.Join();
+
+        // 🔴 有界 Join:见 StaActionTimeout 的说明。
+        // Join 成功返回 ⇒ 提供 happens-before 保证 ⇒ 读 caught 安全。
+        if (!t.Join(StaActionTimeout))
+        {
+            throw new InvalidOperationException(
+                $"[StaFact] STA action 超时({StaActionTimeout.TotalSeconds:F0}s)未完成"
+                + " —— 该线程仍在后台运行(无法强行终止),它可能卡在 Dispatcher 调用"
+                + " 或一个永不完成的等待上。这一条用例判定为失败,但不阻塞套件继续。");
+        }
+
         if (caught is not null) throw caught;
     }
 }

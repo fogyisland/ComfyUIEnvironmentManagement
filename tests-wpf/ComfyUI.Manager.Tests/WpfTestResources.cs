@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Windows;
+using System.Windows.Threading;
 
 namespace ComfyUI.Manager.Tests;
 
@@ -26,9 +27,9 @@ namespace ComfyUI.Manager.Tests;
 /// WpfTestResources.EnsureLoaded(WpfTestResources.PaletteVariant.Dark);
 /// </code>
 ///
-/// 注意:必须在 STA thread 内调用(因为 <c>Application.Current</c> 的 STA 模型跟
-/// runner 线程的 MTA 不兼容)。所有 load test 走 <see cref="StaFact.RunOnSTA"/>
-/// 或自己 spin STA thread(本 helper 在调用方控制的 STA thread 内首次被调)。
+/// 注意:必须由 **STA thread** 发起调用(<see cref="StaFact.RunOnSTA"/> 或测试自己
+/// spin 的 STA 线程)—— 这不是为了加载资源(资源在专用泵线程上加载),
+/// 而是因为**消费**这些资源的 WPF 控件只能在 STA 线程上构造。
 /// </summary>
 public static class WpfTestResources
 {
@@ -43,51 +44,35 @@ public static class WpfTestResources
     private const string DarkPaletteUri = "/ComfyUI.Manager;component/Themes/Palette.Dark.xaml";
 
     // 三段独立 flag — 互不阻塞,Light/Dark 可同时加载(测试套件混合跑)。
-    // 每个 flag 单独 lock,因为 Application.Current 的 new Application() 一次,
-    // palette 槽位可分别添加。
-    private static int _appReady;
-    private static int _themeReady;
-    private static int _lightReady;
-    private static int _darkReady;
-    private static readonly object _gate = new();
+    // 只在「泵线程」上读写(每次访问都包在 Dispatcher.Invoke 里)⇒ 无需原子操作。
+    private static bool _themeReady;
+    private static bool _lightReady;
+    private static bool _darkReady;
 
-    /// <summary>
-    /// 🔴 v1.0.0.x (2026-11-04):<see cref="Application"/> 是**线程亲和**的 ——
-    /// 它的 <c>Dispatcher</c> 绑定在**创建它的那一个 STA 线程**上,
-    /// <c>Application.Resources.MergedDictionaries</c> 只能由那个线程改。
-    ///
-    /// <para>⇒ 后果:<b>只有</b>「第一个进入 <c>EnsureLoaded</c> 的那个 STA 线程」
-    /// 能碰 <c>Resources</c>;后续 STA 线程(<see cref="StaFact.RunOnSTA"/> 每次
-    /// 都新建线程!)碰它 ⇒ <c>InvalidOperationException: 另一个线程拥有此
-    /// Dispatcher</c> / <c>该线程无法访问此对象</c>。</para>
-    ///
-    /// <para>⇒ 因此本 helper 的契约是:<b>资源只在「第一个 STA 线程」上加载一次</b>;
-    /// 之后的线程**只等</b>它加载完,**不重复加载</b>。</para>
-    ///
-    /// <para>「等」的实现:一个 <see cref="ManualResetEventSlim"/>(<c>_appReadyEvent</c>)
-    /// 由第一个线程在 <c>new Application()</c> 之后(成功或失败都)<c>Set()</c>;
-    /// 后到的线程 <c>Wait()</c> 它 ⇒ 返回时「初始化已经结束」这件事确定无疑
-    /// ⇒ <b>窄窗口消失</b>(原实现里 CAS 失败的线程直接 return,
-    /// 可能面对「第一个线程还在 <c>new Application()</c> 里」的中间态
-    /// ⇒ 后续 Theme 加载被静默跳过)。</para>
-    ///
-    /// <para>⚠️ 等完之后 <c>Application.Current</c> 仍**可能**为 null —— 那是第一个线程的
-    /// <c>new Application()</c> 抛了异常。此时由 <see cref="TryAddMergedDict"/>
-    /// 带上下文抛出来(不静默),而不是在这里假装一切正常。</para>
-    /// </summary>
+    private static readonly object _gate = new();
     private static readonly ManualResetEventSlim _appReadyEvent = new(false);
 
     /// <summary>
-    /// 🔴 v1.0.0.x (2026-11-04):等待 <see cref="Application"/> 初始化的上限。
+    /// 🔴 v1.0.0.x (2026-11-05):等待 <see cref="Application"/> 初始化的上限。
     ///
-    /// <para>为什么需要上限:无界 <c>Wait()</c> 一旦碰上「加载线程没走完也没抛异常」
-    /// 就永久挂住 ⇒ 整个测试宿主卡死,只能靠外部 timeout 收尸
-    /// (本项目已因此卡过多次)。</para>
-    ///
-    /// <para>为什么是 30s:<c>new Application()</c> 正常耗时在**毫秒级**;
-    /// 30s 是「已经彻底不对劲」的量级,不会误伤慢机器。</para>
+    /// <para>为什么需要上限:无界等待一旦碰上「泵线程没起来也没抛异常」就永久挂住
+    /// ⇒ 整个测试宿主卡死,只能靠外部 timeout 收尸。30s 是「已经彻底不对劲」的量级
+    /// (<c>new Application()</c> 正常是毫秒级),不会误伤慢机器。</para>
     /// </summary>
     private static readonly TimeSpan ApplicationInitTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// 🔴 v1.0.0.x (2026-11-05):一次 <see cref="Dispatcher.Invoke{TResult}(Func{TResult})"/> 的上限。
+    ///
+    /// <para>泵线程活着时 Invoke 是**微秒级**的;30s 说明泵线程已经死了或卡住
+    /// ⇒ 抛异常让用例失败,而不是让整个套件挂住。</para>
+    /// </summary>
+    private static readonly TimeSpan DispatcherInvokeTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// 🔴 v1.0.0.x (2026-11-05):承载 <see cref="Application"/> 的**专用 STA 泵线程**。
+    /// </summary>
+    private static Thread? _pumpThread;
 
     /// <summary>
     /// 确保 <see cref="Application.Current"/> 存在且 Theme.xaml + 指定 palette
@@ -97,83 +82,116 @@ public static class WpfTestResources
     public static void EnsureLoaded(PaletteVariant variant = PaletteVariant.Light)
     {
         EnsureApplication();
-        EnsureTheme();
-        EnsurePalette(variant);
+
+        // 🔴 资源只在**泵线程**上改。调用方(任意 STA 测试线程)通过 Dispatcher
+        // 把工作投递过去 —— 这样既满足 WPF 的线程亲和,又不会出现
+        // 「A 线程加载、B 线程以为没加载又加载一次」。
+        RunOnDispatcher(() =>
+        {
+            EnsureTheme();
+            EnsurePalette(variant);
+        });
     }
 
     /// <summary>
-    /// 🔴 v1.0.0.x (2026-11-04):确保 <see cref="Application.Current"/> 存在。
+    /// 🔴 v1.0.0.x (2026-11-05):确保 <see cref="Application"/> 存在,**并且它所在的
+    /// STA 线程有活着的消息泵**。
     ///
-    /// <para><b>原实现的 bug</b>:<c>Interlocked.CompareExchange(ref _appReady, 1, 0)</c>
-    /// 在 <c>lock</c> <b>之前</b>置位 ⇒ 第二个线程 CAS 失败 ⇒ <b>直接 return</b>
-    /// ⇒ 它返回时,第一个线程可能**还在 lock 里**做 <c>new Application()</c>
-    /// ⇒ 第二个线程接着走 <c>EnsureTheme()</c> ⇒ 此时
-    /// <c>Application.Current</c> 仍可能是 <c>null</c>
-    /// ⇒ <c>HasMergedDictEndingWith</c> 返回 false ⇒
-    /// <c>TryAddMergedDict</c> 里 <c>Application.Current?.Resources</c> 也是 null
-    /// ⇒ <b>什么都不加</b> ⇒ Theme 没加载 ⇒ 后续断言失败,
-    /// 而失败原因指向「主题没加载」,**真正的根因(竞态)被掩盖</b>。</para>
+    /// <para><b>为什么必须有活的泵</b>(这是本次修复的核心):
+    /// WPF 的 <see cref="Dispatcher.Invoke(Action)"/> 在**目标线程已经没有消息泵**
+    /// 时 <b>永久阻塞</b>(不是抛异常,是不返回)。原实现把 <c>new Application()</c>
+    /// 放在 <see cref="StaFact.RunOnSTA"/> 创建的**短命 STA 线程**上 ——
+    /// 该线程跑完测试就 <c>Join</c> 结束。</para>
     ///
-    /// <para><b>修法</b>:第二个线程**等**第一个线程做完(CAS 放在 <c>lock</c> 内,
-    /// 拿到锁之后再看「别人是否已经做完了」)。等完才返回 ⇒ 窄窗口消失,
-    /// 且**不引入跨线程写 <c>Resources</c> 的问题**(见
-    /// <see cref="EnsureTheme"/> 的说明)。</para>
+    /// <para>⇒ 后果:<b>任何一个后来在别的线程上调用
+    /// <c>Application.Current.Dispatcher.Invoke(...)</c> 的代码都会永久挂住</b>。
+    /// 本项目里就有:<c>DownloadsQueueService</c> 的 <c>MoveTo</c> / <c>Enqueue</c>
+    /// 用 <c>Application.Current?.Dispatcher</c> 判断是否跨线程,跨线程就
+    /// <c>d.Invoke(...)</c> ⇒ 一旦有 WPF 测试跑过(Application 已建在死线程上),
+    /// 后续**所有**下载队列测试都会挂死。</para>
+    ///
+    /// <para>实测(探针 <c>D:\temp\dispprobe</c>):Application 建在一个「做完就退出」的
+    /// STA 线程上之后,<c>HasShutdownStarted=false</c>、<c>CheckAccess()=false</c>,
+    /// 而另一线程 <c>Invoke</c> <b>5 秒内不返回</b> ⇒ 确认永久阻塞。
+    /// 换成「专用 STA 线程 + <see cref="Dispatcher.Run"/>」之后,
+    /// 同一 <c>Invoke</c> <b>0~3ms 返回</b>(探针 <c>D:\temp\dispprobe2</c>)。</para>
+    ///
+    /// <para><b>修法</b>:起一个**专用 STA 线程**,在它上面 <c>new Application()</c>
+    /// 然后 <see cref="Dispatcher.Run"/> 常驻(设为 background ⇒ 不会阻止进程退出)。
+    /// 之后所有 <c>Resources</c> 的改动都通过 <c>Dispatcher.Invoke</c> 投递到这个线程。</para>
     /// </summary>
     private static void EnsureApplication()
     {
-        // 快路径:已经有人在做了(或已经做完了)⇒ 等它完成。
-        if (Volatile.Read(ref _appReady) != 0)
+        // 快路径:泵线程已经在跑 —— 但仍要确保它「已经完成 new Application()」,
+        // 否则 Application.Current 可能还是 null(另一个线程正在建)。
+        if (Volatile.Read(ref _pumpThread) is { IsAlive: true })
         {
-            WaitForAppReady();
+            WaitForAppReadyOrThrow();
             return;
         }
 
+        Exception? startError = null;
+
         lock (_gate)
         {
-            if (Interlocked.CompareExchange(ref _appReady, 1, 0) == 0)
+            if (_pumpThread is { IsAlive: true })
             {
-                try
+                // 别的线程刚把泵线程拉起来 ⇒ 出锁后统一等它完成。
+            }
+            else
+            {
+                var pump = new Thread(() =>
                 {
-                    if (Application.Current is null)
+                    try
                     {
-                        _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                        if (Application.Current is null)
+                        {
+                            _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                        }
                     }
-                }
-                finally
-                {
-                    // 🔴 无论 new Application() 成功还是抛异常,都**必须** Set()
-                    // ⇒ 否则等待的线程会永远挂着(死锁)。
-                    // 异常本身会继续往外抛(调用方看到真因),
-                    // 但等待者不能被这个异常拖死 ⇒ 它们看到的是
-                    // 「Application 没起来」这个结论(由 TryAddMergedDict 的异常表达)。
+                    catch (Exception ex)
+                    {
+                        startError = ex;
+                        _appReadyEvent.Set();
+                        return;
+                    }
+
                     _appReadyEvent.Set();
-                }
+
+                    // 常驻消息泵:Invoke 才有线程可以落地。
+                    // 该线程是 background ⇒ 进程退出时不会被它拖住。
+                    Dispatcher.Run();
+                })
+                {
+                    // 🔴 background:否则测试宿主退出时会等这个线程,
+                    // 而 Dispatcher.Run 不会自己返回 ⇒ 进程退不出去。
+                    IsBackground = true,
+                    Name = "WpfTestResources.Pump",
+                };
+                pump.SetApartmentState(ApartmentState.STA);
+                pump.Start();
+                _pumpThread = pump;
             }
         }
 
-        // ⚠️ 必须在**锁外**等:第一个线程要拿 _gate 才能走到
-        // _appReadyEvent.Set() ⇒ 持锁等待 = 死锁。
-        // 走到这里时,Application 要么已建好,要么建它的线程已经抛异常
-        // (此时 Application.Current 仍为 null ⇒ TryAddMergedDict 会带上下文抛出)。
-        WaitForAppReady();
+        // ⚠️ 必须在**锁外**等:泵线程里 new Application() 期间不需要这把锁,
+        // 但持锁等待会让任何要拿 _gate 的路径卡住 ⇒ 一律锁外等。
+        WaitForAppReadyOrThrow();
+
+        if (startError is not null)
+        {
+            throw new InvalidOperationException(
+                $"[WpfTestResources] 创建 Application 失败: {startError.Message}", startError);
+        }
     }
 
     /// <summary>
-    /// 🔴 v1.0.0.x (2026-11-04):等待 <see cref="Application"/> 初始化完成。
+    /// 🔴 v1.0.0.x (2026-11-05):**有界**等待泵线程完成 <c>new Application()</c>。
     ///
-    /// <para>必须<b>在锁外</b>调用:第一个线程要拿 <c>_gate</c> 才能走到
-    /// <c>_appReadyEvent.Set()</c> ⇒ 持锁等待 = 死锁。</para>
-    ///
-    /// <para>等待结束后**不检查** <c>Application.Current</c> 是否为 null ——
-    /// 那个检查由 <see cref="TryAddMergedDict"/> 用异常表达(不静默)。</para>
-    ///
-    /// <para>🔴 <b>有界等待</b>(30s):<see cref="ManualResetEventSlim.Wait()"/> 无参版会
-    /// **永久**阻塞 —— 若加载线程在 <c>new Application()</c> 内部死掉(而不是抛异常,
-    /// 比如被外部 kill),等待者就会挂死整个测试宿主。本次修复的主题正是
-    /// 「消灭无界等待」⇒ 这里给上限,超时就<b>抛带上下文的异常</b>
-    /// (让测试以真实原因失败,而不是挂在 CI 上靠 timeout 收尸)。</para>
+    /// <para>无界等待一旦碰上「泵线程没起来也没抛异常」就永久挂住 ⇒ 整个测试宿主卡死。
+    /// 超时抛带上下文的异常,让用例失败而不是挂死套件。</para>
     /// </summary>
-    private static void WaitForAppReady()
+    private static void WaitForAppReadyOrThrow()
     {
         if (_appReadyEvent.Wait(ApplicationInitTimeout))
         {
@@ -181,62 +199,85 @@ public static class WpfTestResources
         }
 
         throw new InvalidOperationException(
-            $"[WpfTestResources] 等待 Application 初始化超时({ApplicationInitTimeout.TotalSeconds:F0}s)"
-            + " —— 创建 Application 的线程未完成(它可能已被中止,或 <c>new Application()</c> 卡住)");
+            $"[WpfTestResources] 等待 Application 初始化超时"
+            + $"({ApplicationInitTimeout.TotalSeconds:F0}s)—— 泵线程未完成 new Application()");
     }
 
     /// <summary>
-    /// 🔴 v1.0.0.x (2026-11-04):加载 Theme.xaml。
+    /// 把 <paramref name="work"/> 投递到泵线程执行,并**有界**等待完成。
     ///
-    /// <para><b>线程亲和约束</b>:<c>Application.Resources</c> 只能由
-    /// <b>创建 <see cref="Application"/> 的那个线程</b> 改。
-    /// ⇒ 本方法**只在那个线程上执行一次**(由 flag 保证),
-    /// 后续线程直接返回 ⇒ <b>不会</b>跨线程操作 <c>Resources</c>。</para>
-    ///
-    /// <para>⚠️ 因此<b>不能</b>像 <see cref="EnsureApplication"/> 那样让后续线程
-    /// 「等第一个线程做完」:这里的「做」在<b>别的线程</b>上,等到了也不能自己做
-    /// ⇒ 后到的线程只能**直接返回**(依赖第一个线程把 Theme 加载好)。</para>
+    /// <para>泵线程活着时 Invoke 立即返回;超时说明泵线程死了/卡住
+    /// ⇒ 抛带上下文的异常,让用例失败而不是挂死整个套件。</para>
+    /// </summary>
+    private static void RunOnDispatcher(Action work)
+    {
+        var app = Application.Current;
+        if (app is null)
+        {
+            throw new InvalidOperationException(
+                "[WpfTestResources] Application.Current 为 null —— 泵线程初始化后仍不可用");
+        }
+
+        var dispatcher = app.Dispatcher;
+        if (dispatcher.CheckAccess())
+        {
+            work();
+            return;
+        }
+
+        var op = dispatcher.InvokeAsync(work);
+        if (op.Task.Wait(DispatcherInvokeTimeout))
+        {
+            // Wait 返回 true 只代表「任务结束」,若它 faulted 要原样抛出。
+            op.Task.GetAwaiter().GetResult();
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"[WpfTestResources] 泵线程 {DispatcherInvokeTimeout.TotalSeconds:F0}s 未响应"
+            + " —— 它可能已经退出(Dispatcher 无消息泵时 Invoke 会永久阻塞)");
+    }
+
+    /// <summary>
+    /// 🔴 v1.0.0.x (2026-11-05):加载 Theme.xaml。**只在泵线程上执行**。
     /// </summary>
     private static void EnsureTheme()
     {
-        // ⚠️ CAS 在 lock **之外**:拿到 flag 的那个线程就是「加载者」。
-        // 若放在 lock 内,后到的线程会在 lock 内排队等前面的线程做完 ——
-        // 而前面的线程做完就返回了,并不会替后到的线程加载 ⇒ 等也白等。
-        if (Interlocked.CompareExchange(ref _themeReady, 1, 0) != 0) return;
+        if (_themeReady) return;
+        _themeReady = true;
 
-        lock (_gate)
+        if (HasMergedDictEndingWith("Theme.xaml"))
         {
-            if (HasMergedDictEndingWith("Theme.xaml"))
-            {
-                return;
-            }
-            TryAddMergedDict(ThemeUri);
+            return;
         }
+        TryAddMergedDict(ThemeUri);
     }
 
     /// <summary>
-    /// 🔴 v1.0.0.x (2026-11-04):加载指定 palette(Light / Dark)。
-    ///
-    /// <para>线程亲和约束同 <see cref="EnsureTheme"/>:只有「加载者」线程能改
-    /// <c>Resources</c> ⇒ flag 语义保持「先到先得,后来者直接返回」。</para>
+    /// 🔴 v1.0.0.x (2026-11-05):加载指定 palette(Light / Dark)。**只在泵线程上执行**。
     /// </summary>
     private static void EnsurePalette(PaletteVariant variant)
     {
-        var flag = variant == PaletteVariant.Light ? ref _lightReady : ref _darkReady;
-        var fileName = variant == PaletteVariant.Light ? "Palette.Light.xaml" : "Palette.Dark.xaml";
-        var uri = variant == PaletteVariant.Light ? LightPaletteUri : DarkPaletteUri;
-
-        // ⚠️ 同 EnsureTheme:CAS 在 lock 外,保证「加载者」唯一。
-        if (Interlocked.CompareExchange(ref flag, 1, 0) != 0) return;
-
-        lock (_gate)
+        var isLight = variant == PaletteVariant.Light;
+        if (isLight)
         {
-            if (HasMergedDictEndingWith(fileName))
-            {
-                return;
-            }
-            TryAddMergedDict(uri);
+            if (_lightReady) return;
+            _lightReady = true;
         }
+        else
+        {
+            if (_darkReady) return;
+            _darkReady = true;
+        }
+
+        var fileName = isLight ? "Palette.Light.xaml" : "Palette.Dark.xaml";
+        var uri = isLight ? LightPaletteUri : DarkPaletteUri;
+
+        if (HasMergedDictEndingWith(fileName))
+        {
+            return;
+        }
+        TryAddMergedDict(uri);
     }
 
     private static bool HasMergedDictEndingWith(string suffix)
@@ -253,25 +294,12 @@ public static class WpfTestResources
     }
 
     /// <summary>
-    /// 把 pack URI 的资源字典合并进 <see cref="Application.Current"/>。
+    /// 把 pack URI 的资源字典合并进 <see cref="Application.Current"/>(泵线程上)。
     ///
     /// <para>🔴 v1.0.0.x (2026-11-04):原实现是<b>裸空 catch</b> —— 加载失败被完全吞掉。
     /// 后果:Theme / palette 没加载 ⇒ 后续断言报「找不到某个 Brush」,
     /// 而**真正的根因**(pack URI 加载失败)**被掩盖** ⇒ 排查方向被带偏。
     /// CLAUDE.md 明令「拒绝静默失败」⇒ 改成:失败时**抛出去**。</para>
-    ///
-    /// <para>为什么这里该抛:本 helper 的职责就是「确保资源已加载」。
-    /// 加载不了就是**环境/生产代码有问题** ⇒ 必须让测试以「资源加载失败」这个
-    /// 真实原因失败,而不是以「样式没生效」这个下游症状失败。</para>
-    ///
-    /// <para><b>但要区分两种失败</b>:
-    /// ① <c>Application.Current</c> 为 null ⇒ 初始化顺序问题(竞态)⇒ 也要暴露;
-    /// ② pack URI 加载抛异常 ⇒ 资源文件缺失/损坏 ⇒ 也要暴露。
-    /// 两种都用带上下文的异常消息表达,不再静默。</para>
-    ///
-    /// <para>⚠️ <b>线程亲和</b>:本方法只能在<b>创建 <see cref="Application"/> 的线程</b>
-    /// 上调用 ⇒ 调用方(<see cref="EnsureTheme"/> / <see cref="EnsurePalette"/>)
-    /// 用 flag 保证「只有一个线程进来」。</para>
     /// </summary>
     private static void TryAddMergedDict(string packUri)
     {
@@ -279,8 +307,7 @@ public static class WpfTestResources
         if (app is null)
         {
             throw new InvalidOperationException(
-                $"[WpfTestResources] 合并 {packUri} 失败:Application.Current 为 null"
-                + " —— Application 尚未初始化(并发初始化竞态?)");
+                $"[WpfTestResources] 合并 {packUri} 失败:Application.Current 为 null");
         }
 
         try
