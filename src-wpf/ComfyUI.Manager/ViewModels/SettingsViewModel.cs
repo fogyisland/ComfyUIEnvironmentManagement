@@ -5,6 +5,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
@@ -546,6 +548,10 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         _copyMcpTokenCommand = new RelayCommand(
             CopyMcpToken,
             () => !string.IsNullOrWhiteSpace(_settings.McpToken));
+        // v1.0.0.x (2026-11-05):复制「可直接粘贴」的 MCP 配置 JSON(当前端口/地址 + 真 token)。
+        // 🔴 无 token 时**也**允许复制:用户要的核心是「当前地址和端口」,
+        //    令牌位留占位符并在状态文本里提示,比把按钮置灰更有用。
+        _copyMcpClientConfigCommand = new RelayCommand(CopyMcpClientConfigJson);
         // 初始状态文本要反映「磁盘上已经是什么」—— 上次退出时 MCP 是开着的,
         // 这次启动就该显示「已启用」,而不是误导用户的「未启用」。
         _mcpStatusText = _settings.McpEnabled
@@ -1678,7 +1684,7 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         // 必须一起刷新,否则 UI 会继续显示旧的开关 / 端口 / 掩码。
         RaisePropertyChanged(nameof(McpEnabled));
         RaisePropertyChanged(nameof(McpPort));
-        RaisePropertyChanged(nameof(McpAddressText));
+        RaiseMcpEndpointChanged();
         RaisePropertyChanged(nameof(McpTokenText));
         RaisePropertyChanged(nameof(McpStatusText));
     }
@@ -1972,6 +1978,8 @@ public class SettingsViewModel : ViewModelBase, IDisposable
                 {
                     _settings.McpToken = McpTokenGenerator.Generate();
                     RaisePropertyChanged(nameof(McpTokenText));
+                    // 令牌从「占位」变成「掩码」⇒ 示例 JSON 要重新求值。
+                    RaisePropertyChanged(nameof(McpClientConfigJson));
                     _copyMcpTokenCommand.RaiseCanExecuteChanged();
                 }
             }
@@ -2007,7 +2015,7 @@ public class SettingsViewModel : ViewModelBase, IDisposable
             }
             _settings.McpPort = value;
             RaisePropertyChanged();
-            RaisePropertyChanged(nameof(McpAddressText));
+            RaiseMcpEndpointChanged();
             if (!_settings.McpEnabled)
             {
                 // 没启用 ⇒ 没有 host 在跑 ⇒ 只落盘,下次启用时用新端口。
@@ -2056,6 +2064,90 @@ public class SettingsViewModel : ViewModelBase, IDisposable
     /// </summary>
     public string McpTokenText =>
         string.IsNullOrWhiteSpace(_settings.McpToken) ? "未生成" : "••••••••";
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-05):给 AI 客户端用的 MCP 配置 JSON <b>示例</b> ——
+    /// 内嵌<b>当前</b>的地址与端口,用户照着粘贴即可(也可以直接点
+    /// <see cref="CopyMcpClientConfigCommand"/> 拿完整版)。
+    ///
+    /// <para>🔴 这里的令牌是<b>掩码</b>(与 <see cref="McpTokenText"/> 同一红线:
+    /// 真 token 绝不在界面上出现)。含真 token 的版本只走剪贴板。</para>
+    ///
+    /// <para>端口 / 地址 / 令牌任何一项变了,本属性都必须重新求值 ——
+    /// 见 <see cref="McpPort"/> setter 与 <see cref="McpEnabled"/> setter 里对
+    /// <c>McpClientConfigJson</c> 的 <c>RaisePropertyChanged</c>;
+    /// 漏掉任何一处,用户就会拿到一份指向旧端口的配置。</para>
+    /// </summary>
+    public string McpClientConfigJson =>
+        BuildMcpClientConfigJson(
+            McpAddressText,
+            string.IsNullOrWhiteSpace(_settings.McpToken) ? null : McpTokenMaskForJson);
+
+    /// <summary>
+    /// 示例 JSON 里给用户看的令牌掩码(长度故意与真 token 不同,
+    /// 免得用户把它当成可直接用的值)。
+    /// </summary>
+    internal const string McpTokenMaskForJson = "••••••••••••";
+
+    /// <summary>还没生成令牌时,示例 JSON 里的占位文案。</summary>
+    internal const string McpTokenMissingForJson = "<先启用 MCP 以自动生成访问令牌>";
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-05):复制<b>可直接粘贴</b>的 MCP 配置 JSON(含真 token)。
+    /// <para>🔴 真 token 只走剪贴板,不进日志、不进 <see cref="McpStatusText"/>。</para>
+    /// </summary>
+    public ICommand CopyMcpClientConfigCommand => _copyMcpClientConfigCommand;
+
+    private readonly RelayCommand _copyMcpClientConfigCommand;
+
+    /// <summary>
+    /// 示例 JSON 的转义选项。
+    /// <para>🔴 必须用 <see cref="JavaScriptEncoder.UnsafeRelaxedJsonEscaping"/>:
+    /// 默认编码器会把中文与「•」转成 <c>\uXXXX</c> ⇒ 用户复制出去看到的中文提示变成天书
+    /// (而这份 JSON 的唯一用途就是给人看 / 给人粘)。它仍会转义引号、反斜杠与控制字符 ⇒
+    /// 输出依旧是合法 JSON。</para>
+    /// </summary>
+    private static readonly JsonSerializerOptions McpClientJsonOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    /// <summary>
+    /// 拼客户端配置 JSON(<c>mcpServers</c> 格式,HTTP 传输 + Bearer 头)。
+    /// <para><paramref name="token"/> 为 null / 空白 ⇒ 用
+    /// <see cref="McpTokenMissingForJson"/> 占位。</para>
+    /// <para>🔴 地址与令牌都经 <see cref="JsonSerializer.Serialize(string, JsonSerializerOptions?)"/> 转义:
+    /// settings.inf 是纯文本,用户可以手写进引号 / 反斜杠;直接拼串会产出非法 JSON,
+    /// 用户粘进客户端只看到「配置格式错误」,错在哪一无所知。</para>
+    /// </summary>
+    internal static string BuildMcpClientConfigJson(string address, string? token)
+    {
+        var url = string.IsNullOrWhiteSpace(address)
+            ? "http://127.0.0.1:<端口>/mcp"
+            : address.Trim();
+        var authorization = string.IsNullOrWhiteSpace(token)
+            ? $"Bearer {McpTokenMissingForJson}"
+            : $"Bearer {token}";
+
+        var lines = new[]
+        {
+            "{",
+            "  \"mcpServers\": {",
+            "    \"comfyui-manager\": {",
+            "      \"type\": \"http\",",
+            "      \"url\": " + JsonSerializer.Serialize(url, McpClientJsonOptions) + ",",
+            "      \"headers\": {",
+            "        \"Authorization\": "
+                + JsonSerializer.Serialize(authorization, McpClientJsonOptions),
+            "      }",
+            "    }",
+            "  }",
+            "}",
+        };
+        // ⚠️ 必须写全限定的 System.Environment —— 本文件同时 using 了
+        //    ComfyUI.Manager.Models,那里的 Environment(环境实体)会让裸 Environment 二义。
+        return string.Join(System.Environment.NewLine, lines);
+    }
 
     /// <summary>
     /// v1.0.0.x (2026-11-02) T11:把<b>真</b> token 复制到剪贴板。
@@ -2310,7 +2402,7 @@ public class SettingsViewModel : ViewModelBase, IDisposable
                 SaveMcpSettings();
             }
         }
-        RaisePropertyChanged(nameof(McpAddressText));
+        RaiseMcpEndpointChanged();
     }
 
     /// <summary>停止 server;失败 ⇒ 回滚开关为 true(服务其实还在跑)。</summary>
@@ -2336,7 +2428,7 @@ public class SettingsViewModel : ViewModelBase, IDisposable
                 SaveMcpSettings();
             }
         }
-        RaisePropertyChanged(nameof(McpAddressText));
+        RaiseMcpEndpointChanged();
     }
 
     /// <summary>
@@ -2387,7 +2479,7 @@ public class SettingsViewModel : ViewModelBase, IDisposable
                 }
             }
         }
-        RaisePropertyChanged(nameof(McpAddressText));
+        RaiseMcpEndpointChanged();
     }
 
     /// <summary>
@@ -2419,6 +2511,46 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         if (_mcpSaveError == error) return;
         _mcpSaveError = error;
         RaisePropertyChanged(nameof(McpStatusText));
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-05):服务地址可能变了 ⇒ 同时通知
+    /// <see cref="McpAddressText"/> 与 <see cref="McpClientConfigJson"/>。
+    /// <para>🔴 两者必须成对刷新:示例 JSON 内嵌地址,只刷前者会让用户在界面上看到
+    /// 新端口、复制到的却是旧端口 —— 这种「两处显示不一致」最难排查。</para>
+    /// </summary>
+    private void RaiseMcpEndpointChanged()
+    {
+        RaisePropertyChanged(nameof(McpAddressText));
+        RaisePropertyChanged(nameof(McpClientConfigJson));
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-05):把<b>可直接粘贴</b>的 MCP 配置 JSON 复制到剪贴板。
+    /// <para>🔴 即使还没有 token 也照常复制:用户要的核心是「当前端口和地址」,
+    /// 令牌位留占位符 + 状态提示,比直接不给复制更有用。</para>
+    /// </summary>
+    private void CopyMcpClientConfigJson()
+    {
+        var hasToken = !string.IsNullOrWhiteSpace(_settings.McpToken);
+        var json = BuildMcpClientConfigJson(
+            McpAddressText,
+            hasToken ? _settings.McpToken : null);
+        try
+        {
+            if (ClipboardSetTextOverride is not null)
+                ClipboardSetTextOverride(json);
+            else
+                System.Windows.Clipboard.SetText(json);
+            McpStatusText = hasToken
+                ? "MCP 配置 JSON 已复制到剪贴板(含真实访问令牌,可直接粘贴进 AI 客户端的 MCP 配置)。"
+                : "尚未生成访问令牌,已复制配置 JSON 示例(令牌是占位符)—— 请先启用 MCP 生成令牌后再复制。";
+        }
+        catch (Exception ex)
+        {
+            // 失败只可能来自剪贴板本身(例如被别的进程占用);消息里不含 token。
+            McpStatusText = $"复制 MCP 配置 JSON 失败:{ex.Message}";
+        }
     }
 
     /// <summary>

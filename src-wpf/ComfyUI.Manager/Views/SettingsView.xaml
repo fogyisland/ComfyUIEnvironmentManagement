@@ -216,6 +216,38 @@
                         Command="{Binding CopyMcpTokenCommand}"
                         Style="{StaticResource MaterialButton}" Margin="8,0,0,0" />
             </StackPanel>
+
+            <!-- ============ v1.0.0.x (2026-11-05):MCP 客户端配置 JSON 示例 ============
+                 地址与端口取「当前」设置(McpClientConfigJson),用户照着粘进 AI 客户端即可;
+                 点「复制配置 JSON」拿到的版本含真实令牌,可直接用。
+                 ⚠️ 界面上的令牌是掩码(与「访问令牌」同一红线),含真值的版本只走剪贴板。 -->
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,4">
+                <TextBlock Text="客户端配置 JSON:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <Button Content="复制配置 JSON"
+                        Command="{Binding CopyMcpClientConfigCommand}"
+                        Style="{StaticResource MaterialButton}" />
+            </StackPanel>
+            <TextBox Text="{Binding McpClientConfigJson, Mode=OneWay}"
+                     IsReadOnly="True"
+                     AcceptsReturn="True"
+                     TextWrapping="NoWrap"
+                     FontFamily="Consolas"
+                     FontSize="11"
+                     Width="480"
+                     Height="170"
+                     Padding="8,6"
+                     HorizontalAlignment="Left"
+                     VerticalAlignment="Top"
+                     VerticalScrollBarVisibility="Auto"
+                     HorizontalScrollBarVisibility="Auto"
+                     Background="{DynamicResource SurfaceVariantBrush}"
+                     Foreground="{DynamicResource OnSurfaceBrush}"
+                     BorderBrush="{DynamicResource OutlineBrush}"
+                     BorderThickness="1" />
+            <TextBlock Text="端口与地址取当前设置;界面上的令牌是掩码,「复制配置 JSON」复制的是含真实令牌的版本。"
+                       FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                       Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       HorizontalAlignment="Left" />
             <TextBlock Text="{Binding McpStatusText}"
                        FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                        Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="480"
