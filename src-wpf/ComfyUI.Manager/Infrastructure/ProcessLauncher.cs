@@ -35,6 +35,11 @@ public sealed class ProcessLauncher : IDisposable
     /// (用户在 Settings 页改完保存后立即生效,不必重启本程序)。
     /// </summary>
     private readonly string _comfyUiLocale;
+    /// <summary>
+    /// v0.6.7.3 构造期 models 目录快照。v1.0.0.x (2026-11-05) 起**只**用作兜底:
+    /// StartEnvAsync 优先用启动那一刻从磁盘 reload 的 <c>Settings.DefaultModelsDirectory</c>
+    /// (用户在 Settings 页改了模型目录,下一次启动 env 立刻按新目录重建 junction)。
+    /// </summary>
     private readonly string _modelsDirectory;
     private readonly JunctionLinker _linker;
     private readonly string _logsDir;  // v0.6.12: Settings.LogDirectory (Logs parent) or projectRoot fallback
@@ -196,10 +201,16 @@ public sealed class ProcessLauncher : IDisposable
             // 失败仅 INFO 日志,不阻塞启动 —— ComfyUI 跑得起来,只是 models 共享不生效。
             // v1.0.0 T5:comfyuiRoot 改从 BuildStartCommand 的 entryFile 派生(<envRoot>/<entryScript>
             // → Path.GetDirectoryName = <envRoot>),而不是老 ResolveMainPy 返回的 <envRoot>/ComfyUI/main.py。
+            //
+            // 🔴 v1.0.0.x (2026-11-05):目标目录取**刚 reload 的 settings.DefaultModelsDirectory**,
+            //   不再用构造期快照 _modelsDirectory。launcher 只在 App 启动时构造一次(App.xaml.cs),
+            //   用户改完 Settings 点保存**不会**重建 launcher ⇒ 老代码一直拿启动那一刻的目录,
+            //   新目录的 junction 永远建不出来(和 locale「设了不生效」是同一类根因)。
             try
             {
                 var comfyUiRootForModels = Path.GetDirectoryName(entryFile)!;
-                await EnsureModelsJunctionAsync(comfyUiRootForModels, ct);
+                await EnsureModelsJunctionAsync(
+                    comfyUiRootForModels, ct, settings.DefaultModelsDirectory);
             }
             catch (Exception ex)
             {
@@ -616,22 +627,37 @@ public sealed class ProcessLauncher : IDisposable
     }
 
     /// <summary>
-    /// v0.6.7.3: 启动前检查 <paramref name="comfyuiRoot"/>/models 是否指向
-    /// _modelsDirectory,不一致则删重建。失败仅 INFO 日志,不阻塞启动。
+    /// v0.6.7.3: 启动前检查 <paramref name="comfyuiRoot"/>/models 是否指向共享 models 目录,
+    /// 不一致则删重建。失败仅 INFO 日志,不阻塞启动。
     ///
     /// 触发重建的场景:
     /// - models 目录不存在(独立布局 / 首次共享)
     /// - models 是普通目录而不是 junction(早于 v0.6.7.3 的 env 被设成共享时
     ///   T3 step 5.5 会建 junction;若此前已存在普通目录,需要替换)
-    /// - junction 的 target 不等于 _modelsDirectory(用户在 Settings 改了)
+    /// - junction 的 target 不等于目标 models 目录(用户在 Settings 改了)
+    ///
+    /// <para><b>🔴 v1.0.0.x (2026-11-05) 目标目录来源</b>:<paramref name="modelsDirectory"/>
+    /// 由 <see cref="StartEnvAsync(Environment, IProgress{string}, IProgress{string}, CancellationToken)"/>
+    /// 传**刚从磁盘 reload 的** <c>Settings.DefaultModelsDirectory</c>。传空时才回落到
+    /// 构造期快照 <c>_modelsDirectory</c> —— 这样「用户改了设置不重启程序」也能生效,
+    /// 而直接调本方法的旧调用方(测试 / 脚本)行为不变。</para>
     /// </summary>
+    /// <param name="comfyuiRoot">ComfyUI 源码根(models 目录的父目录)。</param>
+    /// <param name="ct">取消令牌。</param>
+    /// <param name="modelsDirectory">
+    /// 目标共享 models 目录;空 / null → 用构造期快照。两者都空 ⇒ 什么都不做。
+    /// </param>
     internal async Task EnsureModelsJunctionAsync(
         string comfyuiRoot,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? modelsDirectory = null)
     {
-        if (string.IsNullOrWhiteSpace(_modelsDirectory)) return;
+        var effectiveModelsDir = string.IsNullOrWhiteSpace(modelsDirectory)
+            ? _modelsDirectory
+            : modelsDirectory.Trim();
+        if (string.IsNullOrWhiteSpace(effectiveModelsDir)) return;
 
-        var sharedFull = Path.GetFullPath(_modelsDirectory);
+        var sharedFull = Path.GetFullPath(effectiveModelsDir);
         var modelsLink = Path.Combine(comfyuiRoot, "models");
 
         bool needsRelink;
