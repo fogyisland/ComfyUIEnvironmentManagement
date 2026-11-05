@@ -24,6 +24,31 @@ public class TemplateManagementViewModelTests
         },
     };
 
+    /// <summary>
+    /// 🔴 v1.0.0.x (2026-11-05):**条件等待**替代固定 <c>Task.Delay(50/100)</c>。
+    ///
+    /// <para><b>为什么</b>:<c>DownloadOrUpdateCommand</c> / <c>UpdateSourceCommand</c> 是
+    /// <b>async void</b> 命令,进度行通过 <c>new Progress&lt;string&gt;</c> <b>异步投递</b>
+    /// 到捕获的 SynchronizationContext(测试里没有 SyncContext ⇒ 走线程池)。
+    /// 固定 <c>Delay(50)</c> 在空闲机器上够,全量并行时线程池被占满 ⇒
+    /// 回调还没跑完 ⇒ <c>Assert.Contains(vm.ConsoleLog, ... "Receiving objects")</c> 假红
+    /// (实测该用例在全量套件里稳定失败,单独跑全绿)。</para>
+    ///
+    /// <para><b>做法</b>:每 10ms 检查一次,满足就立刻继续,最多等
+    /// <see cref="WaitTimeout"/>。超时不抛 —— 让下面的断言给出真实失败信息。</para>
+    /// </summary>
+    private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(10);
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + WaitTimeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition()) return;
+            await Task.Delay(10);
+        }
+    }
+
     [Fact]
     public void Ctor_LoadsAllTemplatesFromSettings()
     {
@@ -236,9 +261,8 @@ public class TemplateManagementViewModelTests
 
             vm.DownloadOrUpdateCommand.Execute(t);
 
-            // async void — Yield + Delay 等 SynchronizationContext 跑完
-            await Task.Yield();
-            await Task.Delay(100);
+            // async void + Progress<string> 异步投递 ⇒ 条件等待 LocalDirMissing 翻转。
+            await WaitUntilAsync(() => !t.LocalDirMissing);
 
             // 修复验证:成功后 LocalDirMissing 自动从 true → false
             // FakeUpdater.CreateTargetOnSuccess 真创建了 <anchor>/OpenVoice 目录
@@ -280,8 +304,7 @@ public class TemplateManagementViewModelTests
             Assert.True(t.LocalDirMissing);
 
             vm.UpdateSourceCommand.Execute(t);
-            await Task.Yield();
-            await Task.Delay(100);
+            await WaitUntilAsync(() => !t.LocalDirMissing);
 
             Assert.False(t.LocalDirMissing);
         }
@@ -323,8 +346,11 @@ public class TemplateManagementViewModelTests
             Assert.True(t.LocalDirMissing);
 
             vm.DownloadOrUpdateCommand.Execute(t);
-            await Task.Yield();
-            await Task.Delay(100);
+
+            // 🔴 失败分支**不能**用 `!t.LocalDirMissing` 作条件(它本来就该保持 true)
+            // ⇒ 改等「失败横幅出现」—— 那是 async void 走完失败分支的标志。
+            await WaitUntilAsync(() => vm.ConsoleLog.Any(
+                l => l.Contains("[OpenVoice]") && l.Contains("失败")));
 
             // 失败分支:LocalDirMissing 应仍为 true(目录没真创建,refresh 没调)
             Assert.True(t.LocalDirMissing);
@@ -642,9 +668,9 @@ public class TemplateManagementViewModelTests
 
         vm.DownloadOrUpdateCommand.Execute(comfy);
 
-        // async void — give the SynchronizationContext a chance to marshal the lines.
-        await Task.Yield();
-        await Task.Delay(50);
+        // async void + Progress<string> 异步投递 ⇒ 条件等待「成功横幅出现」(最后写的那一行)。
+        await WaitUntilAsync(() => vm.ConsoleLog.Any(
+            l => l.Contains("[ComfyUI]") && l.Contains("完成")));
 
         // Should see: start banner, FakeUpdater-reported "Cloning..." + "Receiving...", success banner.
         Assert.Contains(vm.ConsoleLog, l => l.Contains("[ComfyUI]") && l.Contains("开始下载/更新"));
@@ -663,8 +689,8 @@ public class TemplateManagementViewModelTests
 
         vm.UpdateSourceCommand.Execute(comfy);
 
-        await Task.Yield();
-        await Task.Delay(50);
+        await WaitUntilAsync(() => vm.ConsoleLog.Any(
+            l => l.Contains("[ComfyUI]") && l.Contains("更新完成")));
 
         Assert.Contains(vm.ConsoleLog, l => l.Contains("[ComfyUI]") && l.Contains("开始更新源码"));
         Assert.Contains(vm.ConsoleLog, l => l.Contains("[ComfyUI]") && l.Contains("Cloning into"));
@@ -696,16 +722,14 @@ public class TemplateManagementViewModelTests
         var comfy = vm.Templates.First(t => t.Kind == "ComfyUI");
 
         vm.DownloadOrUpdateCommand.Execute(comfy);
-        await Task.Yield();
-        await Task.Delay(50);
+        await WaitUntilAsync(() => vm.IsConsoleVisible);
         Assert.True(vm.IsConsoleVisible);
 
         vm.ClearConsoleLog();
         Assert.False(vm.IsConsoleVisible);
 
         vm.DownloadOrUpdateCommand.Execute(comfy);
-        await Task.Yield();
-        await Task.Delay(50);
+        await WaitUntilAsync(() => vm.IsConsoleVisible);
         Assert.True(vm.IsConsoleVisible);  // _userHiddenConsole was reset by Start
     }
 }

@@ -31,7 +31,37 @@ public class DownloadsQueueServiceTests : IDisposable
     public void Dispose()
     {
         _svc.Dispose();
-        if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, recursive: true);
+
+        // 🔴 v1.0.0.x (2026-11-05):`SaveToDiskAsync` 是 **fire-and-forget**(它在
+        // `Dispose` / `MoveTo` 的 finally 里被 `_ = SaveToDiskAsync(...)` 起),
+        // 内部还会先 `Task.Delay(500)` 再写 `downloads.json.tmp` ⇒
+        // `Dispose()` 返回时那个写**可能还在进行** ⇒ 立刻 `Directory.Delete` 会撞
+        // `IOException: The process cannot access the file 'downloads.json.tmp'
+        // because it is being used by another process` ⇒ **用例假红**。
+        //
+        // ⇒ 有界重试(最多 10s):每次 100ms,直到删掉或超时。
+        // 超时**不**抛(清理失败不该让用例失败),但要留痕(CLAUDE.md「拒绝静默失败」)。
+        if (!Directory.Exists(_tempDir)) return;
+
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (true)
+        {
+            try
+            {
+                Directory.Delete(_tempDir, recursive: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (DateTime.UtcNow >= deadline)
+                {
+                    Console.Error.WriteLine(
+                        $"[DownloadsQueueServiceTests] 临时目录清理放弃(10s 内一直被占用): {_tempDir} —— {ex.Message}");
+                    return;
+                }
+                Thread.Sleep(100);
+            }
+        }
     }
 
     private static (ModelEntry model, ModelVersionEntry version) MakeModel()
@@ -190,9 +220,19 @@ public class DownloadsQueueServiceTests : IDisposable
         _downloader.Slow = true;
         var (m, v) = MakeModel();
         var item = _svc.Enqueue(m, v, ModelKind.Checkpoint, Path.Combine(_tempDir, "w.safetensors"));
-        // Wait long enough for the 500ms debounced save to fire (Enqueue triggered it at t=0).
-        await Task.Delay(700);
-        Assert.True(File.Exists(Path.Combine(_tempDir, "config", "downloads.json")),
+
+        // 🔴 v1.0.0.x (2026-11-05):固定 `Task.Delay(700)` 是没写进契约的隐含假设 ——
+        // `SaveToDiskAsync` 的 500ms debounce 是 **Task.Delay 在异步方法里**,
+        // 它完成的时刻取决于线程池调度。全量套件并行时线程池被占满 ⇒
+        // 700ms 后文件还没落盘 ⇒ 假红(实测该用例在全量里稳定失败,单独跑全绿)。
+        // ⇒ 条件等待(最多 10s)。
+        var savedPath = Path.Combine(_tempDir, "config", "downloads.json");
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (DateTime.UtcNow < deadline && !File.Exists(savedPath))
+        {
+            await Task.Delay(25);
+        }
+        Assert.True(File.Exists(savedPath),
             "downloads.json not written after debounce window");
 
         var newSvc = new DownloadsQueueService(_downloader.DownloadAsync, _repo, _tempDir, maxConcurrent: 2);
