@@ -1,4 +1,7 @@
-using System;
+﻿using System;
+using System.Threading;
+using System.Threading.Tasks;
+using ComfyUI.Manager.Data;
 using ComfyUI.Manager.Models;
 
 namespace ComfyUI.Manager.Services;
@@ -136,6 +139,45 @@ public static class TorchCudaRecommendationService
             AlternativeTag: null,
             AlternativeLabel: null,
             Reason: $"驱动 CUDA {driver} 过旧,官方 torch CUDA wheel 已无对应索引。请先升级 NVIDIA 驱动。");
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-05) 用户追加:「pytorch 版本是不是也推荐下」——
+    /// 在 <see cref="Recommend"/> 算出的 CUDA 档位上,**逐档**查该 tag 的 wheel 索引,
+    /// 补出「这个 tag 上最高可装的 torch 版本」。
+    ///
+    /// <para>🔴 两档并行查、互不影响:推荐档查失败只少一个版本号,不影响备选档,
+    /// 也不会让整条建议消失。</para>
+    ///
+    /// <para>返回新 record(不就地改),<see cref="Recommend"/> 仍是纯函数 —— 单测
+    /// 只测它就能确定性断言,不必 mock HTTP。</para>
+    /// </summary>
+    /// <param name="recommendation"><see cref="Recommend"/> 的结果。</param>
+    /// <param name="wheelIndex">wheel 索引查询器;null → 原样返回(不补版本号)。</param>
+    /// <param name="ct">取消令牌。</param>
+    public static async Task<TorchCudaRecommendation> EnrichWithTorchVersionsAsync(
+        TorchCudaRecommendation recommendation,
+        PyTorchTorchWheelIndex? wheelIndex,
+        CancellationToken ct = default)
+    {
+        if (recommendation is null) throw new ArgumentNullException(nameof(recommendation));
+        if (wheelIndex is null) return recommendation;
+        if (!recommendation.HasRecommendation) return recommendation;
+
+        var recommendedTask = wheelIndex.GetMaxTorchVersionAsync(
+            recommendation.RecommendedTag, ct);
+        var alternativeTask = recommendation.AlternativeTag is null
+            ? Task.FromResult<string?>(null)
+            : wheelIndex.GetMaxTorchVersionAsync(recommendation.AlternativeTag, ct);
+
+        var recommendedTorch = await recommendedTask.ConfigureAwait(false);
+        var alternativeTorch = await alternativeTask.ConfigureAwait(false);
+
+        return recommendation with
+        {
+            RecommendedTorchVersion = recommendedTorch,
+            AlternativeTorchVersion = alternativeTorch,
+        };
     }
 
     /// <summary>

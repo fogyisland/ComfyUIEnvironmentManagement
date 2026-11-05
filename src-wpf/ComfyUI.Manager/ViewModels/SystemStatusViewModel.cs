@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
+using ComfyUI.Manager.Data;
 using ComfyUI.Manager.Models;
 using ComfyUI.Manager.Services;
 
@@ -63,9 +64,18 @@ public sealed class SystemStatusViewModel : ViewModelBase
 
     public RelayCommand RefreshCommand { get; }
 
-    public SystemStatusViewModel(SystemInfoCollector collector)
+    /// <summary>
+    /// v1.0.0.x (2026-11-05) 用户追加:「pytorch 版本是不是也推荐下」。
+    /// 可空:没注入时只给 CUDA 档位、不报 torch 版本号(不 NRE、不假装知道)。
+    /// </summary>
+    private readonly PyTorchTorchWheelIndex? _wheelIndex;
+
+    public SystemStatusViewModel(
+        SystemInfoCollector collector,
+        PyTorchTorchWheelIndex? wheelIndex = null)
     {
         _collector = collector ?? throw new ArgumentNullException(nameof(collector));
+        _wheelIndex = wheelIndex;
         RefreshCommand = new RelayCommand(
             execute: async _ => await RefreshAsync(),
             canExecute: _ => !IsLoading);
@@ -81,6 +91,7 @@ public sealed class SystemStatusViewModel : ViewModelBase
         try
         {
             Info = await _collector.CollectAsync(ct);
+            await EnrichRecommendationAsync(ct);
         }
         catch (Exception ex)
         {
@@ -93,6 +104,31 @@ public sealed class SystemStatusViewModel : ViewModelBase
         {
             IsLoading = false;
             RefreshCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    /// <summary>
+    /// 把 CUDA 档位建议补成「torch 版本 + CUDA 档位」。失败/未注入一律保持原样 ——
+    /// 少一个版本号比给错版本号好(错的会让用户 pip 装不上)。
+    /// </summary>
+    private async Task EnrichRecommendationAsync(CancellationToken ct)
+    {
+        if (_wheelIndex is null) return;
+        var baseRec = Recommendation;
+        if (!baseRec.HasRecommendation) return;
+
+        try
+        {
+            var enriched = await TorchCudaRecommendationService
+                .EnrichWithTorchVersionsAsync(baseRec, _wheelIndex, ct)
+                .ConfigureAwait(false);
+            // SetField 内部已触发 PropertyChanged(Recommendation)。
+            Recommendation = enriched;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // 补版本号是「锦上添花」:索引页抽风不该让系统状态面板报错。
+            LastError ??= $"torch 版本建议获取失败:{ex.Message}";
         }
     }
 }

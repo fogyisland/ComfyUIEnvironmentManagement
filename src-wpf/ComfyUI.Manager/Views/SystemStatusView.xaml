@@ -177,6 +177,12 @@
                                     <TextBlock Text="{Binding Recommendation.AlternativeDisplay}"
                                                Margin="8,0,0,0" VerticalAlignment="Center" />
                                 </StackPanel>
+
+                                <!-- 说明 torch 版本号的来源,免得用户以为是「最新 stable」 -->
+                                <TextBlock Foreground="Gray" FontSize="11" TextWrapping="Wrap"
+                                           Margin="0,8,0,0"
+                                           Text="torch 版本取该 CUDA 索引页上实际可装的最高 stable(各索引覆盖不同,例如 cu128 最高只到 2.11.0)。"
+                                           Visibility="{Binding Recommendation.HasRecommendation, Converter={StaticResource BoolToVisibility}}" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

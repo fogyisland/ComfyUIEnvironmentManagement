@@ -1266,7 +1266,11 @@ public class MainViewModel : ViewModelBase
         // SystemStatusViewModel 构造时自动 RefreshAsync()(用户进 tab 立即看到数据)
         CurrentView = new SystemStatusView
         {
-            DataContext = new SystemStatusViewModel(_systemInfoCollector),
+            DataContext = new SystemStatusViewModel(
+                _systemInfoCollector,
+                // v1.0.0.x (2026-11-05):顺带给「该装哪个 pytorch 版本」——按推荐 tag
+                // 查 download.pytorch.org 的 wheel 索引,取该 tag 上真正能装的最高版本。
+                _http is null ? null : new PyTorchTorchWheelIndex(_http)),
         };
     }
 
