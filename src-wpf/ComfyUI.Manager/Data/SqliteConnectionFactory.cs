@@ -549,6 +549,32 @@ public sealed class SqliteConnectionFactory
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>
+    /// 幂等地保证 <paramref name="table"/> 上有 <paramref name="column"/> 列。
+    ///
+    /// <para>🔴 v1.0.0.x (2026-11-05):修掉 <b>check-then-act 竞态</b>。
+    /// 原实现:先 <c>PRAGMA table_info</c> 查列在不在,不在就 <c>ALTER TABLE ADD COLUMN</c>。
+    /// <see cref="Open"/> 每次都跑 schema 初始化,而 <c>NodelistIngestor</c> 会开
+    /// <b>10 个并发 worker</b>,每个 worker 各自 <see cref="Open"/> 一条连接 ⇒
+    /// <b>空库第一次运行时</b>,多个连接会同时查到「列不存在」⇒ 同时执行 ALTER ⇒
+    /// 从第二个开始抛
+    /// <c>SQLite Error 1: 'duplicate column name: &lt;列名&gt;'</c>
+    /// ⇒ 该异常从 <see cref="Open"/> 冒到调用方(例如 <c>NodelistRepository.UpsertEntry</c>)
+    /// ⇒ 被当成业务失败 ⇒ <b>条目静默丢写</b>。</para>
+    ///
+    /// <para><b>实测</b>(探针 <c>D:\temp\nlprobe</c>,12 轮 × 6 条 entry,全新 temp db):
+    /// <b>8/12 轮</b>出现 <c>EntryFailed</c>,共 14 次,失败信息全是
+    /// <c>duplicate column name: bed_profile_id</c> / <c>bed_status</c> / <c>notes</c> /
+    /// <c>template_config_snapshot</c> ⇒ 落库条目数 2~5(期望 6)。</para>
+    ///
+    /// <para><b>修法</b>:把「别人刚加了这一列」当作成功 —— 捕获
+    /// <c>SQLITE_ERROR</c> 且消息含 <c>duplicate column name</c> 时忽略。
+    /// 这与同文件 <see cref="EnsureColumnDropped"/> 的既有风格一致
+    /// (那条也是把幂等 DDL 的预期错误咽掉)。</para>
+    ///
+    /// <para>⚠️ 只咽<b>这一种</b>错误:其他 <c>SQLITE_ERROR</c>(表不存在 / 语法错)
+    /// 必须继续抛 —— 否则真的 schema 损坏会被静默当成「已迁移」。</para>
+    /// </summary>
     private static void EnsureColumn(SqliteConnection conn, string table, string column, string type)
     {
         using (var info = conn.CreateCommand())
@@ -568,7 +594,16 @@ public sealed class SqliteConnectionFactory
         }
         using var alter = conn.CreateCommand();
         alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {type}";
-        alter.ExecuteNonQuery();
+        try
+        {
+            alter.ExecuteNonQuery();
+        }
+        catch (SqliteException ex) when (
+            ex.SqliteErrorCode == 1
+            && ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase))
+        {
+            // 并发初始化竞态:另一个连接刚刚加了同一列 ⇒ 目标状态已达成。
+        }
     }
 
     /// <summary>
