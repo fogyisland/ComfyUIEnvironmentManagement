@@ -49,16 +49,7 @@ public partial class CreateEnvDialog : Window
         }
     }
 
-    private void BrowseComfyui(object sender, RoutedEventArgs e)
-    {
-        var dlg = new OpenFolderDialog
-        {
-            Title = "选择 ComfyUI 源目录",
-        };
-        if (dlg.ShowDialog() == true &&
-            DataContext is CreateEnvDialogViewModel vm)
-        {
-            vm.TemplateSource = dlg.FolderName;
-        }
-    }
+    // v1.0.0.x (2026-11-05):模板源改为随「模板」下拉自动填充的只读展示 ——
+    // 用户要求「模板源是从模板管理界面中选择模板,不是目录选择」,移除 BrowseComfyui
+    // 目录浏览入口;模板源的权威来源是模板管理界面注册的 TemplateConfig.LocalSourceDir。
 }

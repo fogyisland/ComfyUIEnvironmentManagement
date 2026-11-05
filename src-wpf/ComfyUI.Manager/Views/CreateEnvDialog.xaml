@@ -5,88 +5,128 @@
         xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
         xmlns:models="clr-namespace:ComfyUI.Manager.Models"
         xmlns:services="clr-namespace:ComfyUI.Manager.Services"
-        Title="新建环境" Height="620" Width="560"
+        Title="新建环境" Height="576" Width="1024"
+        MinHeight="576" MinWidth="1024"
         Background="{StaticResource BackgroundBrush}"
         WindowStartupLocation="CenterOwner"
         Icon="pack://siteoforigin:,,,/assets/comfyuiLogo.png">
-    <Grid Margin="16">
+    <Window.Resources>
+        <!-- v1.0.0.x (2026-11-05):模板下拉项的行高样式 ——
+             全局 ComboBoxItem 默认 Padding=8,4,行高偏矮,中文字看起来挤。
+             这里把行高撑到 32px、上下留白 6px,与 36px 的下拉框和
+             底栏 36px 主按钮在视觉重量上对齐。 -->
+        <Style x:Key="CreateEnvTemplateOptionItemStyle"
+               TargetType="{x:Type ComboBoxItem}">
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="MinHeight" Value="32" />
+        </Style>
+    </Window.Resources>
+    <Grid Margin="24,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- 顶部滚动区:表单 + 进度面板 + 错误 -->
+        <!-- 顶部滚动区:表单 + 进度面板 + 错误。
+             v1.0.0.x (2026-11-05) UX 重排:字段按「长度」分组而非按列堆叠 ——
+             两个短字段(名称/端口)并排一行,长字段(模板/Python 解释器/模板源/备注)
+             通铺整行,保证路径类输入有足够宽度;所有输入控件统一 Height=28、
+             标签→输入→10px 间距的统一节奏,消除「有的大有的小」。 -->
         <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
             <StackPanel>
                 <TextBlock Text="{Binding TemplateWarningMessage}"
                            Foreground="Orange" FontWeight="SemiBold"
                            TextWrapping="Wrap" Margin="0,0,0,8"
                            Visibility="{Binding TemplateWarningMessage, Converter={x:Static views:NullToVisibilityConverter.Instance}}" />
-                <TextBlock Text="名称" />
-                <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
-                         IsEnabled="{Binding IsBusy, Converter={x:Static views:NotBoolConverter.Instance}}"
-                         Margin="0,2,0,8" />
 
-                <!-- v1.0.0 T7:TemplateKind picker — 替换 v0.x 的 "shared/independent" Layout。
-                     ComboBox 显示 "{Name} ({LocalSourceDir})"。SelectedValuePath="Kind" 让
-                     SelectedValue(TwoWay 绑 SelectedTemplateKind)在 TemplateConfig 之间按 Kind 字符串匹配
-                     (避免 ReferenceEquals 类默认比较下,选中 TemplateConfig 实例无法 = 字符串)。 -->
+                <!-- 第 1 行:名称(左) + 端口(右) —— 两个短字段并排 -->
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="24" />
+                        <ColumnDefinition Width="240" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="名称" />
+                        <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{Binding IsBusy, Converter={x:Static views:NotBoolConverter.Instance}}"
+                                 Height="28" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="端口(默认 = 现有最大端口 + 1)" />
+                        <TextBox Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}"
+                                 Height="28" Margin="0,2,0,0" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- 第 2 行:模板 —— ComboBox 通铺 -->
                 <TextBlock Text="模板" />
+                <!-- v1.0.0 T7:TemplateKind picker — SelectedValuePath="Kind" 让
+                     SelectedValue(TwoWay 绑 SelectedTemplateKind)在 TemplateConfig 之间
+                     按 Kind 字符串匹配(避免 ReferenceEquals 类默认比较下,选中
+                     TemplateConfig 实例无法 = 字符串)。 -->
                 <ComboBox ItemsSource="{Binding TemplateOptions}"
                           SelectedValuePath="Kind"
                           SelectedValue="{Binding SelectedTemplateKind, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                           IsEnabled="{Binding IsBusy, Converter={x:Static views:NotBoolConverter.Instance}}"
-                          Margin="0,2,0,8">
+                          Height="36" Margin="0,2,0,10"
+                          ItemContainerStyle="{StaticResource CreateEnvTemplateOptionItemStyle}">
+                    <!-- 下拉项:单行「名称 — 路径」,路径过长自动省略号截断,
+                         悬停 ToolTip 看全路径。
+                         注:WPF 的 SelectionBoxItemTemplate 是只读属性、无法在标记里设,
+                         框内显示与下拉项共用本模板 —— 故模板保持单行紧凑,
+                         只用 ItemContainerStyle 把每项的行高(Padding)撑高。 -->
                     <ComboBox.ItemTemplate>
                         <DataTemplate DataType="{x:Type models:TemplateConfig}">
-                            <TextBlock>
-                                <Run Text="{Binding Name}" />
-                                <Run Text=" (" />
-                                <Run Text="{Binding LocalSourceDir}" />
-                                <Run Text=")" />
+                            <TextBlock ToolTip="{Binding LocalSourceDir}" Margin="0,2">
+                                <Run FontWeight="SemiBold" Text="{Binding Name}" />
+                                <Run Foreground="#FF888888" Text=" — " />
+                                <Run Foreground="#FF888888" Text="{Binding LocalSourceDir}" />
                             </TextBlock>
                         </DataTemplate>
                     </ComboBox.ItemTemplate>
                 </ComboBox>
 
+                <!-- 第 3 行:Python 解释器 —— 长路径输入,按钮右侧对齐、同高 36 -->
                 <TextBlock Text="Python 解释器 (python.exe)" />
-                <DockPanel Margin="0,2,0,8">
+                <DockPanel Margin="0,2,0,10">
                     <Button DockPanel.Dock="Right" Content="应用模板"
                             Command="{Binding ApplyTemplateCommand}"
                             IsEnabled="{Binding IsBusy, Converter={x:Static views:NotBoolConverter.Instance}}"
-                            Margin="4,0,0,0" />
+                            Height="36" MinWidth="96" Margin="8,0,0,0" />
                     <Button DockPanel.Dock="Right" Content="浏览..."
                             Click="BrowsePython"
                             IsEnabled="{Binding IsBusy, Converter={x:Static views:NotBoolConverter.Instance}}"
-                            Margin="4,0,0,0" />
-                    <TextBox Text="{Binding PythonExe, UpdateSourceTrigger=PropertyChanged}" />
+                            Height="36" MinWidth="88" Margin="8,0,0,0" />
+                    <TextBox Text="{Binding PythonExe, UpdateSourceTrigger=PropertyChanged}"
+                             Height="36" VerticalContentAlignment="Center" />
                 </DockPanel>
 
-                <TextBlock Text="模板源(由模板选择自动填充,可手动调整)" />
-                <DockPanel Margin="0,2,0,8">
-                    <Button DockPanel.Dock="Right" Content="应用模板"
-                            Command="{Binding ApplyTemplateCommand}"
-                            IsEnabled="{Binding IsBusy, Converter={x:Static views:NotBoolConverter.Instance}}"
-                            Margin="4,0,0,0" />
-                    <Button DockPanel.Dock="Right" Content="浏览..."
-                            Click="BrowseComfyui"
-                            IsEnabled="{Binding IsBusy, Converter={x:Static views:NotBoolConverter.Instance}}"
-                            Margin="4,0,0,0" />
-                    <TextBox Text="{Binding TemplateSource, UpdateSourceTrigger=PropertyChanged}" />
-                </DockPanel>
+                <!-- 第 4 行:模板源 —— 只读展示,随模板选择自动填充;可换行,长路径完整可见 -->
+                <TextBlock Text="模板源(随模板选择自动填充)" />
+                <TextBox Text="{Binding TemplateSource, Mode=OneWay}"
+                         IsReadOnly="True"
+                         TextWrapping="Wrap"
+                         MinHeight="52" MaxHeight="96"
+                         VerticalScrollBarVisibility="Auto"
+                         VerticalContentAlignment="Top"
+                         Background="#0A888888"
+                         Margin="0,2,0,0" />
+                <TextBlock Foreground="#FF888888" FontSize="11" TextWrapping="Wrap"
+                           Margin="0,3,0,10">
+                    <Run Text="模板源是创建环境时复制 / 拉取的源目录,在「模板管理」界面注册与维护;这里会随上方「模板」下拉自动填充,不需要手动修改。" /><LineBreak />
+                    <Run Text="Python 解释器与默认启动端口等参数则取自模板配置,「应用模板」可一键回填。" />
+                </TextBlock>
 
-                <TextBlock Text="端口(默认 = 现有最大端口 + 1,空 DB = 8188)" />
-                <TextBox Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}"
-                         Margin="0,2,0,8" />
-
-                <!-- v0.6.7.2:用户备注(选填)。支持多行换行输入。 -->
+                <!-- 第 5 行:备注 —— 多行 -->
                 <TextBlock Text="备注(选填,例如用途说明)" />
                 <TextBox Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}"
                          AcceptsReturn="True" TextWrapping="Wrap"
-                         MinHeight="60" MaxHeight="120"
+                         MinHeight="72" MaxHeight="140"
+                         VerticalContentAlignment="Top"
                          VerticalScrollBarVisibility="Auto"
                          IsEnabled="{Binding IsBusy, Converter={x:Static views:NotBoolConverter.Instance}}"
-                         Margin="0,2,0,8" />
+                         Margin="0,2,0,10" />
 
                 <!-- 步骤进度面板:仅在 IsBusy=true 时显示 -->
                 <Border BorderBrush="#7F888888" BorderThickness="1" CornerRadius="4"
@@ -173,10 +213,10 @@
                     HorizontalAlignment="Right">
             <Button Content="创建" Command="{Binding CreateCommand}"
                     Style="{StaticResource MaterialButton}"
-                    Width="80" />
+                    Height="36" MinWidth="96" Margin="0,0,12,0" />
             <Button Content="取消" Command="{Binding CancelCommand}"
                     Style="{StaticResource MaterialButton}"
-                    Margin="8,0,0,0" Width="80" />
+                    Height="36" MinWidth="96" />
         </StackPanel>
     </Grid>
 </Window>
