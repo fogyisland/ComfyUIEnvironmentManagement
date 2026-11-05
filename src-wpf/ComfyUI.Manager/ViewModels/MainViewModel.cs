@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -1302,13 +1302,14 @@ public class MainViewModel : ViewModelBase
         string path;
         if (filename == "comfy.settings.json")
         {
-            // comfy.settings.json 永远在 ComfyUI 根目录下 user/default/:
-            // - isolated layout → <env-root>/ComfyUI/user/default/comfy.settings.json
-            // - shared layout → <env.ComfyuiSource>/user/default/comfy.settings.json
-            var comfyuiRoot = env.ComfyuiLayout == "shared" && env.ComfyuiSource is not null
-                ? env.ComfyuiSource
-                : Path.Combine(env.RootPath, "ComfyUI");
-            path = Path.Combine(comfyuiRoot, "user", "default", "comfy.settings.json");
+            // comfy.settings.json 永远在 ComfyUI 安装根下 user/default/。
+            // 🔴 v1.0.0.x (2026-11-05):根路径改用 ProcessLauncher.ResolveComfyUiRoot ——
+            //    跟 env 启动时**写 locale** 用的必须是同一个解析器。旧实现硬编码
+            //    `<env-root>/ComfyUI`,而 v1.0.0 T4 起 env-create 把模板内容**平铺**复制到
+            //    env 根(ComfyUITemplate/main.py),启动器也跟着写到 <env-root>/user/default/
+            //    ⇒ 两处各指一个文件,用户设了语言却打不开 / 看不到变化。
+            var comfyuiRoot = ProcessLauncher.ResolveComfyUiRoot(env, ResolveEntryFileFor(env));
+            path = System.IO.Path.Combine(comfyuiRoot, "user", "default", "comfy.settings.json");
         }
         else
         {
@@ -1339,6 +1340,28 @@ public class MainViewModel : ViewModelBase
                 UseShellExecute = true,
             });
         }
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-05):给 <see cref="ProcessLauncher.ResolveComfyUiRoot"/> 派生入口脚本路径。
+    ///
+    /// <para>优先用 env 自己的模板快照(<c>EntryScript</c>),没有快照时按「ComfyUI 模板在
+    /// env 根下平铺」的约定取 <c>main.py</c>。这里只用来<b>定位目录</b>(取父目录),
+    /// 文件不必真实存在 —— 用户可能想在启动前先看一眼配置。</para>
+    /// </summary>
+    private static string ResolveEntryFileFor(Environment env)
+    {
+        if (!string.IsNullOrWhiteSpace(env.RootPath))
+        {
+            var entryScript = env.TemplateConfigSnapshot?.EntryScript;
+            if (!string.IsNullOrWhiteSpace(entryScript))
+                return System.IO.Path.Combine(env.RootPath, entryScript);
+            return System.IO.Path.Combine(env.RootPath, "ComfyUI", "main.py");
+        }
+        // RootPath 为空(理论上不该发生)—— 交给 ResolveComfyUiRoot 走 ComfyuiSource 分支。
+        return string.IsNullOrWhiteSpace(env.ComfyuiSource)
+            ? "main.py"
+            : System.IO.Path.Combine(env.ComfyuiSource, "main.py");
     }
 
     /// <summary>

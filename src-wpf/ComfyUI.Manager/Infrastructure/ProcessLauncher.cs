@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -29,12 +29,19 @@ public sealed class ProcessLauncher : IDisposable
     private readonly ProcessStateRepository _processStateRepo;
     private readonly AppLogger? _logger;
     private readonly int _startupTimeoutSeconds;
+    /// <summary>
+    /// v0.6.7.2 构造期 locale 快照。v1.0.0.x (2026-11-05) 起**只**用作兜底:
+    /// StartEnvAsync 优先用启动那一刻从磁盘 reload 的 <c>Settings.ComfyUiLocale</c>
+    /// (用户在 Settings 页改完保存后立即生效,不必重启本程序)。
+    /// </summary>
     private readonly string _comfyUiLocale;
     private readonly string _modelsDirectory;
     private readonly JunctionLinker _linker;
     private readonly string _logsDir;  // v0.6.12: Settings.LogDirectory (Logs parent) or projectRoot fallback
     private readonly NodeStartupErrorDetector? _startupErrorDetector;  // v0.6.15.7: scan captured startup lines for failed node imports
     private readonly NodeRepository? _nodeRepo;  // v0.6.15.7: write ScanMeta["load_error"] on detected failed nodes
+    // v1.0.0.x (2026-11-05):写 ComfyUI locale 的落盘器。无状态,构造期建一次。
+    private readonly ComfySettingsWriter _comfySettingsWriter = new();
     private readonly Dictionary<string, ProcessEntry> _running = new();
     private readonly object _runningLock = new();
     private bool _disposed;
@@ -199,19 +206,36 @@ public sealed class ProcessLauncher : IDisposable
                 _logger?.Info("env-start", $"Models junction 检查失败(继续启动): {ex.Message}");
             }
 
-            // v0.6.7.2: 写 ComfyUI UI locale 到 <comfyui-root>/user/default/comfy.settings.json。
-            // ComfyUI 不接 --lang CLI 参数 —— 只能改这个 json。失败不阻塞启动(用户能看到默认英文)。
-            if (!string.IsNullOrWhiteSpace(_comfyUiLocale))
+            // v0.6.7.2 / v1.0.0.x (2026-11-05): 写 ComfyUI UI locale 到
+            // <comfyui-root>/user/default/comfy.settings.json。ComfyUI 不接 --lang CLI 参数 ——
+            // 只能改这个 json。失败不阻塞启动(用户能看到默认英文),但**必须 WARN 留痕**。
+            //
+            // 🔴 两处修正(用户 2026-11-05 反馈「界面设了语言,部署的 ComfyUI 没变」):
+            //   ① locale 取**刚 reload 的 settings.ComfyUiLocale**,不再用构造期快照的
+            //      _comfyUiLocale。launcher 只在 App 启动时构造一次(App.xaml.cs),
+            //      用户改完 Settings 点保存**不会**重建 launcher ⇒ 老代码读的永远是
+            //      启动那一刻的值 —— 这就是「设了不生效」的根因。
+            //   ② 写入路径交给 ApplyComfyUiLocale 统一解析(<envRoot>/ComfyUI 而不是
+            //      <envRoot>):和 MainViewModel「打开 comfy.settings.json」用的是同一个
+            //      解析器,否则两边指向不同文件,一个写一个读,永远对不上。
+            if (!string.IsNullOrWhiteSpace(settings.ComfyUiLocale))
             {
+                var effectiveLocale = settings.ComfyUiLocale.Trim();
                 try
                 {
-                    var comfyUiRoot = Path.GetDirectoryName(entryFile)!;
-                    new ComfySettingsWriter().WriteLocale(comfyUiRoot, _comfyUiLocale);
-                    _logger?.Info("env-start", $"写入 ComfyUI locale={_comfyUiLocale} → {comfyUiRoot}/user/default/comfy.settings.json");
+                    var target = ApplyComfyUiLocale(env, effectiveLocale);
+                    _logger?.Info("env-start",
+                        $"写入 ComfyUI locale={effectiveLocale} → {target}");
                 }
                 catch (Exception ex)
                 {
-                    _logger?.Info("env-start", $"写 ComfyUI locale 失败(继续启动,locale 不阻塞): {ex.Message}");
+                    // 不阻塞启动,但不能再是 INFO(用户会以为写成功)。
+                    _logger?.Warn("env-start",
+                        $"写 ComfyUI locale={effectiveLocale} 失败(继续启动,ComfyUI 会用自身默认语言): "
+                        + $"{ex.GetType().Name}: {ex.Message}");
+                    // 让「脚本化启动」(MCP env_start / 自动化)也能拿到失败原因,
+                    // 而不是只在日志里留一行 —— 进度面板本来就在展示启动阶段。
+                    stageProgress?.Report($"warning:写入 ComfyUI 界面语言失败({effectiveLocale}): {ex.Message}");
                 }
             }
 
@@ -499,6 +523,73 @@ public sealed class ProcessLauncher : IDisposable
     }
 
     // -------- internals --------
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-05):ComfyUI 安装根(= <c>main.py</c> 所在目录)。
+    ///
+    /// <para>🔴 <b>全项目唯一解析器</b>:启动写 locale(<see cref="ProcessLauncher"/>)
+    /// 与「打开 comfy.settings.json」(<c>MainViewModel</c>)必须用同一规则,否则
+    /// 一个写 A 文件、一个开 B 文件 ⇒ 用户设了语言却看不到变化。</para>
+    ///
+    /// <para><b>规则</b>:优先用 env 上持久化的 <see cref="Environment.ComfyuiSource"/>
+    /// (env-create / 扫描入库时记录的 ComfyUI 源码根 —— 老数据在 shared 布局下它跟
+    /// <c>RootPath</c> 不同);未记录时按 v1.0.0 T4 的目录约定派生:</para>
+    /// <list type="bullet">
+    ///   <item>入口脚本<b>就在</b> env 根下(<c>ComfyUITemplate</c> 这种平铺布局)
+    ///         ⇒ 用 env 根;</item>
+    ///   <item>入口脚本在子目录里(<c>&lt;envRoot&gt;/ComfyUI/main.py</c>)⇒ 用那个子目录。</item>
+    /// </list>
+    /// </summary>
+    /// <param name="env">目标 env。</param>
+    /// <param name="entryFile">启动用的入口脚本绝对路径(<c>BuildStartCommand</c> 返回)。</param>
+    public static string ResolveComfyUiRoot(Environment env, string entryFile)
+    {
+        if (env is null) throw new ArgumentNullException(nameof(env));
+        if (string.IsNullOrWhiteSpace(entryFile))
+            throw new ArgumentException("entryFile 不能为空", nameof(entryFile));
+
+        if (!string.IsNullOrWhiteSpace(env.ComfyuiSource))
+            return Path.GetFullPath(env.ComfyuiSource);
+
+        var entryDir = Path.GetFullPath(Path.GetDirectoryName(entryFile)!);
+        var envRoot = string.IsNullOrWhiteSpace(env.RootPath)
+            ? null
+            : Path.GetFullPath(env.RootPath);
+        // 入口就在 env 根下(平铺模板):ComfyUI 根 == env 根。
+        if (envRoot is not null
+            && string.Equals(
+                entryDir.TrimEnd('\\', '/'),
+                envRoot.TrimEnd('\\', '/'),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return envRoot;
+        }
+        return entryDir;
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-05):把 <paramref name="locale"/> 写进本 env 的
+    /// <c>&lt;comfyui-root&gt;/user/default/comfy.settings.json</c>,返回落盘的绝对路径。
+    /// 空 locale 直接返回空串(no-op,不动 ComfyUI 配置)。
+    /// </summary>
+    /// <param name="env">目标 env(模板快照决定 ComfyUI 根解析)。</param>
+    /// <param name="locale">locale code,如 "zh"。空 = no-op。</param>
+    /// <param name="settings">
+    /// 启动那一刻从磁盘 reload 的 Settings(给 <c>BuildStartCommand</c> 兜底
+    /// <c>Settings.Templates[Kind]</c> 用)。null = 现场从磁盘读一份。
+    /// </param>
+    public string ApplyComfyUiLocale(Environment env, string locale, Settings? settings = null)
+    {
+        if (env is null) throw new ArgumentNullException(nameof(env));
+        if (string.IsNullOrWhiteSpace(locale)) return "";
+
+        var effective = settings
+            ?? new SettingsRepository(new LocalDataPaths(_projectRoot)).Load();
+        var (_, (entryFile, _)) = BuildStartCommand(env, effective, _projectRoot);
+        var comfyUiRoot = ResolveComfyUiRoot(env, entryFile);
+        _comfySettingsWriter.WriteLocale(comfyUiRoot, locale.Trim());
+        return Path.Combine(comfyUiRoot, "user", "default", "comfy.settings.json");
+    }
 
     /// <summary>
     /// v0.6.7.3: 启动前检查 <paramref name="comfyuiRoot"/>/models 是否指向
