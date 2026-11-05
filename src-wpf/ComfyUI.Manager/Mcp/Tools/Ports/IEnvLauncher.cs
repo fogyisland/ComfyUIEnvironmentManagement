@@ -18,7 +18,8 @@ namespace ComfyUI.Manager.Mcp.Tools.Ports;
 /// 作为私有字段,<b>永不交给容器 Dispose</b>。</para>
 ///
 /// <para><b>日志路径为什么也走端口</b>:<c>ProcessLauncher.LogFilePath()</c> 是
-/// <b>纯路径计算</b>(不碰进程),但它内部才知道日志根目录(<c>_logsDir</c>)——
+/// <b>纯路径计算</b>(不碰进程),但它内部才知道日志根目录(按 Settings.LogDirectory
+/// 实时解析,见 <c>ProcessLauncher.ResolveLogsDir()</c>)——
 /// 所以由适配器转发给 tool,tool 不直接依赖 <c>ProcessLauncher</c>。</para>
 /// </summary>
 public interface IEnvLauncher

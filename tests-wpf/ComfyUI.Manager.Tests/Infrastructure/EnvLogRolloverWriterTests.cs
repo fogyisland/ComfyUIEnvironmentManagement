@@ -36,7 +36,7 @@ public class EnvLogRolloverWriterTests : IDisposable
         // 闭包捕获 _logsDir + clock,clock 通过字段 mutable 让测试可"穿越时间"
         var resolver = (string env, string _, DateTime? _) =>
             AppLogger.OperationLogPath(env, clock, _logsDir);
-        return new EnvLogRolloverWriter(EnvName, resolver, _logsDir);
+        return new EnvLogRolloverWriter(EnvName, resolver);
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public class EnvLogRolloverWriterTests : IDisposable
             AppLogger.OperationLogPath(env, clock, _logsDir);
 
         // block dispose 确保两个文件 lock 在 ReadAllLines 之前释放
-        using (var w = new EnvLogRolloverWriter(EnvName, resolver, _logsDir))
+        using (var w = new EnvLogRolloverWriter(EnvName, resolver))
         {
             // 第一天写
             w.WriteLine("day1 line A");

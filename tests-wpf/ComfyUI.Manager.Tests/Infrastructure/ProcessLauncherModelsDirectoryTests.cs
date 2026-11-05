@@ -194,6 +194,24 @@ public sealed class ProcessLauncherModelsDirectoryTests : IDisposable
         Assert.Equal(newTarget, created.Target);
     }
 
+    [Fact]
+    public async Task EnsureModelsJunction_RelativeDirectory_AnchorsAtProjectRoot()
+    {
+        // settings.inf 可能是手改写进去的相对路径 —— 必须按 projectRoot 解析,
+        // 不能落到进程 CWD(否则同一份配置在不同启动方式下指向不同目录)。
+        var linker = new RecordingJunctionLinker();
+        var launcher = NewLauncher("", linker);
+        var envRoot = Path.Combine(_projectRoot, "Envs", "relative");
+        Directory.CreateDirectory(envRoot);
+
+        await launcher.EnsureModelsJunctionAsync(envRoot, default, "Models");
+
+        var created = Assert.Single(linker.Created);
+        Assert.Equal(
+            Path.GetFullPath(Path.Combine(_projectRoot, "Models")),
+            created.Target);
+    }
+
     // ---------- 用户报的缺陷:改完 Settings 不重启也应该生效 ----------
 
     [Fact]

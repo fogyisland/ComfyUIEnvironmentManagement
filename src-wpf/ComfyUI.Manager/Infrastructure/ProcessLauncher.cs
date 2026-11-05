@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ComfyUI.Manager.Data;
@@ -28,6 +29,11 @@ public sealed class ProcessLauncher : IDisposable
     private readonly EnvironmentRepository _envRepo;
     private readonly ProcessStateRepository _processStateRepo;
     private readonly AppLogger? _logger;
+    /// <summary>
+    /// 构造期启动超时快照(秒)。v1.0.0.x (2026-11-05) 起**只**用作兜底:
+    /// StartEnvAsync 优先用启动那一刻从磁盘 reload 的
+    /// <c>Settings.ComfyUiStartupTimeoutSeconds</c>。
+    /// </summary>
     private readonly int _startupTimeoutSeconds;
     /// <summary>
     /// v0.6.7.2 构造期 locale 快照。v1.0.0.x (2026-11-05) 起**只**用作兜底:
@@ -42,7 +48,28 @@ public sealed class ProcessLauncher : IDisposable
     /// </summary>
     private readonly string _modelsDirectory;
     private readonly JunctionLinker _linker;
-    private readonly string _logsDir;  // v0.6.12: Settings.LogDirectory (Logs parent) or projectRoot fallback
+    /// <summary>
+    /// v0.6.12 构造期日志父目录快照(Settings.LogDirectory,空则 projectRoot)。
+    /// v1.0.0.x (2026-11-05) 起**只**用作兜底 —— 实际生效值由
+    /// <see cref="ResolveLogsDir"/> 跟随磁盘上的 settings.inf 实时解析。
+    /// </summary>
+    private readonly string _logsDirFallback;
+    /// <summary><see cref="ResolveLogsDir"/> 的并发保护(多个 env 的日志 reader 线程同时写)。</summary>
+    private readonly object _logsDirGate = new();
+    /// <summary>当前生效的日志父目录(由 <see cref="ResolveLogsDir"/> 维护)。</summary>
+    private string _logsDirEffective;
+    /// <summary>上次探测 settings.inf 的时间(UTC),用于限流。</summary>
+    private DateTime _logsDirProbedAtUtc = DateTime.MinValue;
+    /// <summary>上次看到的 settings.inf 修改时间(UTC);变化 ⇒ 重新 Load。初值 = 未读过。</summary>
+    private DateTime _logsDirStampUtc = DateTime.MinValue;
+    /// <summary>settings.inf 路径(首次使用时解析,避免构造期就建 config 目录)。</summary>
+    private string? _settingsInfPathCache;
+    /// <summary>
+    /// 日志目录 mtime 探测的最小间隔。<see cref="LogFilePath"/> 是
+    /// <see cref="EnvLogRolloverWriter"/> 每一行日志都会调的路径解析器,
+    /// 不能每行 stat 一次文件。
+    /// </summary>
+    private static readonly TimeSpan LogsDirProbeInterval = TimeSpan.FromSeconds(2);
     private readonly NodeStartupErrorDetector? _startupErrorDetector;  // v0.6.15.7: scan captured startup lines for failed node imports
     private readonly NodeRepository? _nodeRepo;  // v0.6.15.7: write ScanMeta["load_error"] on detected failed nodes
     // v1.0.0.x (2026-11-05):写 ComfyUI locale 的落盘器。无状态,构造期建一次。
@@ -82,7 +109,9 @@ public sealed class ProcessLauncher : IDisposable
         _linker = linker ?? new JunctionLinker();
         // v0.6.12: Settings.LogDirectory (Logs 父目录) — null = 用 projectRoot。
         // AppLogger.OperationLogPath 会自己加 Logs 子目录。
-        _logsDir = (logsDir ?? projectRoot).TrimEnd('\\', '/');
+        // v1.0.0.x (2026-11-05):降级为兜底值,实际值见 ResolveLogsDir()。
+        _logsDirFallback = (logsDir ?? projectRoot).TrimEnd('\\', '/');
+        _logsDirEffective = _logsDirFallback;
         // v0.6.15.7: 启动错误检测。null = 老行为(不扫描)。必须两参都给才生效
         // (detector 单飞无 repo → 报找不到节点;repo 单飞无 detector → 无事可做)。
         _startupErrorDetector = startupErrorDetector;
@@ -108,12 +137,109 @@ public sealed class ProcessLauncher : IDisposable
     ///
     /// <paramref name="envId"/> 保留参数是向后兼容 —— 当前实现只用 envName。
     /// <paramref name="date"/> 默认 = DateTime.Now(本地时区;测试可显式传固定值)。
+    ///
+    /// <para>v1.0.0.x (2026-11-05):父目录走 <see cref="ResolveLogsDir"/>,跟随 Settings
+    /// 里的日志目录改动(改完不必重启程序)。</para>
     /// </summary>
     public string LogFilePath(string envName, string envId, DateTime? date = null)
     {
         var d = date ?? DateTime.Now;
-        return AppLogger.OperationLogPath(envName, d, _logsDir);
+        return AppLogger.OperationLogPath(envName, d, ResolveLogsDir());
     }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-05):当前生效的「Logs 父目录」。
+    ///
+    /// <para>定位:locale(<c>_comfyUiLocale</c>)/ models(<c>_modelsDirectory</c>)两次
+    /// 「设置页改了不生效」之后统一定调 —— <see cref="ProcessLauncher"/> 是 App 级长生存期
+    /// 服务(App 启动构造一次,永不重建),**不得**把 Settings 值冻结在构造期。
+    /// 这里改成跟随磁盘上的 settings.inf:用户在 Settings 页改了日志目录,下一次写日志
+    /// 就落到新目录。</para>
+    ///
+    /// <para><b>为什么不是每次调用都 Load</b>:<see cref="LogFilePath"/> 是
+    /// <see cref="EnvLogRolloverWriter"/> **每一行日志**都会调用的路径解析器
+    /// (ComfyUI 输出可达每秒数十行),每行读一次 settings 不可接受。所以:</para>
+    /// <list type="number">
+    ///   <item>最多每 <see cref="LogsDirProbeInterval"/> 探测一次;</item>
+    ///   <item>探测手段是 settings.inf 的 mtime(一次 stat,微秒级);</item>
+    ///   <item>mtime 没变直接返回缓存值;用户点保存会重写文件 ⇒ mtime 变 ⇒ 重新 Load。</item>
+    /// </list>
+    ///
+    /// <para><b>失败语义</b>:stat 失败 / 解析失败都**沿用当前值**并留日志,
+    /// 绝不因此把日志写丢或抛异常打断 env 输出读取。</para>
+    /// </summary>
+    private string ResolveLogsDir()
+    {
+        var nowUtc = DateTime.UtcNow;
+        lock (_logsDirGate)
+        {
+            if (nowUtc - _logsDirProbedAtUtc < LogsDirProbeInterval) return _logsDirEffective;
+            _logsDirProbedAtUtc = nowUtc;
+
+            DateTime stamp;
+            try
+            {
+                stamp = File.GetLastWriteTimeUtc(SettingsInfPath);
+            }
+            catch (Exception ex) when (
+                ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                _logger?.Info("settings",
+                    $"读 settings.inf 时间戳失败,沿用当前日志目录 '{_logsDirEffective}': "
+                    + $"{ex.GetType().Name}: {ex.Message}");
+                return _logsDirEffective;
+            }
+
+            if (stamp == _logsDirStampUtc) return _logsDirEffective;
+            _logsDirStampUtc = stamp;
+
+            try
+            {
+                var settings = new SettingsRepository(new LocalDataPaths(_projectRoot)).Load();
+                _logsDirEffective = ResolveLogsDirFromSettings(settings);
+            }
+            catch (Exception ex) when (
+                ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException
+                or ArgumentException)
+            {
+                _logger?.Warn("settings",
+                    $"重读日志目录失败,沿用当前值 '{_logsDirEffective}': "
+                    + $"{ex.GetType().Name}: {ex.Message}");
+            }
+
+            return _logsDirEffective;
+        }
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-05):启动就绪超时的取值规则 ——
+    /// 磁盘上的 <c>Settings.ComfyUiStartupTimeoutSeconds</c> &gt; 0 就用它,
+    /// 否则回落构造期快照。抽成静态方法是为了可单测(真正的等待行为没法在单测里跑完)。
+    /// </summary>
+    internal static int ResolveStartupTimeoutSeconds(Settings? settings, int ctorFallback)
+        => settings is not null && settings.ComfyUiStartupTimeoutSeconds > 0
+            ? settings.ComfyUiStartupTimeoutSeconds
+            : ctorFallback;
+
+    /// <summary>
+    /// 与 <c>App.xaml.cs</c> 启动时的推导保持一致:非空(绝对直接用 / 相对按
+    /// <see cref="_projectRoot"/> 解析),空则回落构造期值。
+    /// </summary>
+    private string ResolveLogsDirFromSettings(Settings settings)
+    {
+        var configured = settings.LogDirectory;
+        if (string.IsNullOrWhiteSpace(configured)) return _logsDirFallback;
+
+        var trimmed = configured.Trim();
+        var resolved = Path.IsPathRooted(trimmed)
+            ? trimmed
+            : Path.Combine(_projectRoot, trimmed);
+        return resolved.TrimEnd('\\', '/');
+    }
+
+    /// <summary>settings.inf 路径 —— 首次使用时解析(<see cref="LocalDataPaths"/> 构造会建目录)。</summary>
+    private string SettingsInfPath
+        => _settingsInfPathCache ??= new LocalDataPaths(_projectRoot).SettingsInfFile;
 
     public bool IsRunning(Environment env)
     {
@@ -340,7 +466,10 @@ public sealed class ProcessLauncher : IDisposable
             try
             {
                 // v0.6.7.1: 就绪 = 端口 listen 或 stdout 出现就绪行,任一先到即可。
-                var timeout = TimeSpan.FromSeconds(_startupTimeoutSeconds);
+                // v1.0.0.x (2026-11-05):超时取**刚 reload 的** Settings 值(>0 才用),
+                // 否则回落构造期快照 —— 用户在 Settings 改超时后不必重启程序。
+                var timeout = TimeSpan.FromSeconds(
+                    ResolveStartupTimeoutSeconds(settings, _startupTimeoutSeconds));
                 // v1.0.0.x (2026-09-02) T31:Whisper CLI 模板已下线,删 WaitForCliCompletionAsync
                 // 分支 — 所有 6 个剩 built-in 都走 HTTP port probe + WaitForReadyAsync。
                 await WaitForReadyAsync(entry, "127.0.0.1", port, timeout, ct);
@@ -657,7 +786,11 @@ public sealed class ProcessLauncher : IDisposable
             : modelsDirectory.Trim();
         if (string.IsNullOrWhiteSpace(effectiveModelsDir)) return;
 
-        var sharedFull = Path.GetFullPath(effectiveModelsDir);
+        // v1.0.0.x (2026-11-05):相对路径必须按 projectRoot 锚定 —— Path.GetFullPath
+        // 对相对路径是按**进程 CWD** 解析的,那会随启动方式(快捷方式 / 命令行)漂移。
+        var sharedFull = Path.IsPathRooted(effectiveModelsDir)
+            ? Path.GetFullPath(effectiveModelsDir)
+            : Path.GetFullPath(Path.Combine(_projectRoot, effectiveModelsDir));
         var modelsLink = Path.Combine(comfyuiRoot, "models");
 
         bool needsRelink;
@@ -699,7 +832,7 @@ public sealed class ProcessLauncher : IDisposable
             // 今天的子目录文件),旧 writer 关闭,新 writer 接上。修用户报告的
             // "上午开 LogViewer 窗口空"bug 的主因:旧实现启动时捕获 logPath 一次,
             // 跨午夜后 env 仍写昨天的文件,LogViewer 今天读到空文件。
-            var rollover = new EnvLogRolloverWriter(envName, LogFilePath, _logsDir);
+            var rollover = new EnvLogRolloverWriter(envName, LogFilePath);
             try
             {
                 string? line;
@@ -733,7 +866,7 @@ public sealed class ProcessLauncher : IDisposable
         _ = Task.Run(async () =>
         {
             // v0.6.17.3:rollover helper — 同 stdout reader 注释。
-            var rollover = new EnvLogRolloverWriter(envName, LogFilePath, _logsDir);
+            var rollover = new EnvLogRolloverWriter(envName, LogFilePath);
             try
             {
                 string? line;
@@ -794,7 +927,7 @@ public sealed class ProcessLauncher : IDisposable
             // v0.6.17.3:exit 写也走 rollover helper,跨午夜 exit 写到当天文件(而不是启动期旧文件)。
             try
             {
-                using var rollover = new EnvLogRolloverWriter(envName, LogFilePath, _logsDir);
+                using var rollover = new EnvLogRolloverWriter(envName, LogFilePath);
                 int? exitCode = null;
                 try { exitCode = process.ExitCode; } catch { }
                 rollover.WriteLine(
@@ -1265,21 +1398,24 @@ internal sealed class EnvLogRolloverWriter : IDisposable
 {
     private readonly string _envName;
     private readonly Func<string, string, DateTime?, string> _pathResolver;
-    private readonly string _logsDir;
     private readonly object _gate = new();
     private DateTime _currentDay;
     private StreamWriter? _writer;
     private string _currentPath = "";
     private bool _disposed;
 
+    /// <summary>
+    /// v1.0.0.x (2026-11-05):删掉原来的 <c>logsDir</c> 构造参数 —— 它只被赋值、
+    /// 从未被读取,而且那种构造期快照正是「改了设置不生效」的温床。
+    /// 路径一律由 <paramref name="pathResolver"/>(= <c>ProcessLauncher.LogFilePath</c>,
+    /// 内部实时解析日志根目录)给出。
+    /// </summary>
     public EnvLogRolloverWriter(
         string envName,
-        Func<string, string, DateTime?, string> pathResolver,
-        string logsDir)
+        Func<string, string, DateTime?, string> pathResolver)
     {
         _envName = envName;
         _pathResolver = pathResolver;
-        _logsDir = logsDir;
     }
 
     public void WriteLine(string text)
