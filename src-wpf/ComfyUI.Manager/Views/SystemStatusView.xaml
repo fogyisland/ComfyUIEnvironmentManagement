@@ -1,4 +1,4 @@
-<UserControl x:Class="ComfyUI.Manager.Views.SystemStatusView"
+﻿<UserControl x:Class="ComfyUI.Manager.Views.SystemStatusView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
@@ -144,6 +144,41 @@
                         </TextBlock>
                         <TextBlock Foreground="Gray" FontSize="11"
                                    Text="取自 nvidia-smi 驱动最高支持的 CUDA 版本(无需 nvcc 在 PATH)" />
+
+                        <!-- v1.0.0.x (2026-11-05) 用户原话:「在 cuda 推荐的 torch 版本下两个版本即可,
+                             例如当前的 Cuda 是 13.2 那么我们推荐用 12.8 版本的」。
+                             装基础环境(CUDA 变体)的建议:推荐一档 + 备选一档。 -->
+                        <Border Background="{DynamicResource BackgroundBrush}" CornerRadius="4"
+                                Padding="10" Margin="0,10,0,0">
+                            <StackPanel>
+                                <TextBlock Text="建议安装的基础环境" FontWeight="Bold" Margin="0,0,0,6" />
+
+                                <TextBlock Foreground="Gray" FontSize="11" TextWrapping="Wrap"
+                                           Margin="0,0,0,6"
+                                           Text="{Binding Recommendation.Reason}" />
+
+                                <StackPanel Orientation="Horizontal"
+                                            Visibility="{Binding Recommendation.HasRecommendation, Converter={StaticResource BoolToVisibility}}">
+                                    <Border Background="#1E88E5" CornerRadius="4"
+                                            Padding="6,2" VerticalAlignment="Center">
+                                        <TextBlock Text="推荐" Foreground="White" FontSize="11" FontWeight="Bold" />
+                                    </Border>
+                                    <TextBlock Text="{Binding Recommendation.RecommendedDisplay}"
+                                               FontWeight="Bold" Margin="8,0,0,0"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0"
+                                            Visibility="{Binding Recommendation.AlternativeDisplay, Converter={StaticResource StringNotEmptyToVisibility}}">
+                                    <Border Background="Gray" CornerRadius="4"
+                                            Padding="6,2" VerticalAlignment="Center">
+                                        <TextBlock Text="备选" Foreground="White" FontSize="11" FontWeight="Bold" />
+                                    </Border>
+                                    <TextBlock Text="{Binding Recommendation.AlternativeDisplay}"
+                                               Margin="8,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </Border>
             </StackPanel>

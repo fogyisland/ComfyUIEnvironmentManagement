@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
 using ComfyUI.Manager.Models;
@@ -23,7 +23,28 @@ public sealed class SystemStatusViewModel : ViewModelBase
     public SystemInfo? Info
     {
         get => _info;
-        private set => SetField(ref _info, value);
+        private set
+        {
+            if (SetField(ref _info, value))
+            {
+                Recommendation = TorchCudaRecommendationService.Recommend(value);
+                RaisePropertyChanged(nameof(Recommendation));
+            }
+        }
+    }
+
+    private TorchCudaRecommendation _recommendation =
+        TorchCudaRecommendationService.Recommend(null);
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-05) 用户原话:「在 cuda 推荐的 torch 版本下两个版本即可,
+    /// 例如当前的 Cuda 是 13.2 那么我们推荐用 12.8 版本的」。
+    /// 每次收集完系统信息后重算 —— 推荐档 + 备选档共两个。
+    /// </summary>
+    public TorchCudaRecommendation Recommendation
+    {
+        get => _recommendation;
+        private set => SetField(ref _recommendation, value);
     }
 
     private bool _isLoading;
@@ -65,6 +86,8 @@ public sealed class SystemStatusViewModel : ViewModelBase
         {
             LastError = $"收集失败:{ex.Message}";
             Info = null;
+            Recommendation = TorchCudaRecommendationService.Recommend(null);
+            RaisePropertyChanged(nameof(Recommendation));
         }
         finally
         {
