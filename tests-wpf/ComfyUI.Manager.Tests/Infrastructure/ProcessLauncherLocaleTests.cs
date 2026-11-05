@@ -217,6 +217,20 @@ public sealed class ProcessLauncherLocaleTests : IDisposable
         Assert.Equal("ja", ReadLocale(target));
     }
 
+    [Fact]
+    public void ApplyComfyUiLocale_EntryScriptMissing_StillWritesLocale()
+    {
+        // locale 是**启动前**写配置,env 还没跑过 / 用户手工挪过目录都不该让它崩 ——
+        // 曾经的实现借道 BuildStartCommand,入口脚本不存在就抛「入口脚本不存在」,
+        // locale 永远写不出去(又一个「设了语言不生效」的成因)。
+        var env = SeedFlatEnv("missing-entry");
+        File.Delete(Path.Combine(env.RootPath, "main.py"));
+
+        var target = NewLauncher(ctorLocale: "").ApplyComfyUiLocale(env, "zh");
+
+        Assert.Equal("zh", ReadLocale(target));
+    }
+
     // ---------- 写失败必须留痕(WARN,不是 INFO) ----------
 
     [Fact]

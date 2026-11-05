@@ -585,10 +585,34 @@ public sealed class ProcessLauncher : IDisposable
 
         var effective = settings
             ?? new SettingsRepository(new LocalDataPaths(_projectRoot)).Load();
-        var (_, (entryFile, _)) = BuildStartCommand(env, effective, _projectRoot);
+        // 🔴 这里**只**需要「入口脚本在哪」来定位 ComfyUI 根,不需要 BuildStartCommand 的
+        //    整套校验(它会因为入口文件不存在而抛「入口脚本不存在」)。locale 是启动**前**
+        //    写配置,env 还没跑过 / 用户手工挪过目录都不该让它崩。
+        var entryFile = DeriveEntryFile(env, effective);
         var comfyUiRoot = ResolveComfyUiRoot(env, entryFile);
         _comfySettingsWriter.WriteLocale(comfyUiRoot, locale.Trim());
         return Path.Combine(comfyUiRoot, "user", "default", "comfy.settings.json");
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-11-05):按环境变量约定派生入口脚本**路径**(不校验存在性)。
+    /// 与 <see cref="BuildStartCommand"/> 同一套约定:env 根 / 模板快照的
+    /// <c>EntryScript</c>(快照缺失时退回 <c>Settings.Templates[Kind]</c>)。
+    /// </summary>
+    private string DeriveEntryFile(Environment env, Settings settings)
+    {
+        var snapshot = env.TemplateConfigSnapshot
+            ?? settings.Templates.GetValueOrDefault(env.TemplateKind);
+        var entryScript = string.IsNullOrWhiteSpace(snapshot?.EntryScript)
+            ? "main.py"
+            : snapshot!.EntryScript;
+        var envRoot = !string.IsNullOrWhiteSpace(env.RootPath)
+            ? env.RootPath
+            : Path.Combine(
+                _projectRoot,
+                string.IsNullOrEmpty(settings.EnvsDir) ? "envs" : settings.EnvsDir,
+                env.Name);
+        return Path.Combine(envRoot, entryScript);
     }
 
     /// <summary>
