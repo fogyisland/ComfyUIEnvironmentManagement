@@ -125,7 +125,11 @@ public class NodeOperationsProgressTests : IDisposable
         lock (lines)
         {
             Assert.Equal(2, lines.Count);
-            Assert.Equal("Receiving objects:  45%", lines[0]);
+            // v1.0.0.x:原断言 `lines[0] == "45%"` 依赖两层 Progress<string> 的异步投递顺序
+            // (WrapProgress 内层 Post + 本测试外层 Post,都走线程池)—— 全量套件并行时
+            // 「100%」可能先落地 ⇒ 假红(实测)。顺序不是契约,改成集合断言。
+            Assert.Contains("Receiving objects:  45%", lines);
+            Assert.Contains("Receiving objects: 100%", lines);
         }
     }
 

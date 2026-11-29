@@ -2,6 +2,7 @@ using System;
 using System.Collections.ObjectModel;
 using System.Threading;
 using System.Threading.Tasks;
+using ComfyUI.Manager.Infrastructure;
 using ComfyUI.Manager.Models;
 using ComfyUI.Manager.Services;
 using Environment = ComfyUI.Manager.Models.Environment;
@@ -31,6 +32,7 @@ namespace ComfyUI.Manager.ViewModels;
 public sealed class BaseEnvStatusViewModel : ViewModelBase
 {
     private const int MaxLogLines = 200;
+    private readonly object _logGate = new();
     private readonly Environment _env;
     private readonly string _kindLabel;
     private readonly string _installSummary;
@@ -108,7 +110,10 @@ public sealed class BaseEnvStatusViewModel : ViewModelBase
         // Progress<T> 构造时捕获 UI 线程 SynchronizationContext,后台线程 Report 自动
         // marshal 回 UI — 不然 LogLines 在后台线程改会触发 WPF "某个 itemscontrol 与
         // 它的项源不一致"(v0.6.5.11 hotfix 学到的)。
-        var progress = new Progress<string>(OnLogLine);
+        // v1.0.0.x:换成可排空的实现 —— Progress<T> 的 Post 是"投递后即返回",
+        // RunAsync await 完成时可能还有回调排在队列里,调用方(尤其是测试)随后枚举
+        // LogLines 会撞 "Collection was modified"。DrainPendingReports 在返回前等回调跑完。
+        var progress = new DrainableProgress<string>(OnLogLine);
         try
         {
             var result = await _installFn(_env, progress, _cts.Token);
@@ -120,6 +125,7 @@ public sealed class BaseEnvStatusViewModel : ViewModelBase
         }
         finally
         {
+            await progress.DrainAsync(TimeSpan.FromSeconds(5));
             // CancelCommand 状态变化 → 通知 UI 重新 query CanExecute
             RaisePropertyChanged(nameof(CancelCommand));
         }
@@ -127,8 +133,16 @@ public sealed class BaseEnvStatusViewModel : ViewModelBase
 
     private void OnLogLine(string line)
     {
-        LogLines.Add(line);
-        while (LogLines.Count > MaxLogLines) LogLines.RemoveAt(0);
+        // v1.0.0.x:并发兜底。生产路径上 Progress<T> 在 UI 线程构造 → 回调 marshal 回 UI,
+        // 单线程串行;但测试 / 没有 SynchronizationContext 的环境下(以及未来任何从后台线程
+        // 直接 Report 的调用点)回调会落在多个线程池线程上,ObservableCollection 的
+        // Add + RemoveAt 并发执行会让"滚出最早行"的裁剪失效(实测偶发 201 行 > 上限 200)。
+        // 全部写入走同一把锁:UI 线程上锁无竞争,开销可忽略。
+        lock (_logGate)
+        {
+            LogLines.Add(line);
+            while (LogLines.Count > MaxLogLines) LogLines.RemoveAt(0);
+        }
         StatusText = $"{_env.Name} — {line}";
         RaisePropertyChanged(nameof(StatusText));
     }

@@ -358,13 +358,20 @@ public partial class App : Application
         }
 
         // v0.6.5.9: 首次启动预创建本地节点目录,失败静默(用户运行期 DownloadAsync 还会再兜底 CreateDirectory)。
-        try
+        // v1.0.0.x:settings.LocalNodeDirectory 经 SettingsDefaults.Apply → ResolveAsAbsolute
+        // 已是**绝对路径**。原来这里 Path.Combine(projectRoot, 绝对路径) 是错的语义
+        // (rooted 第二参会整段替换第一参,等于把 projectRoot 丢弃),而且值未 seed 时
+        // CreateDirectory("") 会抛 ArgumentException。改成:直接用,空值跳过。
+        if (!string.IsNullOrWhiteSpace(settings.LocalNodeDirectory))
         {
-            Directory.CreateDirectory(Path.Combine(projectRoot, settings.LocalNodeDirectory));
-        }
-        catch
-        {
-            // 权限/盘满/路径非法 → 静默,运行时再 CreateDirectory 兜底
+            try
+            {
+                Directory.CreateDirectory(settings.LocalNodeDirectory);
+            }
+            catch
+            {
+                // 权限/盘满/路径非法 → 静默,运行时再 CreateDirectory 兜底
+            }
         }
 
         // v1.0.0.x: git exe 解析用统一入口 ResolveGitExe(projectRoot, settingsGitExe) ——
@@ -568,12 +575,30 @@ public partial class App : Application
         var modelMarketplaceService = new ModelMarketplaceService(
             ModelSourceFactory.CreateAll(settings, httpBuilder, logger: logger),
             logger);
+        // v1.0.0.x:CommunityJson / OpenArt 两个 source 的 endpoint 在 spec 阶段就是
+        // TBD(设计文档 2026-08-12 §294-299 明写 "TBD (verified at impl time)"),
+        // 实现里一直挂着 https://example.com/... 占位 URL ⇒ 每次 app 启动都打一次必 404
+        // 的假请求(日志刷 [ERROR] workflow-community_json / workflow-openart)。
+        // 修法:按 Settings 的 per-source 开关同步 IsEnabled,默认关闭这两个**未配置
+        // 真实地址**的 source;CivitAi 走真实 API,默认开。用户将来拿到真实 endpoint
+        // 后在设置页打开开关即可(构造时注入 url 也可)。
         var workflowMarketplaceService = new WorkflowMarketplaceService(
             new IWorkflowSource[]
             {
-                new CommunityJsonSource(http, logger: logger),
-                new CivitAiSource(http, logger: logger),
-                new OpenArtSource(http, logger: logger),
+                new CommunityJsonSource(http, logger: logger)
+                {
+                    IsEnabled = settings.WorkflowSourceCommunityJsonEnabled
+                        && !IsPlaceholderWorkflowUrl("https://example.com/community-workflows.json"),
+                },
+                new CivitAiSource(http, logger: logger)
+                {
+                    IsEnabled = settings.WorkflowSourceCivitAiEnabled,
+                },
+                new OpenArtSource(http, logger: logger)
+                {
+                    IsEnabled = settings.WorkflowSourceOpenArtEnabled
+                        && !IsPlaceholderWorkflowUrl("https://example.com/openart-workflows.json"),
+                },
             },
             logger: logger,
             httpClient: http);   // T3: share http with sources for JSON preview fetch
@@ -722,6 +747,13 @@ public partial class App : Application
         //    (settings / settingsRepo / envRepo / ... 这些都不在字段里)。
         // ⚠️ 只在 host 真正启动(host 构造 → configureServices)时才求值 ⇒
         //    那时 _mainVm 已构造 ⇒ DownloadsQueueService 拿得到同一份实例。
+        // v1.0.0.x:两个 workflow source 的默认 URL 是 spec 阶段的 TBD 占位。
+        // 这里集中判断,避免把 "example.com" 字面量散落在装配处。
+        static bool IsPlaceholderWorkflowUrl(string url) =>
+            string.IsNullOrWhiteSpace(url)
+            || url.Contains("example.com", StringComparison.OrdinalIgnoreCase)
+            || url.Contains("TBD", StringComparison.OrdinalIgnoreCase);
+
         McpAppServices BuildMcpAppServices()
         {
             var downloadsQueue = _mainVm?.DownloadsQueueService

@@ -31,25 +31,51 @@ public class GitRunnerProgressTests : IDisposable
         try { Directory.Delete(_tmpDir, true); } catch { }
     }
 
+    /// <summary>
+    /// v1.0.0.x:造一个本地裸仓库当 clone 源,返回 <c>file://</c> URL。
+    ///
+    /// <para><b>为什么不再 clone GitHub</b>:原用例 clone <c>octocat/Hello-World</c>
+    /// —— 纯网络往返,full-suite 并行时实测 24~47s 甚至超时(全量跑 3 条恒红)。
+    /// 而这几条测的是 <c>GitRunner</c> 的 **stderr 分流 / 过滤** 逻辑,跟网络无关:
+    /// 本地 <c>file://</c> clone 同样会输出 <c>Cloning into '…'</c> /
+    /// <c>remote: …</c> / <c>Receiving objects: …</c>(实测),覆盖点一致、耗时毫秒级。</para>
+    /// </summary>
+    private async Task<string> CreateLocalBareRepoUrlAsync(string name = "origin")
+    {
+        var workDir = Path.Combine(_tmpDir, name + "-work");
+        var bareDir = Path.Combine(_tmpDir, name + ".git");
+        Directory.CreateDirectory(workDir);
+
+        await _runner.RunAsync(workDir, new[] { "init", "-q" }, ct: default);
+        await _runner.RunAsync(workDir, new[] { "config", "user.email", "test@example.com" }, ct: default);
+        await _runner.RunAsync(workDir, new[] { "config", "user.name", "test" }, ct: default);
+        File.WriteAllText(Path.Combine(workDir, "readme.txt"), "hello\n");
+        await _runner.RunAsync(workDir, new[] { "add", "readme.txt" }, ct: default);
+        await _runner.RunAsync(workDir, new[] { "commit", "-q", "-m", "init" }, ct: default);
+        // 直接克隆到 bare 目录:gitg 会顺手带出 remote-tracking,足够当 clone 源。
+        await _runner.RunAsync(_tmpDir, new[] { "clone", "-q", "--bare", workDir, bareDir }, ct: default);
+
+        return "file:///" + bareDir.Replace('\\', '/');
+    }
+
     [Fact]
     public async Task RunAsync_WithProgress_EmitsReceivingObjectsLines()
     {
         var lines = new List<string>();
         var progress = new Progress<string>(line => lines.Add(line));
 
-        // 用真 git init 一个空 repo 然后 clone 一个公开小 repo
+        // 本地裸仓库当源(不再打 GitHub,见 CreateLocalBareRepoUrlAsync 注释)
         var srcDir = Path.Combine(_tmpDir, "src");
         Directory.CreateDirectory(srcDir);
         await _runner.RunAsync(srcDir, new[] { "init", "-q" }, ct: default);
+        var url = await CreateLocalBareRepoUrlAsync();
 
-        // v1.0.0.x #724:timeout 拉到 180s,full-suite 跑时网络/CPU 繁忙下
-        // 实测偶发 60+s 跑不完。
         var result = await _runner.RunAsync(
-            srcDir, new[] { "clone", "--progress", "https://github.com/octocat/Hello-World.git", "dest" },
+            srcDir, new[] { "clone", "--progress", url, "dest" },
             timeout: TimeSpan.FromSeconds(180),
             onStderrLine: progress);
 
-        Assert.True(result.Ok, "clone should succeed");
+        Assert.True(result.Ok, $"clone should succeed (stderr={result.Stderr})");
         await Task.Delay(200); // give Progress<string> async dispatch time
         Assert.NotEmpty(lines);
         Assert.Contains(lines, l => l.Contains("Receiving objects:") || l.Contains("Cloning into"));
@@ -65,13 +91,13 @@ public class GitRunnerProgressTests : IDisposable
         Directory.CreateDirectory(srcDir);
         await _runner.RunAsync(srcDir, new[] { "init", "-q" }, ct: default);
 
+        // 本地裸仓库源(不打 GitHub)
+        var url = await CreateLocalBareRepoUrlAsync();
+
         await _runner.RunAsync(
-            srcDir, new[] { "clone", "--progress", "https://github.com/octocat/Hello-World.git", "dest" },
+            srcDir, new[] { "clone", "--progress", url, "dest" },
             timeout: TimeSpan.FromSeconds(180),
             onStderrLine: progress);
-
-        await Task.Delay(200);
-        // filter: 必为 Receiving objects / Resolving deltas / remote: / Cloning into 之一
         // (spec §Design 1 加了 Cloning into: prefix,brief 没包含但 spec 覆盖 brief)
         foreach (var line in lines)
         {
@@ -91,13 +117,16 @@ public class GitRunnerProgressTests : IDisposable
         Directory.CreateDirectory(srcDir);
         await _runner.RunAsync(srcDir, new[] { "init", "-q" }, ct: default);
 
+        // 本地裸仓库源(不打 GitHub)
+        var url = await CreateLocalBareRepoUrlAsync();
+
         // onStderrLine=null → 走 ReadToEndAsync() 现路径,stderr 全捕获在 result.Stderr
         var result = await _runner.RunAsync(
-            srcDir, new[] { "clone", "--progress", "https://github.com/octocat/Hello-World.git", "dest" },
+            srcDir, new[] { "clone", "--progress", url, "dest" },
             timeout: TimeSpan.FromSeconds(180),
             onStderrLine: null);
 
-        Assert.True(result.Ok);
+        Assert.True(result.Ok, $"clone should succeed (stderr={result.Stderr})");
         Assert.NotEmpty(result.Stderr); // stderr 仍捕获到 result.Stderr
     }
 
@@ -108,15 +137,15 @@ public class GitRunnerProgressTests : IDisposable
         Directory.CreateDirectory(srcDir);
         await _runner.RunAsync(srcDir, new[] { "init", "-q" }, ct: default);
 
-        // v1.0.0.x #724 fix:full-suite 跑时网络/CPU 繁忙 + octocat/Hello-World
-        // 是 github 公开小 repo,clone 实测 isolated 3s,full-suite 偶发 60+s 才
-        // 完成或 timeout。把 timeout 拉到 180s 给足 buffer。
+        // 本地裸仓库源(不打 GitHub);测的是「分流后 stderr 仍写进 GitResult.Stderr」
+        var url = await CreateLocalBareRepoUrlAsync();
+
         var result = await _runner.RunAsync(
-            srcDir, new[] { "clone", "--progress", "https://github.com/octocat/Hello-World.git", "dest" },
+            srcDir, new[] { "clone", "--progress", url, "dest" },
             timeout: TimeSpan.FromSeconds(180),
             onStderrLine: new Progress<string>(_ => { }));
 
-        Assert.True(result.Ok);
+        Assert.True(result.Ok, $"clone should succeed (stderr={result.Stderr})");
         Assert.NotEmpty(result.Stderr); // 即使分流,GitResult.Stderr 仍 capture
     }
 

@@ -27,9 +27,15 @@ public sealed class DashboardViewModelTests
         public TimeSpan Delay { get; set; }
         public int CallCount { get; private set; }
 
+        // 确定性同步点:测试等这个信号就知道第 1 次刷新真的进入了 service,
+        // 不靠 Task.Delay(50) 猜(全量并行时 50ms 可能不够 → 偶发 CallCount==2)。
+        public TaskCompletionSource<bool> Entered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public async Task<DashboardSnapshot> GetSnapshotAsync(CancellationToken ct = default)
         {
             CallCount++;
+            Entered.TrySetResult(true);
             if (Delay > TimeSpan.Zero) await Task.Delay(Delay, ct);
             if (ShouldThrow) throw new InvalidOperationException("stubbed failure");
             return NextSnapshot ?? new DashboardSnapshot(
@@ -123,7 +129,8 @@ public sealed class DashboardViewModelTests
         var vm = new DashboardViewModel(svc);
 
         var task1 = vm.RefreshAsync();
-        await Task.Delay(50); // 让 task1 抢到锁
+        // 等 task1 真正进入 service(拿到锁)再发第二次 —— 不依赖时间猜测。
+        await svc.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var task2 = vm.RefreshAsync();
 
         await Task.WhenAll(task1, task2);

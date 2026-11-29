@@ -28,7 +28,7 @@
 
 ## 默认配置
 
-- 所有目录默认指向所选安装根目录的子目录(`Envs/` / `Nodes/` / `LocalNodes/` / `Workflow/` / `Models/` 等,PascalCase)
+- 所有目录默认指向所选安装根目录的子目录(`Envs/` / `Nodes/` / `LocalNodeDownloads/`(Catalog 单节点下载)/ `localnodes/`(本地常用节点批量源)/ `Workflow/` / `Models/` / `logs/` 等,PascalCase;`logs/` 与 `localnodes/` 按用户约定保持小写)
 - 所有 API Key 字段为空字符串(CivitAI / ModelScope / HuggingFace),用户按需在 Settings 填写
 - 10 个 curated 常用节点已 seed(`Settings.CommonNodes`),首启即可勾选安装
 

@@ -39,8 +39,10 @@ public class FirstRunWizardViewModelTests : IDisposable
         Assert.Equal(Path.Combine(_projectRoot, "ENVTemplate") + Path.DirectorySeparatorChar, vm.SystemTemplateLibraryDir);
         Assert.Equal(Path.Combine(_projectRoot, "Envs") + Path.DirectorySeparatorChar, vm.EnvsDir);
         Assert.Equal(Path.Combine(_projectRoot, "Nodes") + Path.DirectorySeparatorChar, vm.GlobalNodesDir);
-        Assert.Equal(Path.Combine(_projectRoot, "LocalNodes") + Path.DirectorySeparatorChar, vm.LocalNodeDirectory);
+        Assert.Equal(Path.Combine(_projectRoot, "LocalNodeDownloads") + Path.DirectorySeparatorChar, vm.LocalNodeDirectory);
         Assert.Equal(Path.Combine(_projectRoot, "localnodes") + Path.DirectorySeparatorChar, vm.LocalNodesDirectory);
+        // v1.0.0.x:两个节点目录必须大小写不同 —— 否则 Windows 上落到同一个物理目录。
+        Assert.NotEqual(vm.LocalNodeDirectory, vm.LocalNodesDirectory, StringComparer.OrdinalIgnoreCase);
         Assert.Equal(Path.Combine(_projectRoot, "Models") + Path.DirectorySeparatorChar, vm.DefaultModelsDirectory);
         Assert.Equal(Path.Combine(_projectRoot, "Workflow") + Path.DirectorySeparatorChar, vm.WorkflowsDirectory);
         Assert.Equal(Path.Combine(_projectRoot, "logs") + Path.DirectorySeparatorChar, vm.LogDirectory);

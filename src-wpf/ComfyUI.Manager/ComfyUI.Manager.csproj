@@ -19,6 +19,28 @@
     <Version>1.0.0</Version>
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
     <EnableDefaultPageItems>false</EnableDefaultPageItems>
+    <!-- v1.0.0.x (2026-11-05) 体积优化 A 方案:单文件压缩发布。
+         实测(win-x64,self-contained,Release):
+           - ComfyUI.Manager.exe = 80.4 MB(bundle 内压缩后的运行时)
+           - 旁边 native DLL 合计 8.9 MB(见下)
+           - publish 目录合计 90.9 MB(含 assets/ + config/)
+         多文件形态同条件为 194.5 MB / 622 个文件,故单文件省 ~104 MB。
+         - PublishSingleFile: managed DLL 全部 bundle 进 exe,native dll 就地
+         - EnableCompressionInSingleFile: bundle 内压缩
+         - 不开 PublishTrimmed: WPF + 反射-heavy(VMB/JsonSerializer/ASP.NET)trim 不安全
+         - 只影响 publish;dotnet build(dev)完全不受影响
+         - AppContext.BaseDirectory 在单文件下仍指向 exe 所在目录,
+           config/Data/Envs/logs 读写不受影响(已审计 App.xaml.cs 等 15 处引用)
+         - pack://siteoforigin assets 是 loose None 拷贝,不进 bundle,照常落旁边
+         - ⚠️ 无法 bundle 的 native DLL(预期落 exe 旁边):aspnetcorev2_inprocess /
+           D3DCompiler_47_cor3 / e_sqlite3 / PenImc_cor3 / PresentationNative_cor3 /
+           vcruntime140_cor3 / wpfgfx_cor3 -->
+    <PublishSingleFile Condition="'$(Configuration)' == 'Release'">true</PublishSingleFile>
+    <EnableCompressionInSingleFile Condition="'$(Configuration)' == 'Release'">true</EnableCompressionInSingleFile>
+    <!-- DebugType=none **只**在 dotnet publish 时生效(_IsPublishing 由 SDK 在 publish 时注入):
+         发布不需要 pdb(也省 0.5MB),但 `dotnet build -c Release` 仍要产 pdb —— 否则
+         用户/CI 现场抓到的崩溃栈没有行号,等于自断排查手段。 -->
+    <DebugType Condition="'$(Configuration)' == 'Release' and '$(_IsPublishing)' == 'true'">none</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.0" />
@@ -38,13 +60,12 @@
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.3.0" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
-  <!-- v1.0.0.x (2026-09-17) T47:Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile
-       用于 ContextMenu「删除到回收站」命令(走 Recycle Bin 而非 File.Delete 永久删除)。
-       .NET 8 SDK-style project 默认不引用 Microsoft.VisualBasic assembly,需显式 Reference。
-       替代方案(Win32 SHFileOperation P/Invoke)复杂 ~200 行,且 Windows API 行为差异大。 -->
-  <ItemGroup>
-    <Reference Include="Microsoft.VisualBasic" />
-  </ItemGroup>
+  <!-- v1.0.0.x (2026-09-17) T47 曾在这里加过 <Reference Include="Microsoft.VisualBasic" />
+       给"删除到回收站"用 FileSystem.DeleteFile。该命令后续被移除(代码里已无
+       Microsoft.VisualBasic.FileIO 引用),裸 Reference 在每次 publish 只产出
+       MSB3245(找不到程序集)+ MSB3243(与框架自带同名程序集冲突)两条告警。
+       已删除;若未来真需要回收站删除,改用 <PackageReference Include="Microsoft.VisualBasic" .../>
+       或 Win32 SHFileOperation,不要用裸 Reference。 -->
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml">
       <Generator>MSBuild:Compile</Generator>
@@ -77,6 +98,17 @@
          自动放进 bin/Debug/.../config/,无需手动同步。 -->
     <None Include="..\..\config\sidebar.inf">
       <Link>config\sidebar.inf</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <!-- v1.0.0.x:预填的 catalog-cache.db 由 scripts/prefill_catalog_cache.py 在
+         build_release.ps1 step 7 生成到 release/staging/.../Data/。dev build 默认
+         输出的 Data/catalog-cache.db 是空表(0 行)⇒ catalog_search / catalog://entries
+         在 dev 恒返回空,看起来像功能坏了(实测)。这里在 staging 产物存在时把它拷进
+         输出,让 dev 与发布版用同一份预填数据。条件 Exists 避免 staging 被清理后
+         MSBuild 报「文件不存在」;独立的 CI/新克隆环境没有 staging,退化为原行为。 -->
+    <None Include="..\..\release\staging\ComfyUIManagement\Data\catalog-cache.db"
+          Condition="Exists('..\..\release\staging\ComfyUIManagement\Data\catalog-cache.db')">
+      <Link>Data\catalog-cache.db</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>

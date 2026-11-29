@@ -63,6 +63,14 @@ public static class StartupPathProbe
         new("HunyuanVideo", "HunyuanVideo"),
         new("CogVideoX", "CogVideoX"),
         new("HivisionIDPhotos", "HivisionIDPhotos"),
+        // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板 — 加入 probe 让启动期
+        // 路径错位检测覆盖它们(sourceKind=GitHub,LocalSourceDir=Kind)。
+        new("ACE-Step", "ACE-Step"),
+        new("ACE-Step-1.5", "ACE-Step-1.5"),
+        new("SongGeneration", "SongGeneration"),
+        new("DiffRhythm", "DiffRhythm"),
+        new("DiffRhythm-2", "DiffRhythm-2"),
+        new("YuE", "YuE"),
     };
 
     public static IReadOnlyList<PathMigrationItem> Detect(Settings s, string projectRoot)
@@ -91,7 +99,7 @@ public static class StartupPathProbe
         TryAddIfMissing(items, "WorkflowsDirectory",
             s.WorkflowsDirectory, SettingsDefaults.WorkflowsSubdir, projectRoot, isDirectory: true);
         TryAddIfMissing(items, "LogDirectory",
-            s.LogDirectory, "Logs", projectRoot, isDirectory: true);
+            s.LogDirectory, SettingsDefaults.LogsSubdir, projectRoot, isDirectory: true);
 
         // 10 个 built-in TemplateConfig.LocalSourceDir —— 用 TemplatePathResolver 解析
         // raw 是相对时锚到 SystemTemplateLibraryDir(SystemTemplateLibraryDir 自己可能是相对/绝对,

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ComfyUI.Manager.Mcp.Resources;
 using ComfyUI.Manager.Mcp.Tools;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -195,7 +196,20 @@ public sealed class McpServerHost : IAsyncDisposable
             // 而不是 `WithTools(IEnumerable<McpServerTool>)`。今天能工作靠的是 SDK 2.3.0
             // 内部一个**未文档化**的重载解析特例 —— SDK 一改就**静默注册 0 个 tool**
             // (不抛异常,AI 侧只表现为「工具不见了」)。显式转型把绑定钉死。
-            .WithTools((IEnumerable<McpServerTool>)_tools);
+            .WithTools((IEnumerable<McpServerTool>)_tools)
+            // spec §7.6 的 6 个只读 Resource —— 用显式 handler 注册,不用 attribute:
+            // SDK 2.3.0 的 URI 模板无法把 authority 段的 {envId} 绑到方法参数
+            // (实测 env://nope 的 envId 被换成 DI 里的 ProjectRoot)。
+            // 三个 handler 都从 DI 拿同一个 ManagerResources 实例(共享 app 服务)。
+            .WithListResourcesHandler((ctx, ct) =>
+                ctx.Server.Services.GetRequiredService<ManagerResources>()
+                   .ListResourcesAsync(ctx, ct))
+            .WithListResourceTemplatesHandler((ctx, ct) =>
+                ctx.Server.Services.GetRequiredService<ManagerResources>()
+                   .ListTemplatesAsync(ctx, ct))
+            .WithReadResourceHandler((ctx, ct) =>
+                ctx.Server.Services.GetRequiredService<ManagerResources>()
+                   .ReadAsync(ctx, ct));
 
         var app = builder.Build();
 

@@ -182,6 +182,13 @@ public sealed class SqliteConnectionFactory
                 source TEXT NOT NULL DEFAULT 'env',
                 UNIQUE(env_id, package)
             );
+            -- v1.0.0.x:version_history / dep_records 两张表保留但当前无读写方。
+            -- 历史:QML 时代由 DepPanel / VersionPanel / HistoryDialog 读写的
+            -- DepRepository / VersionRepository 已随那三个未接线面板一起删除
+            -- (它们的命令全是 TODO(M5.2-T7) 占位弹框,且整个代码库从未实例化过)。
+            -- 表本身不 DROP:老用户的 state.db 里已有历史数据,线上做 DDL 移除需要
+            -- 迁移脚本,本轮不做;保留 CREATE 让新装库结构与老库一致。
+            -- 需要恢复依赖分析 / 版本历史回滚时,先重新设计读写方再决定是否复用这两张表。
             CREATE TABLE IF NOT EXISTS version_history (
                 id TEXT PRIMARY KEY,
                 env_id TEXT NOT NULL,

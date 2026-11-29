@@ -189,7 +189,7 @@ public class FirstRunWizardViewModel : INotifyPropertyChanged
         _nodelistDirectory = System.IO.Path.Combine(projectRoot, "nodelist");
         _envsDir = System.IO.Path.Combine(projectRoot, "Envs") + System.IO.Path.DirectorySeparatorChar;
         _globalNodesDir = System.IO.Path.Combine(projectRoot, "Nodes") + System.IO.Path.DirectorySeparatorChar;
-        _localNodeDirectory = System.IO.Path.Combine(projectRoot, "LocalNodes") + System.IO.Path.DirectorySeparatorChar;
+        _localNodeDirectory = System.IO.Path.Combine(projectRoot, "LocalNodeDownloads") + System.IO.Path.DirectorySeparatorChar;
         _localNodesDirectory = System.IO.Path.Combine(projectRoot, "localnodes") + System.IO.Path.DirectorySeparatorChar;
         _defaultModelsDirectory = System.IO.Path.Combine(projectRoot, "Models") + System.IO.Path.DirectorySeparatorChar;
         _workflowsDirectory = System.IO.Path.Combine(projectRoot, "Workflow") + System.IO.Path.DirectorySeparatorChar;

@@ -10,7 +10,9 @@ namespace ComfyUI.Manager.Controls;
 
 public partial class BindablePasswordBox : Control, INotifyPropertyChanged
 {
-    public new event PropertyChangedEventHandler? PropertyChanged;
+    // v1.0.0.x:去掉多余的 `new`(Control 并没有同名成员,CS0109 提示"不需要关键字 new")。
+    // 这个 event 是给测试/绑定方订阅 DP 变化的通知面,不是隐藏基类成员。
+    public event PropertyChangedEventHandler? PropertyChanged;
 
     public static readonly DependencyProperty PasswordProperty =
         DependencyProperty.Register(

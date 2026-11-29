@@ -25,11 +25,14 @@ public class CatalogEntryPickerDialogLoadTests
 {
     private static CatalogEntryPickerViewModel NewVm()
     {
-        // 构造 VM 不需要 db 数据,BuildItems() 内部空 catalog / 空 scanned_nodes 即可。
-        var catalogRepo = new CatalogRepository(new CatalogCacheStore());
+        // 🔴 用**显式临时空 db**,不用 new CatalogCacheStore()(后者读 AppContext.BaseDirectory
+        // 下那份共享 db —— dev build 现在会带 release 的预填 catalog(1423 行),且测试
+        // 并行跑时别人也在写它 ⇒ 本测试「空 catalog → 0 items」的假设随时被打破)。
+        var tempDb = Path.Combine(Path.GetTempPath(), $"picker-catalog-{Guid.NewGuid():N}.db");
+        var catalogRepo = new CatalogRepository(new CatalogCacheStore(tempDb));
         var nodeRepo = new NodeRepository(new SqliteConnectionFactory(
             Path.Combine(Path.GetTempPath(), $"picker-{Guid.NewGuid():N}.db")));
-        var versionRepo = new NodeVersionRepository(new CatalogCacheStore());
+        var versionRepo = new NodeVersionRepository(new CatalogCacheStore(tempDb));
         var envRepo = new EnvironmentRepository(new SqliteConnectionFactory(
             Path.Combine(Path.GetTempPath(), $"picker-{Guid.NewGuid():N}.db")));
         var ops = new TestOnlyOps(envRepo, nodeRepo);

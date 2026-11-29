@@ -49,9 +49,19 @@ if (Test-Path $WinX64Dir) { Remove-Item -Recurse -Force $WinX64Dir }
 
 $PublishDir = Join-Path $Root "src-wpf/ComfyUI.Manager/bin/Release/net8.0-windows/win-x64/publish"
 if (Test-Path $PublishDir) { Remove-Item -Recurse -Force $PublishDir }
+# v1.0.0.x (2026-11-05) A 方案:单文件压缩发布。默认 true(148MB 运行时 DLL
+# bundle 进 exe 并压缩 ~77MB,staging 331MB → ~268MB);设 PUBLISH_SINGLE_FILE=0 回退多 DLL。
+# native DLL(WPF wpfgfx/D3DCompiler、SQLite e_sqlite3、aspnetcorev2_inprocess)按
+# .NET 单文件机制留在 exe 旁边,无法打包,属预期。
+# - AppContext.BaseDirectory 单文件下仍指 exe 所在目录 → config/Data/Envs 读写不受影响
+# - 不开 PublishTrimmed:WPF + 反射-heavy(VMB/JsonSerializer/ASP.NET)trim 不安全
+# - ⚠️ 切换单文件/多文件形态后必须完整冒烟:首启动 FirstRunWizard 要弹
+#   (config/ 内不得带 firstrun.inf)、sidebar 生效、环境创建可用
+$PublishSingleFile = if ($env:PUBLISH_SINGLE_FILE -eq "0") { "false" } else { "true" }
+
 dotnet publish "$Root/src-wpf/ComfyUI.Manager/ComfyUI.Manager.csproj" `
     -c Release -r win-x64 --self-contained true `
-    -p:PublishSingleFile=false `
+    -p:PublishSingleFile=$PublishSingleFile `
     -o $PublishDir | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 
@@ -59,37 +69,44 @@ if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
 Write-Host "[3/8] Copying WPF output..." -ForegroundColor Yellow
 Copy-Item -Recurse -Force "$PublishDir/*" $AppDir
 
-# 4. 移动 satellite resource assemblies → languages/<culture>/
-# (publish 输出默认把 satellite DLLs 散在 publish/<culture>/ 下;
-#  v1.0.0 顶层目录结构规定语言放 languages/ 下,AppDomain.AssemblyResolve 钩子会
-#  把 .NET 默认查找路径重定向到这里 — 见 App.xaml.cs ResolveSatelliteAssemblyFromLanguagesDir)
+# 4. satellite resource assemblies → languages/<culture>/
+# 只有 **多文件发布** 才需要这一步:publish 会把 <culture>/ 子目录散在根下,而 v1.0.0 的
+# 顶层目录约定要求语言资源在 languages/ 下(App.xaml.cs ResolveSatelliteAssemblyFromLanguagesDir
+# 把 .NET 的默认查找路径重定向到这里)。
+# 单文件发布(PublishSingleFile=true,现在的默认)会把 satellite DLL 一起 bundle 进 exe,
+# publish 输出里**根本没有** <culture>/ 目录(实测),这一步就成了空转 —— 保留目录创建
+# 反而留下一个空的 languages/。所以先探测:没有 culture 目录就跳过。
 Write-Host "[4/8] Moving satellite resource assemblies to languages/..." -ForegroundColor Yellow
-$LanguagesDir = Join-Path $AppDir "languages"
-New-Item -ItemType Directory -Path $LanguagesDir -Force | Out-Null
-# v1.0.0.x (2026-09-05):用户决策"删除 languages 里面除了中文和英文之外的其他语言" ——
-# 只保留 zh* + en*(其余 10 个 culture 13 MB 节省 + 用户界面只显示中文/英文)。
-# 注意 en 默认是 fallback culture,publish 输出没 en/ 目录(只 zh*),en 走 default Resources。
+# v1.0.0.x:用户决策"删除 languages 里面除了中文和英文之外的其他语言" ——
+# 只保留 zh* + en*(用户界面只显示中文/英文)。
+# 注意 en 默认是 fallback culture,publish 输出通常没有 en/ 目录(直接走 default Resources)。
 $KeepCultures = @("zh", "zh-CN", "zh-Hans", "zh-Hant", "en", "en-US")
-Get-ChildItem -Path $AppDir -Directory | Where-Object {
+$CultureDirs = @(Get-ChildItem -Path $AppDir -Directory | Where-Object {
     # 卫星 culture 子目录(BCP 47 形态):"zh" / "zh-CN" / "en-US" / "zh-Hans" / "zh-Hant"
     # — language(2 lowercase) + 可选 script([A-Z][a-z]{3},e.g. Hans/Hant/Cyrl)
     #   或 region(2 uppercase 或 3 digits,e.g. CN/TW/419)
-    # 跳过非 culture 顶层目录(Embeded/Python/ComfyUITemplate 等)
+    # 跳过非 culture 顶层目录(Embeded/ENVTemplate/assets 等)
     $_.Name -match '^[a-z]{2}(-[A-Z][a-z]{3}|-[A-Z]{2}|-[0-9]{3})?$'
-} | ForEach-Object {
-    if ($KeepCultures -contains $_.Name) {
-        # keep → move to languages/
-        $cultureDir = $_.FullName
-        $targetDir = Join-Path $LanguagesDir $_.Name
-        New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
-        Get-ChildItem -Path $cultureDir -File | Move-Item -Destination $targetDir -Force
-        Remove-Item -Path $cultureDir -Recurse -Force
-        Write-Host "  moved $($_.Name)/ → languages/$($_.Name)/" -ForegroundColor DarkGray
-    } else {
-        # not in keep list → delete (避免 cs/de/es/fr/it/ja/ko/pl/pt-BR/ru/tr 留顶层污染目录结构)
-        $size = (Get-ChildItem $_.FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
-        Remove-Item -Path $_.FullName -Recurse -Force
-        Write-Host ("  pruned culture: {0}/ ({1:N1} MB)" -f $_.Name, ($size/1MB))
+})
+if ($CultureDirs.Count -eq 0) {
+    Write-Host "  no <culture>/ dirs in publish output — single-file bundle carries satellite DLLs; skipping" -ForegroundColor DarkGray
+} else {
+    $LanguagesDir = Join-Path $AppDir "languages"
+    New-Item -ItemType Directory -Path $LanguagesDir -Force | Out-Null
+    foreach ($cultureDir in $CultureDirs) {
+        if ($KeepCultures -contains $cultureDir.Name) {
+            # keep → move to languages/
+            $targetDir = Join-Path $LanguagesDir $cultureDir.Name
+            New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+            Get-ChildItem -Path $cultureDir.FullName -File | Move-Item -Destination $targetDir -Force
+            Remove-Item -Path $cultureDir.FullName -Recurse -Force
+            Write-Host "  moved $($cultureDir.Name)/ → languages/$($cultureDir.Name)/" -ForegroundColor DarkGray
+        } else {
+            # not in keep list → delete(避免 cs/de/es/fr/it/ja/ko/pl/pt-BR/ru/tr 污染顶层目录结构)
+            $size = (Get-ChildItem $cultureDir.FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+            Remove-Item -Path $cultureDir.FullName -Recurse -Force
+            Write-Host ("  pruned culture: {0}/ ({1:N1} MB)" -f $cultureDir.Name, ($size/1MB))
+        }
     }
 }
 
@@ -203,6 +220,14 @@ if ($null -ne $TemplateSource -and (Test-Path $TemplateSource)) {
         /XD $RoboExcludeDirs `
         /XF $RoboExcludeFiles `
         /NJH /NJS /NDL /NFL /NC /NS | Out-Null
+    # 🔴 robocopy 正常退出码 0-7(1=有复制、2=有额外项、3=1+2、4/5/6/7=需额外参数)。
+    # >=8 才是真失败(8=部分文件失败、16=致命错误、≥16 更严重)。PowerShell 的
+    # $ErrorActionPreference=Stop 对 native command **不生效**,不检查就会带着残缺的
+    # ENVTemplate/ 继续打包,用户运行时才发现模板缺文件。
+    if ($LASTEXITCODE -ge 8) {
+        throw "robocopy ENVTemplate failed (exit $LASTEXITCODE): $TemplateSource → $EnvTemplateComfyuiDst"
+    }
+    Write-Host "  ENVTemplate/ComfyUI synced (robocopy exit $LASTEXITCODE)" -ForegroundColor DarkGray
 }
 
 # 清理 junction 临时目录
@@ -260,15 +285,19 @@ Copy-Item -Force "$Root/config/sidebar.inf" (Join-Path $AppConfigDir "sidebar.in
 # + "globalnodesdir 中的目录是 nodes 当前 staging 目录也没有" ——
 # localnodes/:本地常用节点批量源(EnvListVM.InstallLocalNodesCommand 复制从这里开始);
 # docs/:运行时生成的 wiki / dashboard 数据(用户元数据存放点);
-# Logs/:AppLogger 写日志的根目录(Settings.LogDirectory 或 projectRoot fallback);
+# logs/:SettingsDefaults.LogsSubdir(小写,与 Apply seed 的 Settings.LogDirectory 同源)。
+#        AppLogger 会在此目录下再建 Logs/ 子目录写日志 —— 名字必须跟 Apply 一致,
+#        否则 Settings.LogDirectory 指向 <root>/logs 但包里只有 <root>/Logs,启动即路径错位。
 # Nodes/:globalnodesdir 默认指向的目录 — 全局 catalog 节点下载存储,
 # SettingsDefaults.GlobalNodesSubdir = "Nodes"。
 # 即使空也要建,避免首次启动运行时 mkdir fail。
 # v1.0.0.x (2026-09-05):用户决策"节点太大,还是不要带好了,到时候直接安装"
 # —— 不预装 ComfyUI-Manager(192 MB),用户首次运行通过 Catalog / Node 市场
 # 下载安装。
-Write-Host "[7.7/8] Creating required runtime dirs (localnodes, docs, Logs, Nodes)..." -ForegroundColor Yellow
-$RequiredDirs = @("localnodes", "docs", "Logs", "Nodes")
+# 注:Catalog 单节点下载目录(SettingsDefaults.LocalNodesSubdir = "LocalNodeDownloads")
+# 不预建 —— App.xaml.cs 启动时 Directory.CreateDirectory 兜底。
+Write-Host "[7.7/8] Creating required runtime dirs (localnodes, docs, logs, Nodes)..." -ForegroundColor Yellow
+$RequiredDirs = @("localnodes", "docs", "logs", "Nodes")
 foreach ($d in $RequiredDirs) {
     $dirPath = Join-Path $AppDir $d
     if (-not (Test-Path $dirPath)) {
@@ -277,15 +306,28 @@ foreach ($d in $RequiredDirs) {
     }
 }
 
-# 8. 顶层目录放 .gitkeep 占位,保证解压后 13 个顶层目录都在(用户目录结构 spec 完整)
-#    Workflow/Envs/Models/Nodes/LocalNodes 是运行期自动创建的空目录
+# 7.8: v1.0.0.x (2026-11-05) FirstRunWizard 触发保证 —— config/ 内绝不带 firstrun.inf。
+# FirstRunDetector.IsFirstRun 以 <exeDir>/config/firstrun.inf 存在性为准:
+# 文件不存在 → 首启动弹 6 步向导;存在 → 直接进主界面。
+# 若发布包误带 firstrun.inf(例如从 dev config/ 或旧 staging 全量拷 config 时),
+# 用户第一次运行就不会见到初始化向导(端口/路径设定全部跳过)——
+# 这正是 2026-11-05 singlefilePublish 冒烟时踩过的坑:手工拷目录时把 firstrun.inf 带进去了。
+$StaleFirstRunInf = Join-Path $AppConfigDir "firstrun.inf"
+if (Test-Path $StaleFirstRunInf) {
+    Remove-Item -Force $StaleFirstRunInf
+    Write-Warning "  removed stale config/firstrun.inf (发布包不得预带,否则首启动向导不弹)"
+} else {
+    Write-Host "  config/firstrun.inf absent → FirstRunWizard will show on first launch" -ForegroundColor DarkGray
+}
+# 8. 顶层目录放 .gitkeep 占位,保证解压后所有顶层目录都在(用户目录结构 spec 完整)
+#    Workflow/Envs/Models 是运行期自动创建的空目录
 Write-Host "[8/8] Finalizing + compressing..." -ForegroundColor Yellow
 Copy-Item -Force "$Root/README.md" $AppDir
 if (Test-Path "$Root/LICENSE") { Copy-Item -Force "$Root/LICENSE" $AppDir }
 
-# 顶层目录 placeholder(localnodes + docs + Logs + Nodes 已在 step 7.7 创建,这里只放 .gitkeep 占位
+# 顶层目录 placeholder(localnodes + docs + logs + Nodes 已在 step 7.7 创建,这里只放 .gitkeep 占位
 # 保证解压后所有顶层目录都在 — 用户目录结构 spec 完整)
-$topDirs = @("Workflow", "Envs", "Models", "localnodes", "docs", "Logs", "Nodes")
+$topDirs = @("Workflow", "Envs", "Models", "localnodes", "docs", "logs", "Nodes")
 foreach ($d in $topDirs) {
     $dir = Join-Path $AppDir $d
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }

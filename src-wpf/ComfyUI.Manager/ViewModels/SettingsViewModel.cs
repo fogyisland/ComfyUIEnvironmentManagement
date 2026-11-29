@@ -54,6 +54,9 @@ public class SettingsViewModel : ViewModelBase, IDisposable
     // 可空:没注入(单测 / T12 尚未接线)时 setter 只写 settings + 状态文本,
     // 不 NRE、不假装「服务已启动」(notes §5.3 的降级要求)。
     private readonly IMcpServerControl? _mcpControl;
+    // v1.0.0.x (2026-11-29):Python 多版本下载器(可选,null → 下载按钮 disabled)。
+    private readonly PythonVersionDownloader? _pythonVersionDownloader;
+    private readonly CancellationTokenSource _pythonVersionDownloadCts = new();
     private readonly CancellationTokenSource _addPythonInterpreterCts = new();
     // 🔴 v1.0.0.x (2026-11-03) T12 fix round 1(Fix 5 / 评审 Minor-7):标 readonly。
     //
@@ -190,7 +193,11 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         // v1.0.0.x (2026-11-02) T11:MCP server 的窄控制面 —— 加在末尾(可选、默认 null),
         // 既有 20+ 个调用点(生产 MainViewModel + 全部单测)都不受影响。
         // 没注入时:MCP 开关只写 settings + 更新状态文本(不 NRE、不假装启动成功)。
-        IMcpServerControl? mcpControl = null)
+        IMcpServerControl? mcpControl = null,
+        // v1.0.0.x (2026-11-29):Python 多版本下载器 —— 设置页独立区块
+        // 「+ 添加版本 / 下载」把 3.11/3.12/3.13 装到 <projectRoot>/PythonEnv/<ver>/。
+        // 可选:没注入时下载按钮 CanExecute=false(测试/老调用点不受影响)。
+        PythonVersionDownloader? pythonVersionDownloader = null)
     {
         _repo = repo;
         _proxy = proxy;
@@ -202,7 +209,10 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         _commonNodeInstaller = commonNodeInstaller;
         _nodelistSourceConfig = nodelistSourceConfig;
         _mcpControl = mcpControl;
-        // v1.0.0.x (2026-09-05) feat/nodelist-directory
+        _pythonVersionDownloader = pythonVersionDownloader;
+        PythonVersionOptions = new ObservableCollection<PythonVersionItem>(
+            PythonVersionDownloader.SupportedVersions.Select(v => new PythonVersionItem(v)));
+        RefreshPythonVersionStatus();
         _nodeListScanner = nodeListScanner;
         EnvsRoot = envsRoot ?? "";
         _nodeRepoQuery = nodeRepoQuery;
@@ -340,6 +350,16 @@ public class SettingsViewModel : ViewModelBase, IDisposable
             AddPythonInterpreterError = "";
             IsAddPythonInterpreterOpen = true;
         });
+        // v1.0.0.x (2026-11-29):Python 多版本下载命令
+        DownloadPythonVersionCommand = new RelayCommand(
+            async p => await DownloadPythonVersionAsync(p as string),
+            p => _pythonVersionDownloader is not null && !IsDownloadingPython
+                 && (p is null || !_pythonVersionDownloader.IsInstalled((string)p)));
+        CancelDownloadPythonVersionCommand = new RelayCommand(_ =>
+        {
+            if (IsDownloadingPython)
+                _pythonVersionDownloadCts.Cancel();
+        }, _ => IsDownloadingPython);
         CancelAddPythonInterpreterCommand = new RelayCommand(_ =>
         {
             IsAddPythonInterpreterOpen = false;
@@ -445,6 +465,27 @@ public class SettingsViewModel : ViewModelBase, IDisposable
         {
             IsAddDownloadSourceOpen = false;
         });
+        // 🔴 v1.0.0.x 修 bug:原来 `public RelayCommand ScanNodeListCommand { get; }`
+        // 只有声明、**从未赋值** ⇒ 恒为 null。而 SettingsView.xaml.cs 的「扫描」按钮
+        // 直接 `vm.ScanNodeListCommand.Execute(null)` ⇒ 用户一点就 NRE 崩掉;
+        // IsScanning 的 setter 里 `ScanNodeListCommand.RaiseCanExecuteChanged()` 同理。
+        // 这里补上真正的初始化:执行 ScanNodeListAsync(异步,显式 fire-and-forget),
+        // CanExecute = 扫描期间禁用按钮,避免重复点击并发扫。
+        ScanNodeListCommand = new RelayCommand(
+            async _ =>
+            {
+                try
+                {
+                    await ScanNodeListAsync();
+                }
+                catch (Exception ex)
+                {
+                    // ScanNodeListAsync 内部已捕获常规异常并写 ScanStatusText;
+                    // 这里兜底的是它没预料到的(例如 finally 里的 NRE)。
+                    ScanStatusText = $"扫描失败:{ex.Message}";
+                }
+            },
+            _ => !IsScanning);
         SaveCommand = new RelayCommand(
             async _ =>
             {
@@ -1453,6 +1494,98 @@ public class SettingsViewModel : ViewModelBase, IDisposable
     public RelayCommand CancelAddPythonInterpreterCommand { get; }
     public RelayCommand RemovePythonInterpreterCommand { get; }
 
+    // ============ v1.0.0.x (2026-11-29):Python 多版本下载 ============
+    /// <summary>可选版本列表(3.10/3.11/3.12/3.13),每行带「已安装」状态。</summary>
+    public ObservableCollection<PythonVersionItem> PythonVersionOptions { get; }
+
+    /// <summary>选中的待下载版本(对应 PythonVersionItem.Version)。</summary>
+    public string SelectedPythonVersion { get; set; } = "3.11";
+
+    private string _pythonDownloadStatus = "";
+    public string PythonDownloadStatus
+    {
+        get => _pythonDownloadStatus;
+        private set => SetField(ref _pythonDownloadStatus, value);
+    }
+
+    private bool _isDownloadingPython;
+    public bool IsDownloadingPython
+    {
+        get => _isDownloadingPython;
+        private set
+        {
+            SetField(ref _isDownloadingPython, value);
+            DownloadPythonVersionCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public RelayCommand DownloadPythonVersionCommand { get; }
+    public RelayCommand CancelDownloadPythonVersionCommand { get; }
+
+    /// <summary>下载完成或构造时刷新每个版本的「已安装」状态。</summary>
+    private void RefreshPythonVersionStatus()
+    {
+        foreach (var item in PythonVersionOptions)
+            item.IsInstalled = _pythonVersionDownloader?.IsInstalled(item.Version) ?? false;
+    }
+
+    public async Task DownloadPythonVersionAsync(string? requestedVersion)
+    {
+        if (_pythonVersionDownloader is null) return;
+        var version = string.IsNullOrWhiteSpace(requestedVersion)
+            ? SelectedPythonVersion
+            : requestedVersion!;
+        if (string.IsNullOrWhiteSpace(version)) return;
+        SelectedPythonVersion = version;
+        IsDownloadingPython = true;
+        PythonDownloadStatus = "";
+        var progress = new Progress<string>(line =>
+        {
+            PythonDownloadStatus = line;
+            RaisePropertyChanged(nameof(PythonDownloadStatus));
+        });
+        try
+        {
+            var result = await _pythonVersionDownloader.DownloadAsync(
+                version, progress, _pythonVersionDownloadCts.Token);
+            PythonDownloadStatus = result.Message;
+            if (result.Success)
+            {
+                // 下载完成 → 自动登记为解释器条目(供新建环境引用);
+                // 若已存在同名条目则跳过,不覆盖用户改过的路径。
+                var name = $"python-{version}";
+                if (!_settings.PythonInterpreters.Any(p => p.Name == name))
+                {
+                    var entry = new PythonInterpreter
+                    {
+                        Name = name,
+                        Path = _pythonVersionDownloader.GetPythonExe(version),
+                    };
+                    _settings.PythonInterpreters.Add(entry);
+                    PythonInterpreters.Add(entry);  // 触发 CollectionChanged → Save
+                }
+                // 设为 active —— 新建环境对话框 ApplyTemplate() 取 active,
+                // 于是"下载 3.11 → 下一个 env 就用 3.11 建 venv"开箱即用。
+                ActivePythonInterpreterName = name;
+                MarkDirty(nameof(ActivePythonInterpreterName));
+                PythonDownloadStatus = $"✓ {version} 已下载并设为默认解释器(新建环境将使用它)";
+                RefreshPythonVersionStatus();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            PythonDownloadStatus = "已取消下载";
+        }
+        catch (Exception ex)
+        {
+            PythonDownloadStatus = $"下载失败:{ex.Message}";
+        }
+        finally
+        {
+            IsDownloadingPython = false;
+        }
+    }
+
     public string NewCommonNodeId
     {
         get => _newCommonNodeId;
@@ -1848,6 +1981,11 @@ public class SettingsViewModel : ViewModelBase, IDisposable
     // v1.0.0.x (2026-09-05) feat/nodelist-directory:扫描节点列表
     private async Task ScanNodeListAsync()
     {
+        // 🔴 重入守卫:SettingsView 的「扫描」按钮走 Click 事件(不是 Command 绑定),
+        // 所以 RelayCommand 的 CanExecute=!IsScanning 拦不住重复点击 —— 不加这道判断,
+        // 用户连点会并发跑多个 ScanAsync(每个都写 scanned_nodes,last-writer-wins 且
+        // 状态文本互相覆盖)。这里直接按当前状态短路。
+        if (IsScanning) return;
         if (_nodeListScanner is null)
         {
             ScanStatusText = "NodeListScanner 未注入(测试环境?)";

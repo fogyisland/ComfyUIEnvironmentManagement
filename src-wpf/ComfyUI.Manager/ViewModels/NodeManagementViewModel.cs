@@ -50,7 +50,6 @@ public class NodeManagementViewModel : ViewModelBase
     public RelayCommand InstallCommand { get; }
     public RelayCommand DeleteCommand { get; }
     public RelayCommand CloseCommand { get; }
-    public RelayCommand ToggleCommand { get; }
     /// <summary>v0.6.15.9:行内升级按钮(过时才 enabled,DataTrigger via IsOutdated)。</summary>
     public RelayCommand UpgradeCommand { get; }
 
@@ -145,7 +144,6 @@ public class NodeManagementViewModel : ViewModelBase
             async p => await DeleteAsync(p as ScannedNode),
             p => p is ScannedNode && !Busy);
         CloseCommand = new RelayCommand(_ => CloseRequested?.Invoke());
-        ToggleCommand = new RelayCommand(_ => { /* TODO 占位 */ }, _ => false);
         UpgradeCommand = new RelayCommand(
             async p => await UpgradeAsync(p as ScannedNode),
             p => p is ScannedNode n && IsOutdated(n) && !Busy);

@@ -770,8 +770,9 @@ public class MainViewModel : ViewModelBase
         }
         CurrentView = _localNodesView;
         // v1.0.0.x (2026-09-18):首次进入本地节点 view 自动 fire RefreshAsync ———
-        // LocalNodeService.ListAsync 读 LocalNodeDirectory (D:\ToolDevelop\ComfyUI\localnodes)
-        // → Items。否则用户切过来看到空,必须手动点刷新。
+        // LocalNodeService.ListAsync 读 Settings.LocalNodeDirectory(Catalog 单节点下载目录,
+        // 默认 <root>/LocalNodeDownloads;不是批量源 localnodes)→ Items。
+        // 否则用户切过来看到空,必须手动点刷新。
         // 跟 LocalModels/Nodelist 同步模式:view 显示 VM 已 cache 数据,fire-and-forget 拉新。
         _ = _localNodesViewModel.RefreshAsync();
     }
@@ -1191,7 +1192,11 @@ public class MainViewModel : ViewModelBase
                 nodelistSourceConfig: _nodelistSourceConfig,
                 // v1.0.0.x (2026-11-03) T12:MCP server 窄控制面 ——
                 // App.xaml.cs 注入的 adapter 原样传给 SettingsViewModel(Settings 页开关用)。
-                mcpControl: _mcpControl);
+                mcpControl: _mcpControl,
+                // v1.0.0.x (2026-11-29):Python 多版本下载 —— 用 app 的共享 HttpClient
+                // 工厂构造(若有);没有就 downloader 自己 new。projectRoot = _projectRoot。
+                pythonVersionDownloader: new PythonVersionDownloader(
+                    _projectRoot, logger: _logger));
             CurrentView = SettingsViewFactory is null
                 ? new SettingsView { DataContext = _settingsViewModel }
                 : SettingsViewFactory(_settingsViewModel) as SettingsView;

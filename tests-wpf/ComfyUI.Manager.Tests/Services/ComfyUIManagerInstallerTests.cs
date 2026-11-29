@@ -195,12 +195,18 @@ public sealed class ComfyUIManagerInstallerTests : IDisposable
         Assert.Contains("已安装", result.Reason);
     }
 
-    [Fact]
+    // v1.0.0.x: 真 git clone 打 GitHub(网络 + 慢网络偶发超时)。默认套件不跑联网用例
+    // (项目既有约定:[Fact(Skip = "...Integration...")]),否则本机/CI 无网或公司网络拦截时
+    // 恒红。手动验证时把 Skip 去掉再跑单条。
+    // 原来的 `if (git is null || py is null) return;` 是假通过 —— 缺 git/python 时用例
+    // 显示"通过"但什么都没测,已换成显式 Skip。
+    [Fact(Skip = "Integration: hits real GitHub via git clone (network). Remove Skip to run manually.")]
     public async Task InstallAsync_RealGit_ClonesRepo()
     {
         var git = FindGit();
         var py = FindPython();
-        if (git is null || py is null) return;  // skip if git or python missing
+        Assert.NotNull(git);
+        Assert.NotNull(py);
         var comfyuiSource = Path.Combine(_tempRoot, "ComfyUI");
         var env = SeedEnv("env-a", _tempRoot, Path.Combine(_tempRoot, "venv"), comfyuiSource: comfyuiSource);
         env.PythonExecutable = py;
@@ -218,18 +224,48 @@ public sealed class ComfyUIManagerInstallerTests : IDisposable
     }
 
     [Fact]
+    public async Task InstallAsync_CloneFails_RollsBackDirectory()
+    {
+        var comfyuiSource = Path.Combine(_tempRoot, "ComfyUI");
+        var env = SeedEnv("env-a", _tempRoot, Path.Combine(_tempRoot, "venv"), comfyuiSource: comfyuiSource);
+        // 不联网:注入 clone 返回非 0 退出码 + stderr,覆盖 InstallAsync 的失败分支。
+        var sut = new FakeCloneInstaller(exitCode: 128, stderr: "fatal: could not read from remote repository");
+
+        var result = await sut.InstallAsync(env, null, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Contains("克隆失败", result.Reason);
+        Assert.Contains("could not read from remote", result.Reason);
+        Assert.False(Directory.Exists(Path.Combine(comfyuiSource, "custom_nodes", "ComfyUI-Manager")),
+            "clone 失败应回滚目录");
+    }
+
+    [Fact]
+    public async Task InstallAsync_CloneThrows_ReturnsFailure()
+    {
+        var comfyuiSource = Path.Combine(_tempRoot, "ComfyUI");
+        var env = SeedEnv("env-a", _tempRoot, Path.Combine(_tempRoot, "venv"), comfyuiSource: comfyuiSource);
+        var sut = new ThrowingCloneInstaller();
+
+        var result = await sut.InstallAsync(env, null, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Contains("启动 git 失败", result.Reason);
+        Assert.False(Directory.Exists(Path.Combine(comfyuiSource, "custom_nodes", "ComfyUI-Manager")),
+            "git 启动失败应回滚目录");
+    }
+
+    [Fact]
     public async Task InstallAsync_PipFails_RollsBackDirectory()
     {
-        var git = FindGit();
-        var py = FindPython();
-        if (git is null || py is null) return;  // skip if missing
         var comfyuiSource = Path.Combine(_tempRoot, "ComfyUI");
         var venv = Path.Combine(_tempRoot, "venv");
         var env = SeedEnv("env-a", _tempRoot, venv, comfyuiSource: comfyuiSource);
-        env.PythonExecutable = py;  // 用真 python 但让它因缺包失败
+        // SeedEnv 已写一个存在的 fake-python 文件作为 env.PythonExecutable —— 满足
+        // ResolveVenvPython 的 exists 闸门,不用真 python(不联网,也不依赖本机解释器)。
 
-        // 注入 fake helper,模拟 pip 失败
-        var failing = new FailingPipInstaller(git);
+        // 注入 fake helper,模拟 pip 失败(clone 也走假结果,不联网)
+        var failing = new FailingPipInstaller(gitExe: "git");
         var result = await failing.InstallAsync(env, new Progress<string>(line => { }), CancellationToken.None);
 
         Assert.False(result.Success);
@@ -280,11 +316,9 @@ public sealed class ComfyUIManagerInstallerTests : IDisposable
     [Fact]
     public async Task InstallAsync_CancelledMidway_RollsBackDirectory()
     {
-        var git = FindGit();
-        if (git is null) return;  // skip if git missing
         var comfyuiSource = Path.Combine(_tempRoot, "ComfyUI");
         var env = SeedEnv("env-a", _tempRoot, Path.Combine(_tempRoot, "venv"), comfyuiSource: comfyuiSource);
-        var cancelling = new CancellingPipInstaller(git);
+        var cancelling = new CancellingPipInstaller(gitExe: "git");
         var result = await cancelling.InstallAsync(env, null, CancellationToken.None);
 
         Assert.False(result.Success);
@@ -293,11 +327,52 @@ public sealed class ComfyUIManagerInstallerTests : IDisposable
     }
 
     /// <summary>
+    /// v1.0.0.x:不联网覆盖 InstallAsync 的 clone 失败分支(注入固定退出码 + stderr)。
+    /// </summary>
+    private sealed class FakeCloneInstaller : ComfyUIManagerInstaller
+    {
+        private readonly int _exitCode;
+        private readonly string _stderr;
+
+        public FakeCloneInstaller(int exitCode, string stderr)
+            : base(new RequirementsFileInstaller(), gitExe: "git")
+        {
+            _exitCode = exitCode;
+            _stderr = stderr;
+        }
+
+        protected override Task<GitResult> CloneAsync(string parentDir, CancellationToken ct)
+            => Task.FromResult(new GitResult(_exitCode, "", _stderr));
+    }
+
+    /// <summary>
+    /// v1.0.0.x:clone 直接抛异常(模拟 git.exe 不存在 / 无法启动)。
+    /// </summary>
+    private sealed class ThrowingCloneInstaller : ComfyUIManagerInstaller
+    {
+        public ThrowingCloneInstaller() : base(new RequirementsFileInstaller(), gitExe: "git") { }
+
+        protected override Task<GitResult> CloneAsync(string parentDir, CancellationToken ct)
+            => throw new InvalidOperationException("模拟 git 无法启动");
+    }
+
+    /// <summary>
     /// 模拟 pip 失败的 helper(总是返失败 — 用来验 rollback 行为)。
     /// </summary>
     private sealed class FailingPipInstaller : ComfyUIManagerInstaller
     {
         public FailingPipInstaller(string gitExe) : base(new RequirementsFileInstaller(), gitExe) { }
+
+        // v1.0.0.x:clone 走假结果(不联网),但真的在父目录下建 ComfyUI-Manager(含一个
+        // 文件),这样后续 rollback 断言不是空跑 —— 目录确实被创建,也确实被删掉。
+        protected override Task<GitResult> CloneAsync(string parentDir, CancellationToken ct)
+        {
+            var dir = Path.Combine(parentDir, DirName);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "marker.txt"), "");
+            return Task.FromResult(new GitResult(0, "", ""));
+        }
+
         protected override Task<RequirementsInstallResult> RunPipForManagerAsync(
             string managerDir, string requirementsPath, string venvPython,
             IProgress<string>? progress, CancellationToken ct)
@@ -307,6 +382,16 @@ public sealed class ComfyUIManagerInstallerTests : IDisposable
     private sealed class CancellingPipInstaller : ComfyUIManagerInstaller
     {
         public CancellingPipInstaller(string gitExe) : base(new RequirementsFileInstaller(), gitExe) { }
+
+        // v1.0.0.x:clone 走假结果(不联网),真的建目录以让回滚断言有意义。
+        protected override Task<GitResult> CloneAsync(string parentDir, CancellationToken ct)
+        {
+            var dir = Path.Combine(parentDir, DirName);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "marker.txt"), "");
+            return Task.FromResult(new GitResult(0, "", ""));
+        }
+
         protected override Task<RequirementsInstallResult> RunPipForManagerAsync(
             string managerDir, string requirementsPath, string venvPython,
             IProgress<string>? progress, CancellationToken ct)

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Linq;
+using ComfyUI.Manager.Infrastructure;
 using ComfyUI.Manager.Models;
 using ComfyUI.Manager.Services;
 using Xunit;
@@ -134,7 +135,7 @@ public class StartupPathProbeTests
     public void Detect_AbsolutePathInProjectRootExists_NotFlagged()
     {
         var root = MakeTempDir();
-        var existing = Path.Combine(root, "LocalNodes");
+        var existing = Path.Combine(root, "LocalNodeDownloads");
         Directory.CreateDirectory(existing);
 
         var s = NewBareSettings();
@@ -150,15 +151,15 @@ public class StartupPathProbeTests
         // 模拟"程序文件夹被搬走但 settings 指向老路径"—— 老路径在另一个 projectRoot 下
         var oldRoot = MakeTempDir();
         var newRoot = MakeTempDir();  // 搬到新位置
-        // 不创建 LocalNodes,模拟子目录已丢失
+        // 不创建 LocalNodeDownloads,模拟子目录已丢失
 
         var s = NewBareSettings();
-        s.LocalNodeDirectory = Path.Combine(oldRoot, "LocalNodes");  // 绝对路径 + 不在新 projectRoot 下 + 不 Exists
+        s.LocalNodeDirectory = Path.Combine(oldRoot, "LocalNodeDownloads");  // 绝对路径 + 不在新 projectRoot 下 + 不 Exists
 
         var result = StartupPathProbe.Detect(s, newRoot);
         var item = Assert.Single(result, i => i.Label == "LocalNodeDirectory");
-        Assert.Equal(Path.Combine(oldRoot, "LocalNodes"), item.CurrentValue);
-        Assert.Equal(Path.Combine(newRoot, "LocalNodes"), item.RecommendedValue);  // 推荐新路径
+        Assert.Equal(Path.Combine(oldRoot, "LocalNodeDownloads"), item.CurrentValue);
+        Assert.Equal(Path.Combine(newRoot, "LocalNodeDownloads"), item.RecommendedValue);  // 推荐新路径
     }
 
     [Fact]
@@ -254,7 +255,10 @@ public class StartupPathProbeTests
 
         var result = StartupPathProbe.Detect(s, root);
         var item = Assert.Single(result, i => i.Label == "LogDirectory");
-        Assert.Equal(Path.Combine(root, "Logs"), item.RecommendedValue);
+        // v1.0.0.x:推荐值改为跟 SettingsDefaults.LogsSubdir 同源("logs",用户原话
+        // "目录为 logs")。之前 probe 里硬编码 "Logs"(大写),与 Apply seed 出的
+        // <root>/logs 不一致 → 采纳"推荐值"会把目录改到另一个名字。
+        Assert.Equal(Path.Combine(root, SettingsDefaults.LogsSubdir), item.RecommendedValue);
     }
 
     [Fact]
@@ -281,7 +285,7 @@ public class StartupPathProbeTests
         Directory.CreateDirectory(Path.Combine(root, "ENVTemplate"));
         Directory.CreateDirectory(Path.Combine(root, "Envs"));
         Directory.CreateDirectory(Path.Combine(root, "Nodes"));
-        Directory.CreateDirectory(Path.Combine(root, "LocalNodes"));
+        Directory.CreateDirectory(Path.Combine(root, "LocalNodeDownloads"));
         Directory.CreateDirectory(Path.Combine(root, "localnodes"));
         Directory.CreateDirectory(Path.Combine(root, "Models"));
         Directory.CreateDirectory(Path.Combine(root, "Workflow"));
@@ -292,7 +296,7 @@ public class StartupPathProbeTests
         s.SystemTemplateLibraryDir = "ENVTemplate";
         s.EnvsDir = "Envs";
         s.GlobalNodesDir = "Nodes";
-        s.LocalNodeDirectory = "LocalNodes";
+        s.LocalNodeDirectory = "LocalNodeDownloads";
         s.LocalNodesDirectory = "localnodes";
         s.DefaultModelsDirectory = "Models";
         s.WorkflowsDirectory = "Workflow";

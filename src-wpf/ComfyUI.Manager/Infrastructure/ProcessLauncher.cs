@@ -474,9 +474,13 @@ public sealed class ProcessLauncher : IDisposable
                 // 分支 — 所有 6 个剩 built-in 都走 HTTP port probe + WaitForReadyAsync。
                 await WaitForReadyAsync(entry, "127.0.0.1", port, timeout, ct);
             }
-            catch
+            catch (Exception ex)
             {
                 // 没就绪:kill 进程、清空状态、清理 _running
+                // v1.0.0.x:原来是裸 catch —— 先记一条 WARN 再原样上抛,便于区分
+                // 「端口没等到(超时)」和「WaitForReadyAsync 自身异常」。
+                _logger?.Warn("env-start",
+                    $"env='{env.Name}' 等待就绪失败,回滚启动: {ex.GetType().Name}: {ex.Message}");
                 TryKillProcessTree(process);
                 lock (_runningLock)
                 {
@@ -525,7 +529,18 @@ public sealed class ProcessLauncher : IDisposable
                             }
                             node.ScanMeta ??= new Dictionary<string, string>();
                             node.ScanMeta["load_error"] = err.ErrorMessage;
-                            try { _nodeRepo.Upsert(node); } catch { }
+                            try
+                            {
+                                _nodeRepo.Upsert(node);
+                            }
+                            catch (Exception ex)
+                            {
+                                // v1.0.0.x:原来是空 catch —— 写库失败会让 env-detail 的
+                                // 「加载失败」红 badge 静默消失,排查时完全无线索。降级为
+                                // WARN:不影响 env 启动(只是 UI 少了标记),但日志里查得到。
+                                _logger?.Warn("node-startup-fail",
+                                    $"写 load_error 到节点 '{err.PackageName}' 失败(已忽略): {ex.Message}");
+                            }
                         }
                         _logger?.Info("node-startup-fail",
                             $"env='{env.Name}' 检测到 {errors.Count} 个加载失败节点:{string.Join(", ", errors.Select(e => e.PackageName))}");
@@ -627,7 +642,13 @@ public sealed class ProcessLauncher : IDisposable
         }
 
         // 清理状态:process_state + env row
-        try { _processStateRepo.Delete(env.Id); } catch { }
+        try { _processStateRepo.Delete(env.Id); }
+        catch (Exception ex)
+        {
+            // 删 process_state 失败:进程已死,残留行由下次启动的 EnvStartupReconciler
+            // 清掉;但留痕方便排查"为什么重启后还显示 running"。
+            _logger?.Warn("env-stop", $"env='{env.Name}' 删除 process_state 失败(已忽略): {ex.Message}");
+        }
         try
         {
             var fresh = _envRepo.Get(env.Id) ?? env;
@@ -635,7 +656,13 @@ public sealed class ProcessLauncher : IDisposable
             fresh.Pid = null;
             _envRepo.Upsert(fresh);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            // 🔴 不能静默:写库失败 → DB 里 env.Status 永远停在 "running",
+            // 用户看到「运行中」但进程已死,只能重启 app 才能清掉。
+            _logger?.Warn("env-stop",
+                $"env='{env.Name}' 回写 status=stopped 失败(DB 可能仍显示 running): {ex.Message}");
+        }
 
         _logger?.Info("env-stop", $"env='{env.Name}' 已停止");
         // v0.6.12:per-env 生命周期事件。stdout/stderr reader 会在 exit 时写一行,

@@ -457,19 +457,20 @@ public class TemplateSourceUpdaterTests : IDisposable
         // 用户反馈:Console 必须能直接看到"下载与更新"到底跑了什么命令。
         // 用 RecordingUpdater-subclass-friendly 路径:这里直接用 FakeUpdater 替代
         // GitRunner 的 fake path 验证前两行被 emit。
-        var lines = new System.Collections.Generic.List<string>();
-        var progress = new Progress<string>(s => lines.Add(s));
+        // 用 SyncListProgress(Report 同步写 List),避免 Progress<T> 把回调 Post 到
+        // ThreadPool 后与 Assert.Contains 的枚举并发 —— 偶发 "Collection was modified"。
+        var recorder = new SyncListProgress();
 
         var updater = new TemplateSourceUpdater("/no/such/git", gitProxy: null, logger: null);
         var result = updater.CloneAsync(
             repoUrl: "https://github.com/comfyanonymous/ComfyUI.git",
             targetDir: Path.Combine(_workRoot, "cmd-test"),
-            progress: progress,
+            progress: recorder,
             ct: default).GetAwaiter().GetResult();
 
         Assert.False(result.Success);
         // "[src] $ git clone --depth=1 <url> <target>" 是用户要求"显示命令"的关键行
-        Assert.Contains(lines, l => l.StartsWith("[src] $ git clone --depth=1 https://github.com/comfyanonymous/ComfyUI.git "));
+        Assert.Contains(recorder.Lines, l => l.StartsWith("[src] $ git clone --depth=1 https://github.com/comfyanonymous/ComfyUI.git "));
     }
 
     [Fact]

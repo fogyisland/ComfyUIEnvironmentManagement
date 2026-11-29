@@ -488,7 +488,18 @@ public class NodeOperations
             node.ScanMeta["has_requirements"] = File.Exists(Path.Combine(dir, "requirements.txt")) ? "1" : "0";
             node.ScanMeta["has_pyproject"] = File.Exists(Path.Combine(dir, "pyproject.toml")) ? "1" : "0";
             node.ScanMeta["has_init"] = File.Exists(Path.Combine(dir, "__init__.py")) ? "1" : "0";
-            try { _nodeRepo.Upsert(node); } catch { }
+            try
+            {
+                _nodeRepo.Upsert(node);
+            }
+            catch (Exception ex)
+            {
+                // v1.0.0.x:原来是空 catch —— 升级成功后写不进 ScanMeta(disk_size /
+                // file_count / behind_count),env-detail 会一直显示旧容量/旧落后数,
+                // 用户完全看不出原因。降级 WARN,不改变"升级成功"的语义。
+                _logger?.Warn("node-upgrade",
+                    $"env='{envId}' node='{nodeId}' 升级后写 ScanMeta 失败(已忽略): {ex.Message}");
+            }
         }
         _logger?.Info("node-upgrade", $"env='{envId}' node='{nodeId}' 升级成功");
         return NodeOperationResult.Ok(headSha);
@@ -541,7 +552,16 @@ public class NodeOperations
 
         node.Version = sha;
         node.LastScannedAt = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
-        try { _nodeRepo.Upsert(node); } catch { }
+        try
+        {
+            _nodeRepo.Upsert(node);
+        }
+        catch (Exception ex)
+        {
+            // 回滚后写不回 DB → UI 仍显示旧 sha(实际 git 已 reset),降级 WARN。
+            _logger?.Warn("node-rollback",
+                $"env='{envId}' node='{nodeId}' 回滚后写库失败(已忽略): {ex.Message}");
+        }
         _logger?.Info("node-rollback", $"env='{envId}' node='{nodeId}' 回滚成功 sha={sha}");
         return NodeOperationResult.Ok(sha);
     }
@@ -576,7 +596,16 @@ public class NodeOperations
             node.ScanMeta ??= new Dictionary<string, string>();
             node.ScanMeta["installed_tag"] = installedTag;
         }
-        try { _nodeRepo.Upsert(node); } catch { }
+        try
+        {
+            _nodeRepo.Upsert(node);
+        }
+        catch (Exception ex)
+        {
+            // 扫描结果写不进去 → 调用方(RescanAsync)读到的还是旧 sha / 旧 installed_tag。
+            _logger?.Warn("node-scan",
+                $"env='{envId}' node='{nodeId}' 扫描结果写库失败(已忽略): {ex.Message}");
+        }
         return NodeOperationResult.Ok(sha);
     }
 

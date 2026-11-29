@@ -60,6 +60,21 @@ public class AboutDialogViewModelTests : IDisposable
         Assert.True(fired);
     }
 
+    // v1.0.0.x (2026-11-05):「作者」行从 XAML 硬编码搬到 VM 常量 —— 这里锁住契约,
+    // 防止邮箱/姓名被改回 XAML 里散落多处。
+    [Fact]
+    public void AuthorFields_AreExposedAndConsistent()
+    {
+        var vm = new AboutDialogViewModel(_projectRoot);
+
+        Assert.Equal(AboutDialogViewModel.AuthorNameValue, vm.AuthorName);
+        Assert.Equal(AboutDialogViewModel.AuthorEmailValue, vm.AuthorEmail);
+        Assert.Equal(AboutDialogViewModel.AuthorNameValue, "徐鹏");
+        Assert.Equal(AboutDialogViewModel.AuthorEmailValue, "raymond.xu@booming.one");
+        // mailto: 必须由 email 派生(Hyperlink 的 NavigateUri 直接绑它)
+        Assert.Equal("mailto:" + vm.AuthorEmail, vm.AuthorMailto);
+    }
+
     // v1.0.0 拆分:OpenDonateQrCommand / OpenComfyUIGroupCommand / CoursesHeader / Course*
     // 全部从 AboutDialogViewModel 删除 — 各自搬到独立顶级 dropdown 触发的
     // DonateQrViewModel / ComfyUIGroupQrViewModel / ComfyUICoursesViewModel。

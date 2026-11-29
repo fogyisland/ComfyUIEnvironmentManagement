@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -214,10 +215,16 @@ public class LocalDataMigrationService
                 attach.ExecuteNonQuery();
             }
 
-            // 5. 每张表:INSERT INTO main.<tbl> SELECT * FROM sourceDb.<tbl>。
-            //    用 INSERT INTO ... SELECT 而非 CREATE TABLE AS —— CREATE AS 不复制
-            //    PK/索引,后续 INSERT 会 PK 冲突。INSERT INTO 让 model.db 的 schema
-            //    (pk/index 已在 step 3 建好)原样保留,数据全量塞入。
+            // 5. 每张表:按**列交集**显式复制。
+            //    🔴 不能用 INSERT INTO main.<tbl> SELECT * FROM sourceDb.<tbl>:
+            //    T48 已经 DROP 掉 state.db 老 schema 里的 hash / match_source /
+            //    matched_detail_json 三列,所以老用户的 state.db 是 15 列而 model.db
+            //    是 12 列 —— `SELECT *` 会直接抛
+            //    "table main.local_model_files has 12 columns but 15 values were supplied",
+            //    结果这 321 行本地模型缓存**永远迁不过去**(实测每次启动都失败、每次都
+            //    保留在 state.db),本地模型页读 model.db 就是空的。
+            //    改成:读两边 PRAGMA table_info 取同名列,生成显式列名列表,缺的列让
+            //    model.db 用自己的默认值/NULL。
             foreach (var tbl in tablesToMigrate)
             {
                 // 检测 sourceDb.<tbl> 实际有多少行 —— 0 行也走 INSERT 一次,确保
@@ -232,9 +239,28 @@ public class LocalDataMigrationService
                         continue;
                     }
                 }
+
+                var dstCols = ReadColumnNames(conn, $"main.{tbl}");
+                var srcCols = ReadColumnNames(conn, $"sourceDb.{tbl}");
+                var shared = dstCols.Where(c => srcCols.Contains(c, StringComparer.OrdinalIgnoreCase))
+                                    .ToList();
+                if (shared.Count == 0)
+                {
+                    throw new InvalidOperationException(
+                        $"T45 迁移 {tbl} 没有共同列(model.db={dstCols.Count} 列 / state.db={srcCols.Count} 列)");
+                }
+                if (shared.Count != dstCols.Count || shared.Count != srcCols.Count)
+                {
+                    // 列不对齐是**正常演化**(T48 删了 3 列),但要留痕:
+                    // 万一将来再有人加 NOT NULL 无默认值的列,这里能立刻看到原因。
+                    _logger?.Info("data-migration",
+                        $"T45 {tbl} 列不对齐(model.db={dstCols.Count} 列 / state.db={srcCols.Count} 列),按 {shared.Count} 个公共列复制");
+                }
+
                 using var insertCmd = conn.CreateCommand();
+                var colList = string.Join(", ", shared);
                 insertCmd.CommandText =
-                    $"INSERT INTO main.{tbl} SELECT * FROM sourceDb.{tbl}";
+                    $"INSERT INTO main.{tbl} ({colList}) SELECT {colList} FROM sourceDb.{tbl}";
                 var inserted = insertCmd.ExecuteNonQuery();
                 _logger?.Info("data-migration", $"T45 迁移 {tbl}: {inserted} 行");
             }
@@ -286,5 +312,31 @@ public class LocalDataMigrationService
             _logger?.Warn("data-migration",
                 $"T45 迁移失败,保留 state.db 原 model 表(用户决策:release 会清空): {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// 读表的列名(顺序 = 表定义顺序)。
+    /// <paramref name="qualifiedTable"/> 允许带 schema 前缀(<c>main.x</c> / <c>sourceDb.x</c>)。
+    ///
+    /// ⚠️ 必须用 <c>PRAGMA &lt;schema&gt;.table_info(&lt;table&gt;)</c> —— 把前缀写进括号里
+    /// (<c>PRAGMA table_info("sourceDb.x")</c>)会被当成**表名的一部分**,对 ATTACH 进来的
+    /// 库永远返回 0 列(实测踩过:导致列交集为空 → 迁移直接判失败)。
+    /// </summary>
+    private static List<string> ReadColumnNames(SqliteConnection conn, string qualifiedTable)
+    {
+        var dot = qualifiedTable.LastIndexOf('.');
+        var schema = dot > 0 ? qualifiedTable[..dot] : "main";
+        var table = dot > 0 ? qualifiedTable[(dot + 1)..] : qualifiedTable;
+
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"PRAGMA {schema}.table_info({table})";
+        using var reader = cmd.ExecuteReader();
+        var names = new List<string>();
+        while (reader.Read())
+        {
+            // PRAGMA table_info 列:cid / name / type / notnull / dflt_value / pk
+            names.Add(reader.GetString(1));
+        }
+        return names;
     }
 }

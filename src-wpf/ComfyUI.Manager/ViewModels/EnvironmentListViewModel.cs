@@ -21,7 +21,11 @@ public class EnvironmentListViewModel : ViewModelBase
     private readonly ProcessLauncher _launcher;
     private readonly EnvCreatorService _envCreator;
     private readonly BaseEnvInstaller _baseEnvInstaller;
-    private readonly Settings _settings;
+    // v1.0.0.x:初始化在声明处 —— ctor 里虽然无条件赋值,但 CS8618 仍会报(分析器把后面
+    // `?? new LocalNodeBulkInstaller(_settings ...)` 这类读取判成可能早于赋值)。
+    // 声明处给 `new()` 兜底,ctor 里的真实赋值随后覆盖(readonly 允许 ctor 内再赋一次),
+    // 这样既消掉告警,也保留"字段构造完成后不再被替换"的不变量。
+    private readonly Settings _settings = new();
     private readonly BaseEnvProfileLoader _profileLoader;
     private readonly EnvDeleterService _envDeleter;
     private readonly NodeOperations _nodeOps;
@@ -401,11 +405,14 @@ public class EnvironmentListViewModel : ViewModelBase
         // 跑 0-5 全套。可空保留测试 ctor 兼容(null → fallback new ForgeBaseEnvInstaller())。
         ForgeBaseEnvInstaller? forgeBaseEnvInstaller = null)
     {
+        // v1.0.0.x:CS8618 —— 编译器看不到"下面无条件赋值 settings",因为本 ctor 里还有
+        // 多处 `?? new ...(_settings)` 先读了它,分析器把路径判成不完整。参数额外允许
+        // null 时用新实例兜底,既保持"字段一定非 null"的运行时语义,也让编译器确认。
+        _settings = settings ?? new Settings();
         _repo = repo;
         _launcher = launcher;
         _envCreator = envCreator;
         _baseEnvInstaller = baseEnvInstaller;
-        _settings = settings;
         _profileLoader = profileLoader;
         _envDeleter = envDeleter;
         _nodeOps = nodeOps;

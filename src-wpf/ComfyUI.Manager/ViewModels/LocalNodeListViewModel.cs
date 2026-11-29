@@ -39,7 +39,7 @@ public class LocalNodeListViewModel : ViewModelBase
 
     /// <summary>
     /// v0.6.15.6:装节点依赖的 inline 状态面板。null = 无任务在跑。
-    /// XAML 绑这个属性:非 null 且 <c>IsVisible</c> 时显示 Border(StatusText + Logs + �)。
+    /// XAML 绑这个属性:非 null 且 <c>IsVisible</c> 时显示 Border(StatusText + Logs + 关闭按钮)。
     /// </summary>
     public NodeRequirementsStatusViewModel? NodeRequirementsStatus { get; private set; }
 
@@ -57,7 +57,21 @@ public class LocalNodeListViewModel : ViewModelBase
         _nodeRepo = nodeRepo;
         _requirementsInstaller = requirementsInstaller;
         _errorBanner = errorBanner;
-        RefreshCommand = new RelayCommand(_ => RefreshAsync());
+        // v1.0.0.x:原来 `_ => RefreshAsync()` 丢掉了返回的 Task(CS4014)。
+        // RelayCommand 的 Action 签名不能 async,这里显式 `_ =` 表达"有意
+        // fire-and-forget",并把失败写进 ErrorBanner —— 否则刷新失败时用户只看到
+        // 列表没变,而异常成了未观测的 Task 异常(GC 时可能走 UnhandledException)。
+        RefreshCommand = new RelayCommand(_ =>
+        {
+            _ = RefreshAsync().ContinueWith(
+                t => _errorBanner.Add(
+                    "LOCAL_NODE_REFRESH_FAILED",
+                    $"刷新本地节点列表失败:{t.Exception?.GetBaseException().Message}",
+                    ErrorSeverity.Error),
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted,
+                TaskScheduler.Default);
+        });
         InstallCommand = new RelayCommand(
             async info => await InstallAsync((LocalNodeInfo)info!),
             info => info is LocalNodeInfo);

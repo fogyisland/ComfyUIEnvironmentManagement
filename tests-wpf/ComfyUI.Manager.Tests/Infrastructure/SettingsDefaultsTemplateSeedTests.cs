@@ -37,6 +37,14 @@ public class SettingsDefaultsTemplateSeedTests
         Assert.False(s.Templates.ContainsKey("LTXVideo"));
         Assert.True(s.Templates.ContainsKey("CogVideoX"));
         Assert.True(s.Templates.ContainsKey("HivisionIDPhotos"));
+
+        // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板也要 seed。
+        Assert.True(s.Templates.ContainsKey("ACE-Step"));
+        Assert.True(s.Templates.ContainsKey("ACE-Step-1.5"));
+        Assert.True(s.Templates.ContainsKey("SongGeneration"));
+        Assert.True(s.Templates.ContainsKey("DiffRhythm"));
+        Assert.True(s.Templates.ContainsKey("DiffRhythm-2"));
+        Assert.True(s.Templates.ContainsKey("YuE"));
     }
 
     [Fact]
@@ -109,8 +117,51 @@ public class SettingsDefaultsTemplateSeedTests
         Assert.True(c.Verified);
     }
 
+    /// <summary>
+    /// v1.0.0.x (2026-11-28): 6 个 AI 音乐模板的部署契约 — 每个都必须:
+    /// Verified=false(未实测)、GitHub source + 有效 repo URL、LocalSourceDir=Kind、
+    /// Meta 写明 deploy/vram/python/webui 四项(把本地部署的核查结论固化进代码)。
+    /// </summary>
     [Theory]
-    [InlineData("OpenVoice")]
+    [InlineData("ACE-Step", "3.10", "app.py (Gradio, 7865)")]
+    [InlineData("ACE-Step-1.5", "3.11-3.12 + uv", "app.py / uv run acestep (Gradio, 7860)")]
+    [InlineData("SongGeneration", "3.8.12+", "tools/gradio/app.py (需先备权重)")]
+    [InlineData("DiffRhythm", "3.10", "无官方 WebUI(CLI 推理)")]
+    [InlineData("DiffRhythm-2", "3.8+", "无官方 WebUI(CLI 推理)")]
+    [InlineData("YuE", "3.12 + uv", "无官方 WebUI(Python API / yue2 CLI)")]
+    public void Apply_MusicTemplates_HaveVerifiedFalse_AndDeployMeta(
+        string kind, string expectedPython, string expectedWebUi)
+    {
+        var s = new Settings();
+        SettingsDefaults.Apply(s, ProjectRoot);
+
+        var cfg = s.Templates[kind];
+        Assert.False(cfg.Verified, $"{kind}: 未经项目方实测,必须 Verified=false");
+        Assert.Equal(TemplateSourceKind.GitHub, cfg.SourceKind);
+        Assert.StartsWith("https://github.com/", cfg.GitHubRepoUrl);
+        Assert.Equal(kind, cfg.LocalSourceDir, ignoreCase: true);
+        Assert.Equal("音乐生成", cfg.Meta["category"]);
+        Assert.Equal(expectedPython, cfg.Meta["python"]);
+        Assert.Equal(expectedWebUi, cfg.Meta["webui"]);
+        Assert.True(cfg.Meta.ContainsKey("deploy") && cfg.Meta["deploy"].Length > 20,
+            $"{kind}: Meta.deploy 必须写清真实部署要求");
+        Assert.True(cfg.Meta.ContainsKey("vram"), $"{kind}: Meta.vram 必须写明显存要求");
+    }
+
+    [Fact]
+    public void Apply_SongGeneration_UsesPreservedFork_AndMarksRepoDeleted()
+    {
+        // 官方 tencent-ailab/SongGeneration 已 404 —— 必须指向保留的镜像 fork,
+        // 且 Meta 显式标注 repo_status,避免用户以为官方仓库还在。
+        var s = new Settings();
+        SettingsDefaults.Apply(s, ProjectRoot);
+
+        var cfg = s.Templates["SongGeneration"];
+        Assert.Contains("6Morpheus6/songgeneration-tencent", cfg.GitHubRepoUrl);
+        Assert.Equal("官方已删除;使用镜像 fork", cfg.Meta["repo_status"]);
+    }
+
+    [Theory]
     [InlineData("OpenVoice")]
     [InlineData("HunyuanVideo")]
     [InlineData("CogVideoX")]

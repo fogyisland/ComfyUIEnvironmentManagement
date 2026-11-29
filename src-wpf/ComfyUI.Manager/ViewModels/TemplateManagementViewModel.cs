@@ -340,6 +340,14 @@ public class TemplateManagementViewModel : ViewModelBase
         "CogVideoX" => "https://github.com/THUDM/CogVideo.git",
         // v1.0.0.x (2026-08-29): HivisionIDPhotos(Zeyi-Lin) AI 证件照 Gradio app。
         "HivisionIDPhotos" => "https://github.com/Zeyi-Lin/HivisionIDPhotos.git",
+        // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板默认值(用户改 URL 后不回退,seed-only 语义)。
+        // SongGeneration 用保留镜像 fork —— 官方 tencent-ailab/SongGeneration 已 404。
+        "ACE-Step" => "https://github.com/ace-step/ACE-Step.git",
+        "ACE-Step-1.5" => "https://github.com/ACE-Step/ACE-Step-1.5.git",
+        "SongGeneration" => "https://github.com/6Morpheus6/songgeneration-tencent.git",
+        "DiffRhythm" => "https://github.com/ASLP-lab/DiffRhythm.git",
+        "DiffRhythm-2" => "https://github.com/ASLP-lab/DiffRhythm2.git",
+        "YuE" => "https://github.com/multimodal-art-projection/YuE.git",
         _ => "",
     };
 }

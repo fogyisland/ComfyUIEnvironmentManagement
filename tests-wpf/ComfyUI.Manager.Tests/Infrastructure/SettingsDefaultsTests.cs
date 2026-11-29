@@ -166,7 +166,7 @@ public class SettingsDefaultsTests
         Assert.Equal("Python", s.TemplatePythonDir);
         Assert.Equal(@"D:\ToolDevelop\ComfyUI\Envs", s.EnvsDir);
         Assert.Equal(@"D:\ToolDevelop\ComfyUI\Nodes", s.GlobalNodesDir);
-        Assert.Equal(@"D:\ToolDevelop\ComfyUI\LocalNodes", s.LocalNodeDirectory);
+        Assert.Equal(@"D:\ToolDevelop\ComfyUI\LocalNodeDownloads", s.LocalNodeDirectory);
         Assert.Equal(@"D:\ToolDevelop\ComfyUI\ENVTemplate", s.SystemTemplateLibraryDir);
         Assert.Equal(@"D:\ToolDevelop\ComfyUI\Workflow", s.WorkflowsDirectory);
         Assert.Equal("Models", s.DefaultModelsDirectory);
@@ -645,7 +645,7 @@ public class SettingsDefaultsTests
 
         SettingsDefaults.Apply(s, ProjectRoot);
 
-        Assert.Equal(@"D:\ToolDevelop\ComfyUI\LocalNodes", s.LocalNodeDirectory);
+        Assert.Equal(@"D:\ToolDevelop\ComfyUI\LocalNodeDownloads", s.LocalNodeDirectory);
     }
 
     [Fact]

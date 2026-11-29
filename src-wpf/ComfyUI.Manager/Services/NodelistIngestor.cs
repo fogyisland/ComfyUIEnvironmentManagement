@@ -6,7 +6,6 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Threading.Tasks;
 using System.Linq;
 
 namespace ComfyUI.Manager.Services;
@@ -111,8 +110,10 @@ public sealed class NodelistIngestor
         public static IngestEvent EntryUpserted(int current, int total, string author, string repo) =>
             new(IngestEventKind.EntryUpserted, current, total, author, repo);
 
-        public static IngestEvent EntrySkipped(int current, int total, string author, string repo) =>
-            new(IngestEventKind.EntrySkipped, current, total, author, repo);
+        // v1.0.0.x:EntrySkipped 的工厂方法删除 —— 对应的 enum 值只是为了兼容旧序列化
+        // 而保留(见上面 enum 声明处的 [Obsolete]),新增代码不该再产生该事件。
+        // 原实现:EntrySkipped(...) => new(IngestEventKind.EntrySkipped, ...)
+
 
         // v1.0.0.x (2026-09-21) spec §4.3:NEW — 1 条 entry UpsertEntry 返回 false(无 diff)。
         // 跟 EntrySkipped 区别:Skip = 「不 fetch GitHub」,Unchanged = 「fetch 完,无字段变化」。

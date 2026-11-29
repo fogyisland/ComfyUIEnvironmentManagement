@@ -1152,6 +1152,40 @@
                        Visibility="{Binding HasAddPythonInterpreterError,
                                      Converter={StaticResource BoolToVisibility}}" />
 
+            <!-- ============ Python 版本下载(v1.0.0.x 2026-11-29) ============ -->
+            <!-- 独立区块:+ 添加版本 → 选 3.11/3.12/3.13 → 右侧「下载」 → 装到 PythonEnv/<版本>/ -->
+            <TextBlock Text="Python 版本下载" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
+            <TextBlock Text="下载完整 Python 到 PythonEnv/&lt;版本&gt;/ 目录,创建环境时可用该版本建 venv(仅用于 bootstrap,不预装包)"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8"
+                       TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                <Button Content="取消下载" HorizontalAlignment="Left"
+                        Command="{Binding CancelDownloadPythonVersionCommand}"
+                        Style="{StaticResource MaterialButton}" />
+            </StackPanel>
+            <ItemsControl ItemsSource="{Binding PythonVersionOptions}" Margin="0,8,0,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="80" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{Binding Version}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding Status}" VerticalAlignment="Center"
+                                       Margin="8,0,0,0" />
+                            <Button Grid.Column="2" Content="下载" Margin="8,0,0,0"
+                                    Command="{Binding DataContext.DownloadPythonVersionCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                    CommandParameter="{Binding Version}"
+                                    Style="{StaticResource MaterialButton}" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Text="{Binding PythonDownloadStatus}" Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                       FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+
             <!-- ============ 环境 / 工具 ============ -->
             <TextBlock x:Name="SectionEnvTools" Text="环境 / 工具" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
 

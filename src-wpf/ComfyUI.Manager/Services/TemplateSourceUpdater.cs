@@ -316,7 +316,7 @@ public class TemplateSourceUpdater
             err = "既不是文件也不是目录";
             return false;
         }
-        catch (IOException ex1)
+        catch (IOException)
         {
             // 2. 重试 1 次(文件句柄刚释放 / antivirus 扫描刚结束 / junction 异步拆除)。
             try

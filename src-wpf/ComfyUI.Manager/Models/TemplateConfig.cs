@@ -150,7 +150,10 @@ public class TemplateConfig
         "ComfyUI" or "Forge"
             or "OpenVoice"
             or "HunyuanVideo" or "CogVideoX"
-            or "HivisionIDPhotos" => false,
+            or "HivisionIDPhotos"
+            // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板受同款 G13 删除保护。
+            or "ACE-Step" or "ACE-Step-1.5" or "SongGeneration"
+            or "DiffRhythm" or "DiffRhythm-2" or "YuE" => false,
         _ => true,
     };
 

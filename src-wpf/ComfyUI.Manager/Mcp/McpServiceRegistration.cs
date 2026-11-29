@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using ComfyUI.Manager.Data;
+using ComfyUI.Manager.Mcp.Resources;
 using ComfyUI.Manager.Mcp.Tools;
 using ComfyUI.Manager.Mcp.Tools.Adapters;
 using ComfyUI.Manager.Mcp.Tools.Ports;
@@ -203,7 +204,12 @@ public static class McpServiceRegistration
         //    preview 签的票要能被 execute 消费 ⇒ 两者必须拿到同一个 store。
         services.AddSingleton<McpConfirmStore>();
 
-        // —— 7. 🔴 启动期依赖自检(Ruling 32)——
+        // —— 7. spec §7.6 的 6 个 MCP Resource ——
+        //    由 SDK 扫描 [McpServerResource] 方法;实例由容器构造,依赖复用上面注册的
+        //    app 同一份实例(不是副本)。必须在 FindMissingToolDependencies 之前注册。
+        services.AddSingleton<ManagerResources>();
+
+        // —— 8. 🔴 启动期依赖自检(Ruling 32)——
         //    DI 是**惰性**解析的 ⇒ 漏注册**不会**在启动时报错,
         //    而是「AI 第一次调那个 tool 时」才炸 —— 对 MCP server 这种
         //    「故障发生在另一个进程里、用户毫无察觉」的场景是刚需。

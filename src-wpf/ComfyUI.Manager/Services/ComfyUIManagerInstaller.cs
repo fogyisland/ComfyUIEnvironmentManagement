@@ -103,10 +103,7 @@ public class ComfyUIManagerInstaller
         GitResult cloneResult;
         try
         {
-            cloneResult = await _git.RunAsync(
-                Path.GetDirectoryName(targetDir)!,
-                new[] { "clone", "--", DefaultRepoUrl, DirName },
-                _gitCloneTimeout, ct);
+            cloneResult = await CloneAsync(Path.GetDirectoryName(targetDir)!, ct);
         }
         catch (OperationCanceledException)
         {
@@ -147,6 +144,19 @@ public class ComfyUIManagerInstaller
             $"env='{env.Id}' 装成功 packages={pipResult.InstalledCount}");
         progress?.Report($"info:ComfyUI Manager 安装成功({pipResult.InstalledCount} 个包)");
         return NodeOperationResult.Ok(pipResult.InstalledCount.ToString());
+    }
+
+    /// <summary>
+    /// v1.0.0.x:执行 <c>git clone</c>。包装成 protected virtual 让测试在不联网的情况下
+    /// 覆盖 InstallAsync 的 clone 失败 / 成功分支(注入假 <see cref="GitResult"/>)。
+    /// 生产路径不变:真 git clone <see cref="DefaultRepoUrl"/>。
+    /// </summary>
+    protected virtual Task<GitResult> CloneAsync(string parentDir, CancellationToken ct)
+    {
+        return _git.RunAsync(
+            parentDir,
+            new[] { "clone", "--", DefaultRepoUrl, DirName },
+            _gitCloneTimeout, ct);
     }
 
     /// <summary>

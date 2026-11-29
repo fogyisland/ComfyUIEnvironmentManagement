@@ -65,10 +65,20 @@ public static class SettingsDefaults
     public const string SystemTemplateLibrarySubdir = "ENVTemplate";
     public const string EnvsSubdir = "Envs";
     public const string GlobalNodesSubdir = "Nodes";
-    public const string LocalNodesSubdir = "LocalNodes";
+    // v1.0.0.x:Catalog 单节点「下载」目标目录默认子目录名。
+    //
+    // 🔴 必须与 LocalNodesBulkSubdir(下方 "localnodes")在**大小写上不同**:
+    // Windows 文件系统大小写不敏感,历史上的 "LocalNodes" 与 "localnodes" 实际是
+    // **同一个物理目录**(实测 Path.GetFullPath 小写后完全相等)。后果:
+    // - Catalog 下载的单节点混进「本地常用节点」批量源;
+    // - env 行「安装本地常用」把单节点也当包批量 copy + pip install。
+    // 因此下载目标改用独立名 "LocalNodeDownloads";"localnodes"(批量源,磁盘上已有
+    // 用户真实节点 checkout)保持不变。老 settings 里绝对路径形式的 ...\LocalNodes
+    // 不做迁移 —— 那是用户已有数据,保持可用即可。
+    public const string LocalNodesSubdir = "LocalNodeDownloads";
     // v1.0.0.x #577:本地常用节点根目录(env 行「安装本地常用」按钮的源)— 小写,
-    // 跟仓库根下用户已经手动创建的 `localnodes/` 一致(LocalNodesSubdir PascalCase 是
-    // Catalog 单节点下载目录,语义不同所以分开命名)。
+    // 跟仓库根下用户已经手动创建的 `localnodes/` 一致(LocalNodesSubdir 是
+    // Catalog 单节点下载目录,语义不同所以分开命名;两者大小写必须不同,见上)。
     public const string LocalNodesBulkSubdir = "localnodes";
     public const string WorkflowsSubdir = "Workflow";
     public const string ModelsSubdir = "Models";
@@ -77,6 +87,10 @@ public static class SettingsDefaults
     /// "目录为 logs"(lowercase),SettingsDefaults.Apply 自动 seed 当前
     /// projectRoot + 此 subdir 的绝对路径。AppLogger 会再拼上 "Logs" 子目录
     /// 形成实际写入路径 &lt;projectRoot&gt;/logs/Logs/。
+    ///
+    /// **单一真源**:StartupPathProbe 与 scripts/build_release.ps1 建目录时都用
+    /// 这个名字(PS 侧不能直接引用 C# 常量,注释里注明同步)。别在这里改成
+    /// "Logs" —— 那会和 AppLogger 拼出的 "Logs" 子目录再套一层。
     /// </summary>
     public const string LogsSubdir = "logs";
     public const string DefaultQuerySourceName = "comfyui manager";
@@ -177,6 +191,20 @@ public static class SettingsDefaults
         s.GlobalNodesDir = MigrateOldSubdirName(s.GlobalNodesDir, "global-nodes", GlobalNodesSubdir);
         // v0.6.5.9: Catalog 主页「下载」按钮的目标目录。template-style,空字段自动填子目录名。
         s.LocalNodeDirectory = MigrateOldSubdirName(s.LocalNodeDirectory, "local-nodes", LocalNodesSubdir);
+        // v1.0.0.x:上一版把默认名 seed 成相对 "LocalNodes",与批量源 "localnodes" 在
+        // Windows 上是同一目录。两处都要迁:
+        //   1) 相对值 "LocalNodes"
+        //   2) 绝对值 == <projectRoot>\LocalNodes —— 上一版走 ResolveAsAbsolute 把默认值
+        //      写成了绝对形态,所以用户的 settings.inf 里就是这个绝对值(实测)。
+        // 用户主动选到别处的绝对路径不动。
+        s.LocalNodeDirectory = MigrateOldSubdirName(s.LocalNodeDirectory, "LocalNodes", LocalNodesSubdir);
+        if (!string.IsNullOrWhiteSpace(s.LocalNodeDirectory) && Path.IsPathRooted(s.LocalNodeDirectory))
+        {
+            var oldDefault = Path.GetFullPath(Path.Combine(projectRoot, "LocalNodes")).TrimEnd('\\', '/');
+            var current = Path.GetFullPath(s.LocalNodeDirectory).TrimEnd('\\', '/');
+            if (string.Equals(oldDefault, current, StringComparison.OrdinalIgnoreCase))
+                s.LocalNodeDirectory = Path.GetFullPath(Path.Combine(projectRoot, LocalNodesSubdir));
+        }
         // v1.0.0.x #577:本地常用节点根目录(env 行「安装本地常用」按钮的源)。
         // template-style,空字段自动填子目录名。空 = 用户在设置页清空,运行时报错提示。
         s.LocalNodesDirectory = MigrateOldSubdirName(s.LocalNodesDirectory, "", LocalNodesBulkSubdir);
@@ -485,6 +513,36 @@ public static class SettingsDefaults
         {
             s.Templates["HivisionIDPhotos"] = TemplateConfigDefaults.HivisionIdPhotos(projectRoot);
         }
+
+        // v1.0.0.x (2026-11-28): 6 个 AI 音乐生成模板(用户要求),全部
+        // Verified=false + Meta 写明真实部署要求(Python 版本 / 显存 / 无 WebUI)。
+        // 注意:其中 3 个(DiffRhythm/DiffRhythm2/YuE)官方无 WebUI,2 个需
+        // Python 3.11/3.12(本机 3.10 跑不了),SongGeneration 官方仓库已删
+        // 用镜像 fork —— 都在各自工厂的 Meta.deploy 里写清,seed 时照原样登记。
+        if (!s.Templates.ContainsKey("ACE-Step"))
+        {
+            s.Templates["ACE-Step"] = TemplateConfigDefaults.AceStep(projectRoot);
+        }
+        if (!s.Templates.ContainsKey("ACE-Step-1.5"))
+        {
+            s.Templates["ACE-Step-1.5"] = TemplateConfigDefaults.AceStep15(projectRoot);
+        }
+        if (!s.Templates.ContainsKey("SongGeneration"))
+        {
+            s.Templates["SongGeneration"] = TemplateConfigDefaults.SongGeneration(projectRoot);
+        }
+        if (!s.Templates.ContainsKey("DiffRhythm"))
+        {
+            s.Templates["DiffRhythm"] = TemplateConfigDefaults.DiffRhythm(projectRoot);
+        }
+        if (!s.Templates.ContainsKey("DiffRhythm-2"))
+        {
+            s.Templates["DiffRhythm-2"] = TemplateConfigDefaults.DiffRhythm2(projectRoot);
+        }
+        if (!s.Templates.ContainsKey("YuE"))
+        {
+            s.Templates["YuE"] = TemplateConfigDefaults.YuE(projectRoot);
+        }
     }
 
     // v1.0.0.x bug #509: 跟 TemplateConfigDefaults 里 6 个 built-in 同步。
@@ -504,6 +562,11 @@ public static class SettingsDefaults
         "OpenVoice",
         "HunyuanVideo", "CogVideoX",
         "HivisionIDPhotos",
+        // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板 — 加入 BuiltInKinds 让
+        // NotDeveloped 徽标生效(Verified=false ⇒ CreateEnvDialog 默认过滤),
+        // 且 NormalizeBuiltInTemplatePaths 会归一化它们的 LocalSourceDir。
+        "ACE-Step", "ACE-Step-1.5", "SongGeneration",
+        "DiffRhythm", "DiffRhythm-2", "YuE",
     };
 
     /// <summary>

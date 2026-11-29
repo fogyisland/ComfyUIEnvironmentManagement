@@ -74,8 +74,14 @@ public sealed class TemplateManagementSmokeTests
     /// 测试断言 LocalDirExists=false 且 badge=<see cref="TemplateConfig.LocalDirBadgeHint"/>。
     /// v1.0.0.x (2026-08-31): 0 个 — 10 个 built-in 全部已 clone 到 ENVTemplate/。
     /// v1.0.0.x (2026-09-01) T30: 仍 0 个 — 8 个 built-in 全部已 clone 到 ENVTemplate/。
+    /// v1.0.0.x (2026-11-28): 6 个 AI 音乐模板未随包 ship(用户自下载) ⇒ 加入 pending,
+    /// 断言它们 LocalDirExists=false + 显示"源码未下载"徽标。
     /// </summary>
-    private static readonly string[] PendingBuiltinKinds = Array.Empty<string>();
+    private static readonly string[] PendingBuiltinKinds =
+    {
+        "ACE-Step", "ACE-Step-1.5", "SongGeneration",
+        "DiffRhythm", "DiffRhythm-2", "YuE",
+    };
 
     /// <summary>
     /// 一站式枚举 6 个内置模板 → 实际 TemplateConfig 实例,供 [Theory] / [Fact] 用。
@@ -94,6 +100,13 @@ public sealed class TemplateManagementSmokeTests
         yield return ("HunyuanVideo",     TemplateConfigDefaults.HunyuanVideo(""));
         yield return ("CogVideoX",        TemplateConfigDefaults.CogVideoX(""));
         yield return ("HivisionIDPhotos", TemplateConfigDefaults.HivisionIdPhotos(""));
+        // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板(Verified=false,用户自下载源码)。
+        yield return ("ACE-Step",         TemplateConfigDefaults.AceStep(""));
+        yield return ("ACE-Step-1.5",     TemplateConfigDefaults.AceStep15(""));
+        yield return ("SongGeneration",   TemplateConfigDefaults.SongGeneration(""));
+        yield return ("DiffRhythm",       TemplateConfigDefaults.DiffRhythm(""));
+        yield return ("DiffRhythm-2",     TemplateConfigDefaults.DiffRhythm2(""));
+        yield return ("YuE",              TemplateConfigDefaults.YuE(""));
     }
 
     /// <summary>
@@ -171,7 +184,8 @@ public sealed class TemplateManagementSmokeTests
         var actual = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (kind, _) in AllBuiltins())
             actual.Add(kind);
-        Assert.Equal(6, actual.Count);
+        // v1.0.0.x (2026-11-28): 6 原 built-in + 6 AI 音乐 = 12。
+        Assert.Equal(12, actual.Count);
         foreach (var kind in ClonedBuiltinKinds)
             Assert.Contains(kind, actual);
         foreach (var kind in PendingBuiltinKinds)
@@ -218,6 +232,13 @@ public sealed class TemplateManagementSmokeTests
                 case "HunyuanVideo":
                 case "CogVideoX":
                 case "HivisionIDPhotos":
+                // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板同样走 GitHub clone。
+                case "ACE-Step":
+                case "ACE-Step-1.5":
+                case "SongGeneration":
+                case "DiffRhythm":
+                case "DiffRhythm-2":
+                case "YuE":
                     Assert.Equal(TemplateSourceKind.GitHub, cfg.SourceKind);
                     Assert.False(string.IsNullOrWhiteSpace(cfg.GitHubRepoUrl),
                         $"{kind}: GitHub source 必须有 repo URL");
@@ -236,6 +257,12 @@ public sealed class TemplateManagementSmokeTests
         "HunyuanVideo"     => TemplateConfigDefaults.HunyuanVideo(""),
         "CogVideoX"        => TemplateConfigDefaults.CogVideoX(""),
         "HivisionIDPhotos" => TemplateConfigDefaults.HivisionIdPhotos(""),
+        "ACE-Step"         => TemplateConfigDefaults.AceStep(""),
+        "ACE-Step-1.5"     => TemplateConfigDefaults.AceStep15(""),
+        "SongGeneration"   => TemplateConfigDefaults.SongGeneration(""),
+        "DiffRhythm"       => TemplateConfigDefaults.DiffRhythm(""),
+        "DiffRhythm-2"     => TemplateConfigDefaults.DiffRhythm2(""),
+        "YuE"              => TemplateConfigDefaults.YuE(""),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 

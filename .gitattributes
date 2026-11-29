@@ -1,0 +1,36 @@
+# Line endings + binary handling.
+#
+# 保守策略:文本文件的 CRLF/LF 仍交给 core.autocrlf(本机 = true),不在这里强制
+# 重写 —— 否则会一次性把 800+ 个已跟踪文件标成 modified,产生无意义的巨型 diff。
+# 这里只钉死两类**必须**固定的情况 + 二进制判定:
+#   1) 由非 Windows 工具(wsl / CI 的 bash)执行的 shell 脚本必须 LF,否则报
+#      "$'\r': command not found";
+#   2) Windows 批处理必须 CRLF。
+# 二进制判定让 git 不再对图片/压缩包/exe/模型权重做文本 diff。
+
+# --- shell scripts run by bash (CI: .github/workflows/m4.yml → bash scripts/smoke.sh) ---
+*.sh        text eol=lf
+
+# --- Windows batch / cmd ---
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+
+# --- binaries: no diff, no merge, no eol conversion ---
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.ico       binary
+*.gif       binary
+*.webp      binary
+*.zip       binary
+*.7z        binary
+*.exe       binary
+*.dll       binary
+*.pdb       binary
+*.db        binary
+*.safetensors binary
+*.ckpt      binary
+*.pt        binary
+*.pth       binary
+*.bin       binary
+*.gguf      binary

@@ -138,7 +138,7 @@ public partial class CatalogEntryPickerDialog : Window
     /// v0.6.14 R1 fix:filter chip 点击处理。
     ///
     /// RadioButton.IsChecked 走 OneWay binding,用户点击不会自动 set VM.ActiveFilter
-    /// (Critical 1 — WPF 不支持 enum � RadioButton.IsChecked 的双向 binding)。
+    /// (Critical 1 — WPF 不支持 enum ↔ RadioButton.IsChecked 的双向 binding)。
     /// 这里在 Click 事件里把 Tag(PickerFilterOption wrapper)上的 Filter enum
     /// 写回 VM.ActiveFilter,触发 ApplyFilter() rebuild Items。
     /// </summary>

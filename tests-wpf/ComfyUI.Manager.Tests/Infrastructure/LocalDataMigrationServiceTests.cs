@@ -319,6 +319,73 @@ public sealed class LocalDataMigrationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task MigrateModelTables_LegacyExtraColumns_CopiedByColumnIntersection()
+    {
+        // 🔴 回归:老用户的 state.db 里 local_model_files 是 **15 列**(含 T48 已删的
+        // hash / match_source / matched_detail_json),而当前 model.db schema 只有 12 列。
+        // 之前迁移用 `INSERT INTO main.x SELECT * FROM sourceDb.x` ⇒ 直接抛
+        // "has 12 columns but 15 values were supplied" ⇒ 本地模型缓存永远迁不过去
+        // (实测 321 行卡在 state.db,model.db 恒 0 行)。这里锁住"按列交集复制"。
+        var projectRoot = NewProjectRoot(_scratchRoot);
+        var (paths, _) = MakeService(projectRoot);
+        var stateFactory = new SqliteConnectionFactory(paths.StateDbFile);
+        using (var seed = stateFactory.Open())
+        {
+            using (var c = seed.CreateCommand())
+            {
+                c.CommandText = @"
+                    CREATE TABLE local_model_files (
+                        file_path TEXT PRIMARY KEY, source_id TEXT NOT NULL,
+                        source_version_id TEXT NOT NULL, subfolder_name TEXT NOT NULL,
+                        file_name TEXT NOT NULL, title TEXT NOT NULL,
+                        kind TEXT NOT NULL, source TEXT NOT NULL,
+                        hash TEXT, match_source TEXT, matched_detail_json TEXT,
+                        preview_image_path TEXT, downloaded_at TEXT NOT NULL,
+                        file_mtime TEXT NOT NULL, scanned_at TEXT NOT NULL
+                    );
+                    INSERT INTO local_model_files
+                        (file_path, source_id, source_version_id, subfolder_name, file_name,
+                         title, kind, source, hash, match_source, matched_detail_json,
+                         preview_image_path, downloaded_at, file_mtime, scanned_at)
+                    VALUES
+                        ('/models/y.safetensors', 'civitai:7@v2', 'v2', 'checkpoints',
+                         'y.safetensors', 'Y', 'CHECKPOINT', 'Local',
+                         'deadbeef', 'hash', '{}', NULL, '2025-02-02', '2025-02-02', '2025-02-02');";
+                c.ExecuteNonQuery();
+            }
+        }
+
+        var modelFactory = new SqliteConnectionFactory(paths.ModelDbFile, SchemaKind.Model);
+        var migration = new LocalDataMigrationService(paths, logger: null,
+            _fakeAppDataDir, _fakeLegacyManagerDir);
+
+        await migration.MigrateModelTablesToSeparateDbAsync(stateFactory, modelFactory, null);
+
+        using (var m = modelFactory.Open())
+        using (var cmd = m.CreateCommand())
+        {
+            cmd.CommandText = "SELECT COUNT(*) FROM local_model_files";
+            Assert.Equal(1L, Convert.ToInt64(cmd.ExecuteScalar()));
+            // 公共列的值确实搬过来了(不是只搬了个空行)
+            cmd.CommandText = "SELECT source_id FROM local_model_files";
+            Assert.Equal("civitai:7@v2", (string)cmd.ExecuteScalar()!);
+            // 被删掉的 3 列不应出现在 model.db
+            cmd.CommandText =
+                "SELECT COUNT(*) FROM pragma_table_info('local_model_files') " +
+                "WHERE name IN ('hash','match_source','matched_detail_json')";
+            Assert.Equal(0L, Convert.ToInt64(cmd.ExecuteScalar()));
+        }
+
+        using (var s = stateFactory.Open())
+        using (var cmd = s.CreateCommand())
+        {
+            cmd.CommandText =
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='local_model_files'";
+            Assert.Equal(0L, Convert.ToInt64(cmd.ExecuteScalar()));
+        }
+    }
+
+    [Fact]
     public async Task MigrateModelTables_AlreadyMigrated_Idempotent()
     {
         // 跑两次 → 第二次检测 state.db 没 model 表 → skip。

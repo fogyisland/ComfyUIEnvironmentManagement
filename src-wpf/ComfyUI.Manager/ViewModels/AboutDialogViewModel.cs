@@ -25,6 +25,12 @@ public sealed class AboutDialogViewModel : ViewModelBase
     public const string RepositoryUrlValue = "https://github.com/fogyisland/ComfyUIEnvironmentManagement";
     public const string IssuesUrlValue = RepositoryUrlValue + "/issues";
     public const string LicenseTextValue = "MIT";
+    // v1.0.0.x (2026-11-05):「关于系统」作者信息。放在 VM 常量里而不是 XAML 里硬编码 ——
+    // 邮箱变更时只改一处,且 XAML 保持纯展示。mailto: 由 View 的
+    // OnHyperlinkRequestNavigate 兜底异常(无邮件客户端时不崩进程)。
+    public const string AuthorNameValue = "徐鹏";
+    public const string AuthorEmailValue = "raymond.xu@booming.one";
+    public const string AuthorMailtoValue = "mailto:" + AuthorEmailValue;
     // v1.0.0:目录重构 — asset/ → assets/(复数,仓库一致命名)。
     // 微信支付收款码图片路径:projectRoot/assets/receiveMark.jpg。
     public const string DonateImageFileName = "receiveMark.jpg";
@@ -49,6 +55,9 @@ public sealed class AboutDialogViewModel : ViewModelBase
         LicenseText = LicenseTextValue;
         RepositoryUrl = RepositoryUrlValue;
         IssuesUrl = IssuesUrlValue;
+        AuthorName = AuthorNameValue;
+        AuthorEmail = AuthorEmailValue;
+        AuthorMailto = AuthorMailtoValue;
         CloseCommand = new RelayCommand(_ => Close());
     }
 
@@ -58,6 +67,9 @@ public sealed class AboutDialogViewModel : ViewModelBase
     public string LicenseText { get; }
     public string RepositoryUrl { get; }
     public string IssuesUrl { get; }
+    public string AuthorName { get; }
+    public string AuthorEmail { get; }
+    public string AuthorMailto { get; }
     public RelayCommand CloseCommand { get; }
 
     /// <summary>View code-behind 订阅 → 调 <c>Close()</c>。</summary>

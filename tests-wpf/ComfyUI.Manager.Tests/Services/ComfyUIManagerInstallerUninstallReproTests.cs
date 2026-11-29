@@ -1,7 +1,5 @@
 using System;
 using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
 using ComfyUI.Manager.Models;
 using ComfyUI.Manager.Services;
 using Xunit;
@@ -139,20 +137,32 @@ public sealed class ComfyUIManagerInstallerUninstallReproTests : IDisposable
     }
 
     [Fact]
-    public async Task Repro_RealGitClone_InstallThenUninstall_DeletesDirectory()
+    public void Repro_RealGitClone_InstallThenUninstall_DeletesDirectory()
     {
-        // 用真 git clone ComfyUI-Manager,模拟用户真实场景。
+        // 用真 git clone 一个**本地裸仓库**(不再 clone GitHub):
+        // 本用例只验证 "真 git 产出的 .git/objects/pack + index 文件能被 Uninstall 删干净",
+        // 跟网络无关 —— 原来打 GitHub 时在 CI / 公司网络下恒红,且缺 git 时直接 return
+        // 让用例"静默通过"(假绿)。
         var git = FindGit();
-        if (git is null) return;  // 没 git 跳过
+        Assert.NotNull(git);
 
         var comfyuiSource = Path.Combine(_tempRoot, "ComfyUI");
         var env = SeedEnv("env-a", _tempRoot, Path.Combine(_tempRoot, "venv"), comfyuiSource);
-        var sut = new ComfyUIManagerInstaller(new RequirementsFileInstaller(), gitExe: git);
+        var sut = new ComfyUIManagerInstaller(new RequirementsFileInstaller(), gitExe: git!);
 
-        // 只验证 Install 创建目录 + Uninstall 删除目录;pip install 那段会失败(virtualenv 不全)
-        // 但 InstallAsync 在 pip 失败时会 TryDelete 回滚,所以这俩都会被清理。
-        // 所以我们需要一个不调 pip 的路径——直接手工 git clone + 调 Uninstall。
-        var managerDir = Path.Combine(comfyuiSource, "custom_nodes", ComfyUIManagerInstaller.DirName);
+        // 本地源仓库:init + 一次 commit + clone --bare
+        var workDir = Path.Combine(_tempRoot, "src-work");
+        var bareDir = Path.Combine(_tempRoot, "src.git");
+        Directory.CreateDirectory(workDir);
+        RunGit(git!, workDir, "init", "-q");
+        RunGit(git!, workDir, "config", "user.email", "test@example.com");
+        RunGit(git!, workDir, "config", "user.name", "test");
+        File.WriteAllText(Path.Combine(workDir, "readme.txt"), "hello\n");
+        RunGit(git!, workDir, "add", "readme.txt");
+        RunGit(git!, workDir, "commit", "-q", "-m", "init");
+        RunGit(git!, _tempRoot, "clone", "-q", "--bare", workDir, bareDir);
+
+        // 真 git clone 到 <custom_nodes>/ComfyUI-Manager(.git/objects/pack 等真实布局)
         var parentDir = Path.Combine(comfyuiSource, "custom_nodes");
         Directory.CreateDirectory(parentDir);
         var psi = new System.Diagnostics.ProcessStartInfo
@@ -166,14 +176,15 @@ public sealed class ComfyUIManagerInstallerUninstallReproTests : IDisposable
         };
         psi.ArgumentList.Add("clone");
         psi.ArgumentList.Add("--depth=1");
-        psi.ArgumentList.Add(ComfyUIManagerInstaller.DefaultRepoUrl);
+        psi.ArgumentList.Add("file:///" + bareDir.Replace('\\', '/'));
         psi.ArgumentList.Add(ComfyUIManagerInstaller.DirName);
         using (var clone = System.Diagnostics.Process.Start(psi))
         {
             Assert.NotNull(clone);
             clone!.WaitForExit(120_000);
-            Assert.True(clone.ExitCode == 0, $"git clone 失败 exit={clone.ExitCode}");
+            Assert.True(clone.ExitCode == 0, $"git clone exit={clone.ExitCode}: {clone.StandardError.ReadToEnd()}");
         }
+        var managerDir = Path.Combine(parentDir, ComfyUIManagerInstaller.DirName);
         Assert.True(Directory.Exists(managerDir), "git clone 后 Manager 目录应存在");
 
         // 现在调 Uninstall —— 这是用户报告的核心 bug
@@ -181,6 +192,24 @@ public sealed class ComfyUIManagerInstallerUninstallReproTests : IDisposable
 
         Assert.True(result.Success, $"reason={result.Reason}");
         Assert.False(Directory.Exists(managerDir), "Uninstall 后 Manager 目录应被删除");
+    }
+
+    private static void RunGit(string git, string workDir, params string[] args)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = git,
+            WorkingDirectory = workDir,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var stderr = p.StandardError.ReadToEnd();
+        p.WaitForExit();
+        Assert.True(p.ExitCode == 0, $"git {string.Join(' ', args)} failed: {stderr}");
     }
 
     private static string? FindGit()

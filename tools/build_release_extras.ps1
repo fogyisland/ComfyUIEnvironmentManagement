@@ -38,8 +38,12 @@ $readme = @'
 | `assets/` | 图标 / 启动图 / 收款码 |
 
 用户配置后会在所选安装根目录下创建:`Envs\`(环境)、`Nodes\`(全局节点)、
-`LocalNodes\`(本地节点)、`Workflow\`(工作流)、`Models\`(模型)等子目录
-(子目录名走 PascalCase,跟 v0.6.x 的全小写不同,旧 settings.json 自动迁移)。
+`LocalNodeDownloads\`(Catalog 单节点下载)、`localnodes\`(本地常用节点批量源)、
+`Workflow\`(工作流)、`Models\`(模型)、`logs\`(日志)等子目录
+(子目录名走 PascalCase,`localnodes\` / `logs\` 按约定保持小写,旧 settings.json 自动迁移)。
+
+> ⚠️ `LocalNodeDownloads` 与 `localnodes` 必须保持**大小写不同** —— 两者只差大小写时
+> 在 Windows(大小写不敏感)上会落到同一个物理目录,单节点下载会混进批量安装源。
 
 ## 工作流 / 模型市场
 

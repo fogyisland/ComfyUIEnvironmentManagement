@@ -1,3 +1,4 @@
+using System;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Navigation;
@@ -33,10 +34,25 @@ public partial class AboutDialog : Window
         dlg.Show();  // 非模态:不阻塞主窗口
     }
 
-    /// <summary>Hyperlink 点击 → 用默认浏览器开 URL。</summary>
+    /// <summary>Hyperlink 点击 → 用默认浏览器/邮件客户端开 URL(http/https/mailto)。</summary>
     private void OnHyperlinkRequestNavigate(object sender, RequestNavigateEventArgs e)
     {
-        Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+        // v1.0.0.x (2026-11-05):新增「作者」行的 mailto: 链接也走这里 —
+        // UseShellExecute=true 会按 URI scheme 分发(http→浏览器, mailto→邮件客户端)。
         e.Handled = true;
+        try
+        {
+            Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            // 无默认浏览器 / 无邮件客户端 / 组策略拦截 → Win32Exception。这里不能让它冒泡:
+            // 未捕获异常会直接把 WPF 进程带崩,而「打不开链接」只是可忽略的小故障。
+            MessageBox.Show(
+                $"无法打开链接:{e.Uri.AbsoluteUri}\n\n{ex.Message}",
+                "打开链接失败",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
     }
 }
