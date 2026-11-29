@@ -54,6 +54,8 @@ public class SettingsDefaultsTemplateSeedTests
         SettingsDefaults.Apply(s, ProjectRoot);
 
         var ov = s.Templates["OpenVoice"];
+        // v1.0.0.x (2026-11-29):项目方实测部署成功 → Verified=true
+        Assert.True(ov.Verified);
         Assert.Equal(TemplateSourceKind.GitHub, ov.SourceKind);
         Assert.Equal("https://github.com/myshell-ai/OpenVoice.git", ov.GitHubRepoUrl);
         // v1.0.0.x (2026-08-31): api.py 是 library;真实 entry 是 openvoice/openvoice_app.py (Gradio UI)
@@ -162,18 +164,17 @@ public class SettingsDefaultsTemplateSeedTests
     }
 
     [Theory]
-    [InlineData("OpenVoice")]
     [InlineData("HunyuanVideo")]
     [InlineData("CogVideoX")]
     [InlineData("HivisionIDPhotos")]
     public void Apply_EmptySettings_NonImageBuiltInTemplate_VerifiedDefaultsToFalse(string kind)
     {
-        // v1.0.0.x (2026-08-31): 4 个非 ComfyUI/Forge built-in 默认 Verified=false ——
+        // v1.0.0.x (2026-08-31):非 ComfyUI/Forge built-in 默认 Verified=false ——
         // 验证后逐个 ship 时由 TemplateConfigDefaults factory 改 true。
         // 锁当前 default 防止后续手抖改默认值。
-        // v1.0.0.x (2026-09-01) T30:CoquiTTS + Bark 已下线,剩 4 个(因为 OpenVoice 也算)。
-        // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 已下线,剩 3 个(实际 OpenVoice +
-        // HunyuanVideo + CogVideoX + HivisionIDPhotos = 4 个非 ComfyUI/Forge built-in)。
+        // v1.0.0.x (2026-09-01) T30:CoquiTTS + Bark 已下线。
+        // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 已下线。
+        // v1.0.0.x (2026-11-29):OpenVoice 实测部署成功 → 已移出本列表,Verified=true。
         var s = new Settings();
         SettingsDefaults.Apply(s, ProjectRoot);
 
@@ -203,6 +204,28 @@ public class SettingsDefaultsTemplateSeedTests
         SettingsDefaults.Apply(s, ProjectRoot);
 
         Assert.True(s.Templates["ComfyUI"].Verified);  // 升级到 true
+    }
+
+    [Fact]
+    public void Apply_ExistingSettings_OpenVoiceWithoutVerifiedField_IsUpgradedToTrue()
+    {
+        // v1.0.0.x (2026-11-29):OpenVoice 实测部署成功 → 加入项目方白名单。
+        // 老 settings.inf 里的 OpenVoice entry 没 verified 字段 / 为 false →
+        // Apply 末尾 MarkVerifiedBuiltIns 一次性 upgrade 到 true。
+        var s = new Settings();
+        s.Templates["OpenVoice"] = new TemplateConfig
+        {
+            Name = "OpenVoice",
+            Kind = "OpenVoice",
+            LocalSourceDir = "OpenVoice",
+            SourceKind = TemplateSourceKind.GitHub,
+            GitHubRepoUrl = "https://github.com/myshell-ai/OpenVoice.git",
+            EntryScript = "openvoice/openvoice_app.py",
+        };
+
+        SettingsDefaults.Apply(s, ProjectRoot);
+
+        Assert.True(s.Templates["OpenVoice"].Verified);
     }
 
     [Fact]

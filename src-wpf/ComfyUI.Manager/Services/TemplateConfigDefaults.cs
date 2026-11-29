@@ -108,6 +108,10 @@ public static class TemplateConfigDefaults
         GitHubRepoUrl = "https://github.com/myshell-ai/OpenVoice.git",
         EntryScript = "openvoice/openvoice_app.py",
         EntryArgs = "--share",
+        // v1.0.0.x (2026-11-29):项目方实测部署成功 —— venv + torch 2.5.1+cu121 +
+        // 431MB checkpoints + wavmark 水印模型,Gradio UI http://127.0.0.1:7865/ HTTP 200
+        // (scripts/deploy_openvoice.ps1 一键复现)。源码零改动,只钉依赖版本。
+        Verified = true,
         ModelsSubdir = "outputs",
         ExtraJunctionTargets = new(),
         UserExtraArgs = "",

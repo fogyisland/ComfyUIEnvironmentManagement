@@ -35,17 +35,24 @@ public sealed class TemplateConfigDefaultsVerifiedTests
         Assert.True(cfg.Verified);
     }
 
+    [Fact]
+    public void OpenVoice_Verified_IsTrue()
+    {
+        // v1.0.0.x (2026-11-29):项目方实测部署成功(Gradio UI HTTP 200) → Verified=true
+        Assert.True(TemplateConfigDefaults.OpenVoice(ProjectRoot).Verified);
+    }
+
     [Theory]
-    [InlineData("OpenVoice")]
     [InlineData("HunyuanVideo")]
     [InlineData("CogVideoX")]
     [InlineData("HivisionIdPhotos")]
     public void NonImageBuiltIn_Verified_DefaultsToFalse(string factoryName)
     {
-        // 反射工厂方法 — 避开硬编码 6 个 inline call,新 built-in 加进来自动覆盖
+        // 反射工厂方法 — 避开硬编码 inline call,新 built-in 加进来自动覆盖
         // 注意 C# method 命名:CamelCase "HivisionIdPhotos"(不是 "HivisionIDPhotos",
         // 虽然 Kind 字段是后者)
-        // v1.0.0.x (2026-09-01) T30:CoquiTTS + Bark 已下线,不在此列表。
+        // v1.0.0.x (2026-09-01) T30:CoquiTTS + Bark 已下线。
+        // v1.0.0.x (2026-11-29):OpenVoice 实测验证通过 → 已移出本列表。
         var method = typeof(TemplateConfigDefaults)
             .GetMethod(factoryName, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
             ?? throw new System.InvalidOperationException($"Factory method '{factoryName}' not found on TemplateConfigDefaults");

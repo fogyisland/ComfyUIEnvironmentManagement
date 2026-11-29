@@ -32,6 +32,9 @@
     gradio localhost 自检失败);torch 2.5.1+cu121;wavmark 水印模型预下载到 HF 缓存;
     启动前清空系统代理(死代理会让 localhost 自检误报需 share=True)。
     实测结果:Gradio UI http://127.0.0.1:7865/ HTTP 200。
+- OpenVoice 实测部署通过 → 标记 Verified=true(项目方已验证可运行):
+  TemplateConfigDefaults.OpenVoice 工厂 + SettingsDefaults.VerifiedBuiltInKinds
+  白名单(老 settings.inf 里的 OpenVoice 也自动升级为 true),模板管理卡片显示绿色 ✓。
 - 新增「应用设置 → Python 版本下载」独立区块:+ 每行右侧「下载」按钮,把完整 Python
   (3.10.11/3.11.9/3.12.8/3.13.2 官方 installer 静默安装,约 150MB/套)装到
   `PythonEnv/<版本>/`。实测 embeddable 版(11MB)无 ensurepip/venv,不能建 venv,故用完整版。

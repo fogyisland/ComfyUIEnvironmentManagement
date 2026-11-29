@@ -617,12 +617,13 @@ public static class SettingsDefaults
     /// 模板管理卡片不显示绿色 ✓ badge。本方法只覆盖项目方白名单的 2 个模板,且只设
     /// Verified=true(strict upgrade,用户没机会通过 UI 设 false ——
     /// EditTemplateDialog 不暴露 Checkbox,用户决策 AskUserQuestion 2026-08-31)。
-    /// 其它 9 个 built-in 不在此白名单:验证后由各自 wave ship 时再加(Whisper dev 验证
-    /// 后 + OpenVoice 等)。幂等:已 true 的跳过。
+    /// v1.0.0.x (2026-11-29):OpenVoice 经 scripts/deploy_openvoice.ps1 实测部署成功
+    /// (Gradio UI HTTP 200) → 加入白名单,老 settings.inf 里的 OpenVoice 也升级为 true。
+    /// 其它 built-in 不在此白名单:验证后由各自 wave ship 时再加。幂等:已 true 的跳过。
     /// </summary>
     private static readonly string[] VerifiedBuiltInKinds =
     {
-        "ComfyUI", "Forge",
+        "ComfyUI", "Forge", "OpenVoice",
     };
 
     private static void MarkVerifiedBuiltIns(Settings s)
