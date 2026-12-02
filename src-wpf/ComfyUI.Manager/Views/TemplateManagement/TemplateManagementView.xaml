@@ -1,4 +1,4 @@
-<UserControl x:Class="ComfyUI.Manager.Views.TemplateManagement.TemplateManagementView"
+﻿<UserControl x:Class="ComfyUI.Manager.Views.TemplateManagement.TemplateManagementView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
@@ -60,27 +60,24 @@
                                          主题感知(对比 amber #F59E0B 是硬编码)。DockPanel.Dock="Right"
                                          第一个声明 → 最右边,跟 amber badge / "[GitHub]" 并排 -->
                                     <Border DockPanel.Dock="Right" Margin="6,0,0,0"
-                                            Padding="6,2" CornerRadius="3"
+                                            Padding="6,2" CornerRadius="4"
                                             Background="{DynamicResource SuccessBrush}"
                                             Visibility="{Binding Verified, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}"
                                             ToolTip="项目方已验证此模板可正常运行(env-create + 启动 + 接口可达)">
-                                        <TextBlock Text="✓ 已验证 可运行" Foreground="White" FontSize="11" FontWeight="SemiBold"/>
+                                        <TextBlock Text="已验证可运行" Foreground="White" FontSize="11" FontWeight="SemiBold"/>
                                     </Border>
-                                    <!-- v1.0.0.x (2026-09-02) T32: 「未开发」绿色 ⚠ badge ——
-                                         项目方未 dev build 验证的 6 个 built-in(除 ComfyUI / Forge 外
-                                         的 4 个:OpenVoice / HunyuanVideo / CogVideoX / HivisionIDPhotos)。
-                                         NotDeveloped = !Verified && Kind 在 BuiltInKinds。用户自定义 kind
-                                         即使 Verified=false 也不显示(不属于项目方范畴)。
-                                         跟 ✓ 已验证 共用同色 SuccessBrush(用户决策 2026-09-02),靠
-                                         "✓ 已验证" vs "⚠ 未开发" 文字区分。DockPanel.Dock="Right" 链
-                                         在 Verified badge 之后 → 显示在 ✓ 左边(如果有 ✓ 的话),
-                                         没 ✓ 时显示在最右。 -->
+                                    <!-- v1.0.0.x (2026-12-02) UI 重塑:「未开发」改用中性灰 badge ——
+                                         之前跟 ✓ 已验证 共用 SuccessBrush 绿色(2026-09-02 的历史决策),
+                                         结果绿色同时表示「已验证」和「未验证」,语义自相矛盾,
+                                         用户扫一眼分不出哪些能跑。现在:
+                                         已验证 = 绿(肯定),未开发 = 中性灰(未知/待定),两者不再混淆。 -->
                                     <Border DockPanel.Dock="Right" Margin="6,0,0,0"
-                                            Padding="6,2" CornerRadius="3"
-                                            Background="{DynamicResource SuccessBrush}"
+                                            Padding="6,2" CornerRadius="4"
+                                            Background="{DynamicResource SurfaceVariantBrush}"
                                             Visibility="{Binding NotDeveloped, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}"
                                             ToolTip="项目方暂未 dev build 验证,启动可能不稳定。建议先用 dev 环境试跑确认。">
-                                        <TextBlock Text="⚠ 未开发" Foreground="White" FontSize="11" FontWeight="SemiBold"/>
+                                        <TextBlock Text="未验证" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                     </Border>
                                     <!-- v1.0.0.x (2026-09-01) T30:本地目录状态 — GitHub 模板(OpenVoice /
                                          HunyuanVideo / CogVideoX / HivisionIDPhotos)
@@ -96,7 +93,7 @@
                                                    Foreground="White" FontSize="11" FontWeight="SemiBold"/>
                                     </Border>
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding SourceKindBadge}" Margin="8,0,0,0"
-                                               FontSize="12" Foreground="{DynamicResource OutlineBrush}"
+                                               FontSize="12" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                                VerticalAlignment="Center"/>
                                     <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis"/>

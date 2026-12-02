@@ -2,86 +2,93 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- Material You Light ——
-         v1.0.0.x (2026-09-15) T43g+user 「紫色按钮太难看」反馈:
-         Material You 默认 #6750A4 深紫色 MaterialButton Background 太扎眼,
-         改成中性黑(去色调化)— 跟 OnSurfaceColor=#1C1B1F 同色,
-         让按钮变纯黑控件,Material Design Monochrome 风格。
-         PrimaryVariant=#2D2D2D 微调 hover 状态(深一档,仍黑灰系)。 -->
-    <Color x:Key="PrimaryColor">#1C1B1F</Color>
-    <Color x:Key="PrimaryVariantColor">#2D2D2D</Color>
-    <Color x:Key="SecondaryColor">#625B71</Color>
-    <Color x:Key="SurfaceColor">#FFFBFE</Color>
-    <Color x:Key="BackgroundColor">#F6F1FB</Color>
-    <Color x:Key="ErrorColor">#B3261E</Color>
-    <Color x:Key="ErrorVariantColor">#8E1D17</Color>
-    <Color x:Key="SuccessColor">#2E7D32</Color>
-    <Color x:Key="WarningColor">#F57C00</Color>
+    <!-- v1.0.0.x (2026-12-02) UI 重塑 · Light
+         主题取向:ComfyUI 是「节点画布」的世界 —— 界面做成安静的工作台,
+         中性暖灰画布 + 纯白面板 + 单一青绿强调色(取自节点连线的信号色),
+         不用 Material You 的淡紫粉白(那是模板化 AI 界面的第一特征)。
+
+         关键决定:
+         - Background 用暖灰 #F2F1EE 而非纯白,让白色卡片(面板)浮起来;
+         - 强调色 Primary = #2F6F62(低饱和青绿),只用于「当前选中 / 主操作」,
+           不做大面积填充;
+         - OnSurfaceVariant #5C5852 是次要文字色 —— 之前项目里大量把
+           OutlineBrush(边框灰 #625B71)当文字色用,导致界面整体发灰发虚,
+           这里把 Outline 明确压到更浅(#D3CFC8),文字层级交给 OnSurfaceVariant。 -->
+
+    <Color x:Key="PrimaryColor">#2F6F62</Color>
+    <Color x:Key="PrimaryVariantColor">#245449</Color>
+    <Color x:Key="SecondaryColor">#6B6660</Color>
+    <Color x:Key="SurfaceColor">#FFFFFF</Color>
+    <Color x:Key="BackgroundColor">#F2F1EE</Color>
+    <Color x:Key="ErrorColor">#B23A32</Color>
+    <Color x:Key="ErrorVariantColor">#8E2B24</Color>
+    <Color x:Key="SuccessColor">#2F7D4F</Color>
+    <Color x:Key="WarningColor">#B4700A</Color>
     <Color x:Key="OnPrimaryColor">#FFFFFF</Color>
-    <Color x:Key="OnSurfaceColor">#1C1B1F</Color>
+    <Color x:Key="OnSurfaceColor">#1A1917</Color>
 
     <SolidColorBrush x:Key="PrimaryBrush" Color="{StaticResource PrimaryColor}" />
     <SolidColorBrush x:Key="PrimaryVariantBrush" Color="{StaticResource PrimaryVariantColor}" />
     <SolidColorBrush x:Key="SecondaryBrush" Color="{StaticResource SecondaryColor}" />
     <SolidColorBrush x:Key="SurfaceBrush" Color="{StaticResource SurfaceColor}" />
     <SolidColorBrush x:Key="BackgroundBrush" Color="{StaticResource BackgroundColor}" />
-    <!-- v1.0.0.x (2026-09-05):Sidebar 选中态资源 ——
-         之前用 OnSurface/Inverse 系列配错(字与底同色看不见)。
-         现在显式定义 Sidebar 选中态颜色,清晰命名,跟主背景反色。
-         Light 选中: SidebarSelectedBackgroundBrush = #000000 黑 + SidebarSelectedForegroundBrush = #FFFFFF 白
-         Dark  选中: SidebarSelectedBackgroundBrush = #FFFFFF 白 + SidebarSelectedForegroundBrush = #000000 黑 -->
-    <Color x:Key="SidebarSelectedBackgroundColor">#000000</Color>
-    <Color x:Key="SidebarSelectedForegroundColor">#FFFFFF</Color>
+
+    <!-- 侧栏选中态:强调色淡底 + 深强调色文字(不再用纯黑实心块) -->
+    <Color x:Key="SidebarSelectedBackgroundColor">#DCE8E4</Color>
+    <Color x:Key="SidebarSelectedForegroundColor">#1F4E45</Color>
     <SolidColorBrush x:Key="SidebarSelectedBackgroundBrush" Color="{StaticResource SidebarSelectedBackgroundColor}" />
     <SolidColorBrush x:Key="SidebarSelectedForegroundBrush" Color="{StaticResource SidebarSelectedForegroundColor}" />
-    <!-- v1.0.0.x (2026-09-05):Inverse 系列 ——
-         sidebar 选中态背景 + 文字反色用。InverseOnSurfaceBrush 跟 OnSurfaceBrush
-         反相(实际上 Light OnSurface=#1C1B1F 深黑 + InverseOnSurface 白 = 互反),
-         但更明确命名:选中态 = 主背景反色 + 文字反色。
-         Light: InverseOnSurfaceBrush=#1C1B1F(深黑) + InverseOnPrimaryBrush=#FFFFFF(白)
-         Dark:  InverseOnSurfaceBrush=#E6E1E5(浅白) + InverseOnPrimaryBrush=#1C1B1F(深黑) -->
-    <Color x:Key="InverseOnSurfaceColor">#1C1B1F</Color>
+    <SolidColorBrush x:Key="SidebarIndicatorBrush" Color="{StaticResource PrimaryColor}" />
+
+    <Color x:Key="InverseOnSurfaceColor">#1A1917</Color>
     <Color x:Key="InverseOnPrimaryColor">#FFFFFF</Color>
     <SolidColorBrush x:Key="InverseOnSurfaceBrush" Color="{StaticResource InverseOnSurfaceColor}" />
     <SolidColorBrush x:Key="InverseOnPrimaryBrush" Color="{StaticResource InverseOnPrimaryColor}" />
+
     <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{StaticResource BackgroundColor}" />
     <SolidColorBrush x:Key="ErrorBrush" Color="{StaticResource ErrorColor}" />
     <SolidColorBrush x:Key="ErrorVariantBrush" Color="{StaticResource ErrorVariantColor}" />
     <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource SuccessColor}" />
     <SolidColorBrush x:Key="WarningBrush" Color="{StaticResource WarningColor}" />
-    <Color x:Key="WarningContainerColor">#FFF3E0</Color>
-    <Color x:Key="OnWarningColor">#5D2F00</Color>
+
+    <Color x:Key="WarningContainerColor">#FBF0DC</Color>
+    <Color x:Key="OnWarningColor">#6B4300</Color>
     <SolidColorBrush x:Key="WarningContainerBrush" Color="{StaticResource WarningContainerColor}" />
     <SolidColorBrush x:Key="OnWarningBrush" Color="{StaticResource OnWarningColor}" />
+
     <SolidColorBrush x:Key="OnPrimaryBrush" Color="{StaticResource OnPrimaryColor}" />
-    <SolidColorBrush x:Key="SurfaceVariantBrush" Color="#E7E0EC" />
-    <SolidColorBrush x:Key="OnSurfaceVariantBrush" Color="#49454F" />
+    <SolidColorBrush x:Key="SurfaceVariantBrush" Color="#E9E7E3" />
+    <SolidColorBrush x:Key="OnSurfaceVariantBrush" Color="#5C5852" />
     <SolidColorBrush x:Key="OnSurfaceBrush" Color="{StaticResource OnSurfaceColor}" />
-    <SolidColorBrush x:Key="StatusBarBackgroundBrush" Color="#EEEAF3" />
+    <SolidColorBrush x:Key="StatusBarBackgroundBrush" Color="#EAE8E3" />
     <SolidColorBrush x:Key="StatusBarForegroundBrush" Color="{StaticResource OnSurfaceColor}" />
-    <SolidColorBrush x:Key="OutlineBrush" Color="{StaticResource SecondaryColor}" />
 
-    <!-- v1.0.0.x #590:Console 面板 terminal 配色 — Dark/Light 都用同一深色,
-         仿 cmd/PowerShell 终端风格(浅主题也固定深色底)。 -->
-    <SolidColorBrush x:Key="ConsoleBackgroundBrush" Color="#1E1E1E" />
-    <SolidColorBrush x:Key="ConsoleHeaderBrush" Color="#2D2D2D" />
-    <SolidColorBrush x:Key="ConsoleForegroundBrush" Color="#E6E1E5" />
-    <SolidColorBrush x:Key="ConsoleAccentBrush" Color="#569CD6" />
+    <!-- 边框色:只做描边,永远不要拿来当文字色(项目历史遗留误用已在本轮清理) -->
+    <SolidColorBrush x:Key="OutlineBrush" Color="#D3CFC8" />
+    <SolidColorBrush x:Key="OutlineStrongBrush" Color="#B8B3AA" />
 
-    <!-- v1.0.0.x (2026-09-19) T52 v2 修 Dark button fallback:
-         Theme.xaml MaterialButton / DangerButton 用 DynamicResource 查
-         ButtonBackgroundBrush 等 brush。palette 之前没定义这些 key →
-         WPF fallback 到 SystemColors.ControlBrush(浅灰),Dark 主题下反差刺眼。
-         按 Theme.xaml line 111-183 注释里 user 原话"灰色3D 按钮"具体 RGB
-         落到 palette 文件,Light/Dark 各加 1 组。-->
-    <SolidColorBrush x:Key="ButtonBackgroundBrush" Color="#FAFAFA" />
-    <SolidColorBrush x:Key="ButtonBackgroundHoverBrush" Color="#F0F0F0" />
-    <SolidColorBrush x:Key="ButtonBackgroundPressedBrush" Color="#E0E0E0" />
-    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#9E9E9E" />
-    <SolidColorBrush x:Key="ButtonForegroundBrush" Color="#1C1B1F" />
-    <SolidColorBrush x:Key="DangerButtonBackgroundBrush" Color="#FFE0E0" />
-    <SolidColorBrush x:Key="DangerButtonBackgroundHoverBrush" Color="#FFD0D0" />
-    <SolidColorBrush x:Key="DangerButtonBackgroundPressedBrush" Color="#FFCFCF" />
-    <SolidColorBrush x:Key="DangerButtonBorderBrush" Color="#B00020" />
-    <SolidColorBrush x:Key="DangerButtonForegroundBrush" Color="#FFFFFF" />
+    <!-- Console 面板:终端感,浅主题也固定深底 -->
+    <SolidColorBrush x:Key="ConsoleBackgroundBrush" Color="#1B1B1D" />
+    <SolidColorBrush x:Key="ConsoleHeaderBrush" Color="#26262A" />
+    <SolidColorBrush x:Key="ConsoleForegroundBrush" Color="#E6E4E0" />
+    <SolidColorBrush x:Key="ConsoleAccentBrush" Color="#7FCBB9" />
+
+    <!-- 扁平按钮:纯色面 + 1px 描边,不再做灰色 3D 渐变 -->
+    <SolidColorBrush x:Key="ButtonBackgroundBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="ButtonBackgroundHoverBrush" Color="#F4F3F0" />
+    <SolidColorBrush x:Key="ButtonBackgroundPressedBrush" Color="#E9E7E3" />
+    <SolidColorBrush x:Key="ButtonBorderBrush" Color="#D3CFC8" />
+    <SolidColorBrush x:Key="ButtonForegroundBrush" Color="#1A1917" />
+
+    <!-- 主操作按钮:强调色实底 -->
+    <SolidColorBrush x:Key="AccentButtonBackgroundBrush" Color="#2F6F62" />
+    <SolidColorBrush x:Key="AccentButtonBackgroundHoverBrush" Color="#28604F" />
+    <SolidColorBrush x:Key="AccentButtonBackgroundPressedBrush" Color="#1F4E45" />
+    <SolidColorBrush x:Key="AccentButtonForegroundBrush" Color="#FFFFFF" />
+
+    <SolidColorBrush x:Key="DangerButtonBackgroundBrush" Color="#FBEAE8" />
+    <SolidColorBrush x:Key="DangerButtonBackgroundHoverBrush" Color="#F7DCD9" />
+    <SolidColorBrush x:Key="DangerButtonBackgroundPressedBrush" Color="#F2CFCB" />
+    <SolidColorBrush x:Key="DangerButtonBorderBrush" Color="#B23A32" />
+    <SolidColorBrush x:Key="DangerButtonForegroundBrush" Color="#8E2B24" />
 </ResourceDictionary>

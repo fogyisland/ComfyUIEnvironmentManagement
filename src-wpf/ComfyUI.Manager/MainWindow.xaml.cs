@@ -33,9 +33,18 @@ public partial class MainWindow : Window
     {
         if (DataContext is MainViewModel vm)
         {
-            // RelayCommand.Execute 是 sync Action — ShowDashboard 内部 fire-and-forget
-            // _ = _dashboardViewModel.RefreshAsync(); 走后台,UI 立即可用。
-            vm.ShowDashboardCommand.Execute(null);
+            // v1.0.0.x (2026-12-02) 修复:以前无条件 ShowDashboardCommand,把
+            // ApplyStartupPreferences 里恢复的上次页面又覆盖回 Dashboard。
+            // 现在:有 last_view_name 就恢复它,没有才回 Dashboard。
+            var restored = _startupPrefs?.LastViewName;
+            if (string.IsNullOrWhiteSpace(restored))
+            {
+                vm.ShowDashboardCommand.Execute(null);
+            }
+            else
+            {
+                RestoreLastView(restored);
+            }
 
             // v0.6.9 T7:Ctrl+K 绑 OpenSpotlightCommand — 等 DataContext 就绪再注入,
             // XAML KeyBinding 引用不到 ctor 时尚未存在的 MainViewModel。
@@ -108,6 +117,34 @@ public partial class MainWindow : Window
     public void ApplyStartupPreferences(UiPreferences prefs)
     {
         _startupPrefs = prefs;
+        // v1.0.0.x (2026-12-02):恢复上次页面放在 OnLoaded —— 那里 DataContext 必然已就绪。
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-02):按 UiPreferences.LastViewName 恢复上次页面。
+    /// 只接受 <see cref="MainViewModel.ResolveCurrentViewName"/> 产出的稳定名字;
+    /// 未知/空值静默忽略(保持默认 Dashboard),避免老配置文件导致启动异常。
+    /// </summary>
+    private void RestoreLastView(string? viewName)
+    {
+        if (string.IsNullOrWhiteSpace(viewName)) return;
+        if (DataContext is not MainViewModel vm) return;
+        // 走公开 Command 而不是直接写 CurrentSection(setter 私有),
+        // 这样也复用各页的懒构造 / 首次加载逻辑。
+        switch (viewName)
+        {
+            case "Dashboard": vm.ShowDashboardCommand.Execute(null); break;
+            case "Environments": vm.ShowEnvironmentsCommand.Execute(null); break;
+            case "Nodelist": vm.ShowNodelistViewCommand.Execute(null); break;
+            case "Workflows": vm.ShowWorkflowsCommand.Execute(null); break;
+            case "Templates": vm.ShowTemplateManagementCommand.Execute(null); break;
+            case "Models": vm.ShowModelsCommand.Execute(null); break;
+            case "Downloads": vm.ShowDownloadsCommand.Execute(null); break;
+            case "LocalNodes": vm.ShowLocalNodesCommand.Execute(null); break;
+            case "BulkUpdate": vm.OpenBulkUpdateCommand.Execute(null); break;
+            case "Settings": vm.ShowSettingsCommand.Execute(null); break;
+            case "SystemStatus": vm.ShowSystemStatusCommand.Execute(null); break;
+        }
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)

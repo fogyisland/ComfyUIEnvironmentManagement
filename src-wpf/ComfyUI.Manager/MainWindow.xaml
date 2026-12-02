@@ -92,85 +92,111 @@
         <!-- 侧边栏 -->
         <Border Grid.Row="1" Grid.Column="0"
                 Background="{DynamicResource SurfaceBrush}"
-                Padding="12">
-            <StackPanel>
-                <!-- v0.6.12+:删侧栏 header (24×24 icon + "ComfyUI 多环境管理系统" 标题)。
-                     assets/comfyuiLogo.png 是 ComfyUI 官方 logo,简洁版,看着比
-                     清除;TextBlock 标题跟 Window.Title + 顶部状态栏重复。Logo 仅保留
-                     Window.Icon(任务栏 EXE icon)。 -->
-                <!-- v0.6.9 T7:替换 T3 加的 SearchBoxPlaceholder 为可用的 SpotlightSearchBox。
-                     DataContext 绑 MainViewModel.Spotlight(懒构造 VM)。Ctrl+K 由 MainWindow.OnLoaded
-                     在 Loaded 后注入 KeyBinding,直接触发 MainViewModel.OpenSpotlightCommand。 -->
-                <controls:SpotlightSearchBox
+                BorderBrush="{DynamicResource OutlineBrush}"
+                BorderThickness="0,0,1,0"
+                Padding="12,14,12,12">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- v1.0.0.x (2026-12-02) UI 重塑:补回品牌区。
+                     之前删掉 logo/标题后,侧栏顶部只剩一个搜索框,像没收尾的草稿;
+                     现在用小 logo + 产品名 + 版本号,和右侧内容区形成明确的「壳」。 -->
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="4,0,0,12">
+                    <Border Width="28" Height="28" CornerRadius="{StaticResource RadiusSmall}"
+                            Background="{DynamicResource PrimaryBrush}" VerticalAlignment="Center">
+                        <TextBlock Text="C" Foreground="{DynamicResource OnPrimaryBrush}"
+                                   FontSize="15" FontWeight="Bold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Margin="9,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="ComfyUI Manager" FontSize="13" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding StatusBar.Version}" FontSize="10"
+                                   Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- v1.0.0.x (2026-12-02):搜索框占满侧栏宽度(之前固定 300 被裁成细线)。 -->
+                <controls:SpotlightSearchBox Grid.Row="1"
                     DataContext="{Binding Spotlight}"
-                    Margin="0,0,0,12" />
-                <RadioButton x:Name="DashboardButton" Content="📊 应用总览" GroupName="SidebarNav"
-                             Command="{Binding ShowDashboardCommand}"
-                             IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Dashboard, Mode=OneWay}"
-                             Style="{StaticResource SidebarRadioButtonStyle}" />
-                <RadioButton x:Name="EnvironmentsButton" Content="🧪 环境管理" GroupName="SidebarNav"
-                             Command="{Binding ShowEnvironmentsCommand}"
-                             IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Environments, Mode=OneWay}"
-                             Style="{StaticResource SidebarRadioButtonStyle}" />
-                <!-- v1.0.0.x (2026-09-15) feat/nodelist-market-redesign (T43):sidebar 「节点市场」
-                     从 CatalogView(走 raw.githubusercontent.com + GitHub 60/h 限流)切换到
-                     NodelistView(走 NodelistIngestor pipeline + Cloud Cache API
-                     github.pudafo.com/api/v1/repos/{owner}/{repo} with X-API-Key)。
-                     ShowNodelistViewCommand 已就绪,绑定到 NodelistViewModel(NodelistView)。 -->
-                <RadioButton x:Name="NodelistButton" Content="🧩 节点市场" GroupName="SidebarNav"
-                             Command="{Binding ShowNodelistViewCommand}"
-                             IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Nodelist, Mode=OneWay}"
-                             Style="{StaticResource SidebarRadioButtonStyle}" />
-                <!-- v0.6.19 T10:工作流市场 — 聚合 3 个 IWorkflowSource (Community/CivitAI/OpenArt) + batch download + env-start 后自动 symlink workflows 到 env。
-                     v1.0.0:IsEnabled 由 sidebar.inf 控制(Workflows=0 灰显);命令实现已存在,无需占位 ToolTip。 -->
-                <RadioButton x:Name="WorkflowsButton" Content="📚 工作流库" GroupName="SidebarNav"
-                             Command="{Binding ShowWorkflowsCommand}"
-                             IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Workflows, Mode=OneWay}"
-                             Style="{StaticResource SidebarRadioButtonStyle}" />
-                <!-- v1.0.0 T8 (G11):模板管理页 — sidebar 9th entry. 显示 Settings.Templates
-                     列表,内置 ComfyUI 编辑只读 + 自定义模板可增删改 + 源码更新(T11)。
-                     真实启用页面,不含 IsEnabled=False 或占位 ToolTip。 -->
-                <RadioButton x:Name="TemplatesButton" Content="📦 模板管理" GroupName="SidebarNav"
-                             Command="{Binding ShowTemplateManagementCommand}"
-                             IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Templates, Mode=OneWay}"
-                             Style="{StaticResource SidebarRadioButtonStyle}" />
-                <!-- v0.6.20 T9:模型市场 — 紧邻工作流市场(同类"市场"分区,UI 连排便于切换)。
-                     聚合 IModelSource (CivitAI full + HF placeholder) + batch download +
-                     env-start 后自动 symlink 已下载 models 到 env。
-                     v1.0.0:IsEnabled 由 sidebar.inf 控制(Models=0 灰显);命令实现已存在。 -->
-                <RadioButton x:Name="ModelsButton" Content="🏷️ 模型市场" GroupName="SidebarNav"
-                             Command="{Binding ShowModelsCommand}"
-                             IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Models, Mode=OneWay}"
-                             Style="{StaticResource SidebarRadioButtonStyle}" />
-                <!-- v1.0.0 T52:模型下载 — clipboard JSON import。位置紧邻 ModelsButton
-                     (同类"下载/市场"分区,UI 上连排便于切换)。复用 T51
-                     MainViewModel.ShowDownloadToModelsDialogAsync 弹 dialog。
-                     v1.0.0:IsEnabled 由 sidebar.inf 控制(Downloads=0 灰显);命令实现已存在。 -->
-                <RadioButton x:Name="DownloadsButton" Content="📥 模型下载" GroupName="SidebarNav"
-                             Command="{Binding ShowDownloadsCommand}"
-                             IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Downloads, Mode=OneWay}"
-                             Style="{StaticResource SidebarRadioButtonStyle}" />
-                <RadioButton x:Name="LocalNodesButton" Content="🗂️ 本地节点" GroupName="SidebarNav"
-                             Command="{Binding ShowLocalNodesCommand}"
-                             IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=LocalNodes, Mode=OneWay}"
-                             Style="{StaticResource SidebarRadioButtonStyle}" />
-                <RadioButton x:Name="BulkUpdateButton" Content="🔄 批量更新" GroupName="SidebarNav"
-                             Command="{Binding OpenBulkUpdateCommand}"
-                             IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=BulkUpdate, Mode=OneWay}"
-                             Style="{StaticResource SidebarRadioButtonStyle}" />
-                <RadioButton x:Name="SettingsButton" Content="⚙️ 应用设置" GroupName="SidebarNav"
-                             Command="{Binding ShowSettingsCommand}"
-                             IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Settings, Mode=OneWay}"
-                             Style="{StaticResource SidebarRadioButtonStyle}" />
-                <RadioButton x:Name="SystemStatusButton" Content="📈 系统状态" GroupName="SidebarNav"
-                             Command="{Binding ShowSystemStatusCommand}"
-                             IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=SystemStatus, Mode=OneWay}"
-                             Style="{StaticResource SidebarRadioButtonStyle}" />
-                <controls:GearIconButton Command="{Binding ShowSettingsCommand}"
-                                         ToolTip="{x:Static models:MainWindowLocalizable.GearButtonTooltip}"
-                                         Margin="0,16,0,0"
-                                         HorizontalAlignment="Right" />
-            </StackPanel>
+                    Margin="0,0,0,14" />
+
+                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <TextBlock Text="工作区" FontSize="10" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                   Margin="12,0,0,4" Opacity="0.8" />
+                        <RadioButton x:Name="DashboardButton" Content="应用总览" GroupName="SidebarNav"
+                                     Command="{Binding ShowDashboardCommand}"
+                                     IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Dashboard, Mode=OneWay}"
+                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+                        <RadioButton x:Name="EnvironmentsButton" Content="环境管理" GroupName="SidebarNav"
+                                     Command="{Binding ShowEnvironmentsCommand}"
+                                     IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Environments, Mode=OneWay}"
+                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+                        <RadioButton x:Name="NodelistButton" Content="节点市场" GroupName="SidebarNav"
+                                     Command="{Binding ShowNodelistViewCommand}"
+                                     IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Nodelist, Mode=OneWay}"
+                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+                        <RadioButton x:Name="WorkflowsButton" Content="工作流库" GroupName="SidebarNav"
+                                     Command="{Binding ShowWorkflowsCommand}"
+                                     IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Workflows, Mode=OneWay}"
+                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+                        <RadioButton x:Name="ModelsButton" Content="模型市场" GroupName="SidebarNav"
+                                     Command="{Binding ShowModelsCommand}"
+                                     IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Models, Mode=OneWay}"
+                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+
+                        <TextBlock Text="资源" FontSize="10" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                   Margin="12,14,0,4" Opacity="0.8" />
+                        <RadioButton x:Name="TemplatesButton" Content="模板管理" GroupName="SidebarNav"
+                                     Command="{Binding ShowTemplateManagementCommand}"
+                                     IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Templates, Mode=OneWay}"
+                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+                        <RadioButton x:Name="DownloadsButton" Content="模型下载" GroupName="SidebarNav"
+                                     Command="{Binding ShowDownloadsCommand}"
+                                     IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Downloads, Mode=OneWay}"
+                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+                        <RadioButton x:Name="LocalNodesButton" Content="本地节点" GroupName="SidebarNav"
+                                     Command="{Binding ShowLocalNodesCommand}"
+                                     IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=LocalNodes, Mode=OneWay}"
+                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+                        <RadioButton x:Name="BulkUpdateButton" Content="批量更新" GroupName="SidebarNav"
+                                     Command="{Binding OpenBulkUpdateCommand}"
+                                     IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=BulkUpdate, Mode=OneWay}"
+                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+
+                        <TextBlock Text="系统" FontSize="10" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                   Margin="12,14,0,4" Opacity="0.8" />
+                        <RadioButton x:Name="SettingsButton" Content="应用设置" GroupName="SidebarNav"
+                                     Command="{Binding ShowSettingsCommand}"
+                                     IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Settings, Mode=OneWay}"
+                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+                        <RadioButton x:Name="SystemStatusButton" Content="系统状态" GroupName="SidebarNav"
+                                     Command="{Binding ShowSystemStatusCommand}"
+                                     IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=SystemStatus, Mode=OneWay}"
+                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- v1.0.0.x (2026-12-02):删掉侧栏底部重复的齿轮按钮 ——
+                     顶部工具条已有「应用设置」入口,侧栏也有「应用设置」条目,
+                     第三个齿轮纯属冗余,且那个悬浮的 › 箭头容易误认成折叠按钮。 -->
+                <Border Grid.Row="3" Margin="4,10,4,0" Padding="8,6"
+                        CornerRadius="{StaticResource RadiusMedium}"
+                        Background="{DynamicResource SurfaceVariantBrush}">
+                    <TextBlock Text="Ctrl+K 快速搜索" FontSize="10"
+                               Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                               HorizontalAlignment="Center" />
+                </Border>
+            </Grid>
         </Border>
 
         <!-- 内容区(v0.6.9 T8:加 ViewFadeTransitionBehavior,CurrentView 切换时 200ms fade) -->

@@ -1,4 +1,4 @@
-<UserControl x:Class="ComfyUI.Manager.Views.SettingsView"
+﻿<UserControl x:Class="ComfyUI.Manager.Views.SettingsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:ComfyUI.Manager.Views"
@@ -39,11 +39,20 @@
             </DockPanel>
         </Border>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="16" MaxWidth="640" HorizontalAlignment="Left">
+        <!-- v1.0.0.x (2026-12-02) UI 重塑:设置页改为居中容器 + 分区卡片。
+             之前 MaxWidth=640 + HorizontalAlignment=Left → 表单挤在左侧窄列,
+             右侧 2/3 全空,在大窗口下非常失衡。现在:
+             容器居中、最大 980,每个分区是一张 Surface 卡片,字段仍单列但拉宽。 -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="28,20,28,32" MaxWidth="980" HorizontalAlignment="Stretch">
 
             <!-- ============ 基础 ============ -->
-            <TextBlock x:Name="SectionGeneral" Text="基础" FontSize="16" FontWeight="Bold" Margin="0,0,0,8" />
+            <Border Margin="0,0,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock x:Name="SectionGeneral" Text="基础" FontSize="14" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
                 <TextBlock Text="语言" VerticalAlignment="Center"/>
                 <TextBlock Text="⚠" FontSize="11" Margin="6,0,0,0"
@@ -53,7 +62,7 @@
                            Visibility="{Binding Dirty[Language], Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
             <ComboBox ItemsSource="{Binding Languages}" SelectedItem="{Binding Language}"
-                      Width="240" HorizontalAlignment="Left" />
+                      Width="360" HorizontalAlignment="Left" />
             <!-- v0.6.9.3 T5:删 "主题模式" ComboBox — ThemeToggleButton 是唯一入口。
                  ThemeMode property 仍保留(SettingsViewModel ctor 启动时调 ThemeService.Apply 持久化恢复)。 -->
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
@@ -65,7 +74,7 @@
                            Visibility="{Binding Dirty[CacheTtlMinutes], Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
             <TextBox Text="{Binding CacheTtlMinutes, UpdateSourceTrigger=PropertyChanged}"
-                     Style="{StaticResource MaterialTextBox}" Width="240"
+                     Style="{StaticResource MaterialTextBox}" Width="360"
                      HorizontalAlignment="Left" />
 
             <!-- v0.6.7.1: ComfyUI 启动就绪超时 -->
@@ -78,10 +87,10 @@
                            Visibility="{Binding Dirty[ComfyUiStartupTimeoutSeconds], Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
             <TextBox Text="{Binding ComfyUiStartupTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}"
-                     Style="{StaticResource MaterialTextBox}" Width="240"
+                     Style="{StaticResource MaterialTextBox}" Width="360"
                      HorizontalAlignment="Left" />
             <TextBlock Text="默认 600 秒(10 分钟)。ComfyUI 首次启动编译 kernel / 加载大模型可能需要几分钟。"
-                       FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
 
             <!-- v0.6.7.2: ComfyUI UI locale —— 启动前写到 <comfyui>/user/default/comfy.settings.json -->
@@ -95,9 +104,9 @@
             </StackPanel>
             <ComboBox ItemsSource="{Binding ComfyUiLocales}"
                       SelectedItem="{Binding ComfyUiLocale}"
-                      Width="240" HorizontalAlignment="Left" />
+                      Width="360" HorizontalAlignment="Left" />
             <TextBlock Text="留空 = 不修改 ComfyUI 配置;其他值(zh/en/ja/ko/ru/fr/es)启动 env 时写入 ComfyUI 的 user/default/comfy.settings.json 的 Comfy.Locale 字段。"
-                       FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
                 <TextBlock Text="外部冲突 API URL" VerticalAlignment="Center"/>
@@ -108,7 +117,7 @@
                            Visibility="{Binding Dirty[CompatApiBaseUrl], Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
             <TextBox Text="{Binding CompatApiBaseUrl, UpdateSourceTrigger=PropertyChanged}"
-                     Style="{StaticResource MaterialTextBox}" Width="480"
+                     Style="{StaticResource MaterialTextBox}" Width="360"
                      HorizontalAlignment="Left" />
 
             <!-- v0.6.10: 全局默认 Models 目录(放共享 Models 目录之上,作为更常用的入口) -->
@@ -128,7 +137,7 @@
                          Style="{StaticResource MaterialTextBox}" />
             </DockPanel>
             <TextBlock Text="新建 env 时 junction &lt;env&gt;/ComfyUI/models 到此路径;留空则 env 自己保留本地 models。"
-                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
 
             <!-- v0.6.12: 日志根目录(Logs/ 子目录的父目录)。空 = 默认 <安装目录>。
@@ -149,7 +158,7 @@
                          Style="{StaticResource MaterialTextBox}" />
             </DockPanel>
             <TextBlock Text="日志文件夹位置(Logs/ 子目录会创建在此目录下);默认 seed 当前项目根下的 logs/ 绝对路径。"
-                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
 
 <!-- v0.6.11 T3: 开关 gate — 关闭 = 不拉节点版本号(默认,向后兼容);
@@ -187,7 +196,11 @@
                  这是用户唯一能看到 MCP 的地方:开关 / 端口 / token / 服务地址。
                  ⚠️ 端口与开关是「立即生效 + 立即落盘」的(不挂 Dirty 的 ⚠ 标记,
                     因为它们不等用户点「保存」就生效)。 -->
-            <TextBlock Text="MCP" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock Text="MCP" FontSize="14" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
             <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                 <CheckBox Content="启用 MCP 服务(让 AI 客户端通过 MCP 协议访问本工具)"
                           IsChecked="{Binding McpEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -199,7 +212,7 @@
                      server」的参数 ⇒ 每个按键都提交会连着重启好几次(20001 会先经过 2/20/200/2000)。
                      失焦时提交一次,非法值会被 VM 拒绝并把输入框弹回旧值。 -->
                 <TextBox Text="{Binding McpPort, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                         Style="{StaticResource MaterialTextBox}" Width="120"
+                         Style="{StaticResource MaterialTextBox}" Width="160"
                          HorizontalAlignment="Left" />
                 <TextBlock Text="(1024-65535;失焦后生效,修改会重建 server)"
                            FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"
@@ -233,7 +246,7 @@
                      TextWrapping="NoWrap"
                      FontFamily="Consolas"
                      FontSize="11"
-                     Width="480"
+                     Width="360"
                      Height="170"
                      Padding="8,6"
                      HorizontalAlignment="Left"
@@ -246,11 +259,11 @@
                      BorderThickness="1" />
             <TextBlock Text="端口与地址取当前设置;界面上的令牌是掩码,「复制配置 JSON」复制的是含真实令牌的版本。"
                        FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"
-                       Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
             <TextBlock Text="{Binding McpStatusText}"
                        FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"
-                       Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
 
             <!-- ============ v1.0.0.x (2026-09-18) T52 v2:下载 section ============ -->
@@ -505,13 +518,13 @@
                          Style="{StaticResource MaterialTextBox}" />
             </DockPanel>
             <TextBlock Text="默认 seed 当前项目根下的 ENVTemplate/ 绝对路径;留空会退化到 bin/ 目录(dbg dev build)不建议。"
-                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
 
             <!-- ============ v0.6.11++ Pip 镜像 ============ -->
             <TextBlock x:Name="SectionPipMirror" Text="Pip 镜像" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
             <TextBlock Text="选择 pip 镜像源(影响 ComfyUI / ComfyUI Manager 依赖安装,BED 仍走 pytorch.org)"
-                       FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="480"
+                       FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
                 <TextBlock Text="镜像源" VerticalAlignment="Center"/>
@@ -523,7 +536,7 @@
             </StackPanel>
             <ComboBox ItemsSource="{Binding PipMirrorKinds}"
                       SelectedItem="{Binding PipMirror, Mode=TwoWay}"
-                      Width="240" HorizontalAlignment="Left" />
+                      Width="360" HorizontalAlignment="Left" />
             <Grid Margin="0,8,0,0"
                   Visibility="{Binding IsCustomPipMirrorSelected,
                                 Converter={StaticResource BoolToVisibility}}">
@@ -548,7 +561,7 @@
             <!-- ============ v0.6.11++ 常规节点 ============ -->
             <TextBlock x:Name="SectionCommonNodes" Text="常规节点" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
             <TextBlock Text="env-create 或装依赖末尾自动克隆以下节点(已装自动跳过)。Built-in 不可删,可取消勾选;User-added 可删可改 Id。"
-                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
             <ItemsControl ItemsSource="{Binding CommonNodes}" Margin="0,8,0,0">
                 <ItemsControl.ItemTemplate>
@@ -726,7 +739,7 @@
                            Visibility="{Binding Dirty[LocalNodesDirectory], Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
             <TextBlock Text="该目录下每个子目录 = 一个节点包(env 行按钮会把所有子包 copy 到 env/custom_nodes/ 并装 requirements.txt)。"
-                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,4" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,4" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
             <DockPanel Margin="0,2,0,0">
                 <Button DockPanel.Dock="Right" Content="浏览..."
@@ -755,7 +768,7 @@
             <!-- ============ v0.6.19:工作流市场 ============ -->
             <TextBlock x:Name="SectionWorkflows" Text="工作流市场" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
             <TextBlock Text="共享 workflows 目录(留空 = 默认 workflows/),以及 3 个工作流来源的开关。"
-                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
 
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
@@ -783,7 +796,7 @@
                            Visibility="{Binding Dirty[WorkflowsDirectory], Converter={StaticResource BoolToVisibility}}"/>
             </StackPanel>
             <TextBlock Text="工作流市场页面使用的共享 workflows 目录;默认 seed 当前项目根下的 Workflow/ 绝对路径。"
-                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
 
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
@@ -822,7 +835,7 @@
             <!-- ============ v0.6.21 + v0.6.22+:模型市场(扩展) ============ -->
             <TextBlock x:Name="SectionModels" Text="模型市场" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
             <TextBlock Text="下载到「全局默认 Models 目录」(见「环境/工具」段,可改路径)。下载完成后通过 env-start junction 链接到 env 的对应子目录(checkpoint/lora/vae/...)。"
-                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="480"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
 
             <!-- CivitAI enabled + mirror sub-block -->
@@ -1083,7 +1096,11 @@
                     HorizontalAlignment="Left" Style="{StaticResource MaterialButton}" />
 
             <!-- ============ Python 解释器(v0.6.5.6) ============ -->
-            <TextBlock x:Name="SectionPythonInterpreters" Text="Python 解释器" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock x:Name="SectionPythonInterpreters" Text="Python 解释器" FontSize="14" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
             <TextBlock Text="可定义多个,选一个作为新建环境 auto-fill 的默认解释器"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8" />
             <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
@@ -1154,7 +1171,11 @@
 
             <!-- ============ Python 版本下载(v1.0.0.x 2026-11-29) ============ -->
             <!-- 独立区块:+ 添加版本 → 选 3.11/3.12/3.13 → 右侧「下载」 → 装到 PythonEnv/<版本>/ -->
-            <TextBlock Text="Python 版本下载" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock Text="Python 版本下载" FontSize="14" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
             <TextBlock Text="下载完整 Python 到 PythonEnv/&lt;版本&gt;/ 目录,创建环境时可用该版本建 venv(仅用于 bootstrap,不预装包)"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11" Margin="0,0,0,8"
                        TextWrapping="Wrap" />
@@ -1187,7 +1208,11 @@
                        FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
 
             <!-- ============ 环境 / 工具 ============ -->
-            <TextBlock x:Name="SectionEnvTools" Text="环境 / 工具" FontSize="16" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock x:Name="SectionEnvTools" Text="环境 / 工具" FontSize="14" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
 
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
                 <TextBlock Text="git.exe 路径" VerticalAlignment="Center"/>
@@ -1238,7 +1263,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="8" />
-                    <ColumnDefinition Width="120" />
+                    <ColumnDefinition Width="160" />
                 </Grid.ColumnDefinitions>
                 <Grid Grid.Column="0">
                     <TextBox Text="{Binding HttpProxyUrl, UpdateSourceTrigger=PropertyChanged}"

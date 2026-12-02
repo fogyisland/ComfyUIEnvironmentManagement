@@ -46,8 +46,8 @@ public class ModelBadgeConverterTests
         var expected = new[]
         {
             Color.FromRgb(0xBA, 0x1A, 0x1A),  // fallback
-            Color.FromRgb(0xB3, 0x26, 0x1E),  // Palette.Light ErrorColor
-            Color.FromRgb(0xCF, 0x66, 0x79),  // Palette.Dark  ErrorColor
+            Color.FromRgb(0xB2, 0x3A, 0x32),  // Palette.Light ErrorColor (2026-12-03 UI 重塑)
+            Color.FromRgb(0xE0, 0x78, 0x6F),  // Palette.Dark  ErrorColor (2026-12-03 UI 重塑)
         };
         Assert.Contains(brush.Color, expected);
     }

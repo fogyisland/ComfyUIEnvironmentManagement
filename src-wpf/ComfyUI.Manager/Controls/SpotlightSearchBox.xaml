@@ -6,42 +6,60 @@
              d:DataContext="{d:DesignInstance Type=vm:SpotlightSearchViewModel}"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d"
-             Width="300" Background="{DynamicResource SurfaceBrush}">
+             mc:Ignorable="d">
+    <!-- v1.0.0.x (2026-12-02) UI 重塑:
+         之前 Width=300 + Background=SurfaceBrush 塞进 220 宽的侧栏 → 被裁成一条细线,
+         看起来像坏掉的控件。现在去掉固定宽度、改 Stretch,内层用 SurfaceVariant 底 +
+         几何放大镜 Path(不用 emoji),高度 32,和侧栏条目节奏一致。 -->
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Compact search box (always visible) -->
-        <Border Grid.Row="0" CornerRadius="4" Padding="8,4" Margin="8,8,8,4"
-                Background="{DynamicResource BackgroundBrush}"
+        <Border Grid.Row="0" Height="32" CornerRadius="{StaticResource RadiusMedium}"
+                Background="{DynamicResource SurfaceVariantBrush}"
                 BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1">
-            <DockPanel>
-                <TextBlock Text="🔍" VerticalAlignment="Center" Margin="0,0,4,0" Foreground="Gray" />
-                <TextBox x:Name="QueryBox" BorderThickness="0" Background="Transparent"
-                         Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
-                         KeyDown="OnKeyDown" />
-            </DockPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Viewbox Grid.Column="0" Width="13" Height="13" Margin="9,0,6,0" VerticalAlignment="Center">
+                    <Path Fill="{DynamicResource OnSurfaceVariantBrush}"
+                          Data="M10,2 A8,8 0 1 0 10,18 A8,8 0 1 0 10,2 Z M16,16 L22,22"
+                          Stroke="{DynamicResource OnSurfaceVariantBrush}" StrokeThickness="2" />
+                </Viewbox>
+                <Grid Grid.Column="1">
+                    <TextBox x:Name="QueryBox" BorderThickness="0" Background="Transparent"
+                             VerticalContentAlignment="Center" FontSize="12"
+                             Padding="0,0,8,0"
+                             Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
+                             KeyDown="OnKeyDown" />
+                    <TextBlock Text="搜索…" IsHitTestVisible="False"
+                               VerticalAlignment="Center" FontSize="12"
+                               Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                               Opacity="0.85"
+                               Visibility="{Binding IsSearchEmpty, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}" />
+                </Grid>
+            </Grid>
         </Border>
 
-        <!-- Popup -->
         <Popup x:Name="ResultsPopup" PlacementTarget="{Binding ElementName=QueryBox}"
                Placement="Bottom" StaysOpen="False" Width="600" Height="400"
                IsOpen="{Binding IsOpen, Mode=OneWay}">
-            <Border Background="{DynamicResource BackgroundBrush}"
+            <Border Background="{DynamicResource SurfaceBrush}"
                     BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1"
-                    CornerRadius="4" Padding="8">
+                    CornerRadius="{StaticResource RadiusLarge}" Padding="8">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.16" />
+                </Border.Effect>
                 <Grid>
-                    <!-- "Loading..." -->
-                    <TextBlock Text="加载中..." Foreground="Gray"
+                    <TextBlock Text="正在建立索引…" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                Visibility="{Binding IsBuilding, Converter={StaticResource BoolToVisibility}}" />
-                    <!-- "Unavailable" -->
-                    <TextBlock Text="⚠ 搜索不可用" Foreground="#FF6B6B"
+                    <TextBlock Text="⚠ 搜索不可用" Foreground="{DynamicResource ErrorBrush}"
                                Visibility="{Binding IsUnavailable, Converter={StaticResource BoolToVisibility}}" />
 
-                    <!-- Result ListBox -->
                     <ListBox x:Name="ResultsListBox"
                              ItemsSource="{Binding Results}"
                              SelectedIndex="{Binding SelectedIndex, Mode=OneWay}"
@@ -51,9 +69,9 @@
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel Orientation="Horizontal" Margin="4">
-                                    <TextBlock Text="{Binding Entry.DisplayName}" FontWeight="Bold" MinWidth="200" />
+                                    <TextBlock Text="{Binding Entry.DisplayName}" FontWeight="SemiBold" MinWidth="200" />
                                     <TextBlock Text="{Binding Entry.Kind}" Foreground="{DynamicResource PrimaryBrush}" Margin="8,0,0,0" />
-                                    <TextBlock Text="{Binding Score}" Foreground="Gray" Margin="8,0,0,0" />
+                                    <TextBlock Text="{Binding Score}" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="8,0,0,0" />
                                 </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>

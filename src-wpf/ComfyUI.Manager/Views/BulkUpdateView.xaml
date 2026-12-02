@@ -1,4 +1,4 @@
-<UserControl x:Class="ComfyUI.Manager.Views.BulkUpdateView"
+﻿<UserControl x:Class="ComfyUI.Manager.Views.BulkUpdateView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
@@ -90,10 +90,10 @@
                     <TextBlock VerticalAlignment="Center">
                         <Run Text="{Binding DisplayName, Mode=OneWay}" FontSize="13"
                              Foreground="{DynamicResource OnSurfaceBrush}" />
-                        <Run Text=" (" FontSize="11" Foreground="{DynamicResource OutlineBrush}" />
+                        <Run Text=" (" FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                         <Run Text="{Binding InstalledEnvId, Mode=OneWay}" FontSize="11"
-                             Foreground="{DynamicResource OutlineBrush}" />
-                        <Run Text=")" FontSize="11" Foreground="{DynamicResource OutlineBrush}" />
+                             Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                        <Run Text=")" FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                     </TextBlock>
                 </CheckBox>
             </Border>
@@ -110,9 +110,9 @@
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" VerticalAlignment="Center">
                 <TextBlock Text="批量更新"
-                           FontSize="20" FontWeight="Bold"
+                           FontSize="{DynamicResource FontSizePageTitle}" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnSurfaceBrush}" />
-                <TextBlock FontSize="11" Foreground="{DynamicResource OutlineBrush}"
+                <TextBlock FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                            Margin="0,2,0,0">
                     <Run Text="环境:" />
                     <Run Text="{Binding EnvRows.Count, Mode=OneWay}" />
@@ -213,13 +213,20 @@
                                  BulkUpdate 只显示 ComfyUI 模板 env(其他 5 个 non-ComfyUI
                                  模板不显示 — 它们用 env-create 单独走各模板自带的安装流程)。
                                  空态文案指引用户去建 ComfyUI env。 -->
+                            <!-- v1.0.0.x (2026-12-02):空态文案加 TextWrapping ——
+                                 之前被三列等宽布局裁掉右半边("支持 ComfyUI 模板环境,请去「环…")。 -->
                             <TextBlock Text="还没有任何 ComfyUI 环境" FontSize="13"
                                        HorizontalAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       TextAlignment="Center"
                                        Foreground="{DynamicResource OnSurfaceBrush}" />
-                            <TextBlock Text="批量更新只支持 ComfyUI 模板环境,请去「环境」页新建"
-                                       FontSize="11" Margin="0,4,0,0"
+                            <TextBlock Text="批量更新只支持 ComfyUI 模板环境，请在「环境管理」页新建"
+                                       FontSize="11" Margin="0,6,0,0"
                                        HorizontalAlignment="Center"
-                                       Foreground="{DynamicResource OutlineBrush}" />
+                                       TextWrapping="Wrap"
+                                       TextAlignment="Center"
+                                       MaxWidth="260"
+                                       Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                         </StackPanel>
                     </Border>
 
@@ -246,7 +253,7 @@
                             <TextBlock Text="勾选左侧环境,这里自动列出"
                                        FontSize="11" Margin="0,4,0,0"
                                        HorizontalAlignment="Center"
-                                       Foreground="{DynamicResource OutlineBrush}" />
+                                       Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                         </StackPanel>
                     </Border>
 

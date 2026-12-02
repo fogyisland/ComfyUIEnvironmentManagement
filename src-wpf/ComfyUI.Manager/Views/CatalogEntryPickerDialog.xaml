@@ -1,4 +1,4 @@
-<Window x:Class="ComfyUI.Manager.Views.CatalogEntryPickerDialog"
+﻿<Window x:Class="ComfyUI.Manager.Views.CatalogEntryPickerDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:ComfyUI.Manager.Views"
@@ -285,7 +285,7 @@
                                      v0.6.15.9.2:单行 + ellipsis + tooltip 看完整,MaxWidth 160 → 110 -->
                                 <TextBlock Text="{Binding InstallProgress}"
                                            FontSize="11"
-                                           Foreground="{DynamicResource OutlineBrush}"
+                                           Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                            VerticalAlignment="Center" Margin="0,4,0,0"
                                            TextTrimming="CharacterEllipsis"
                                            MaxWidth="110"
@@ -319,7 +319,7 @@
                                  v0.6.15.9.2:行间距 6 → 4 -->
                             <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Margin="0,4,0,0">
                                 <TextBlock Text="{Binding Entry.Author}" FontSize="12"
-                                           Foreground="{DynamicResource OutlineBrush}" />
+                                           Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                 <Border Style="{StaticResource CatalogInstallTypeBadgeStyle}">
                                     <TextBlock Text="{Binding Entry.InstallType}" FontSize="10"
                                                Foreground="{DynamicResource OnPrimaryBrush}" />
@@ -347,7 +347,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="选择版本:" VerticalAlignment="Center"
                                            Margin="0,0,6,0" FontSize="11"
-                                           Foreground="{DynamicResource OutlineBrush}">
+                                           Foreground="{DynamicResource OnSurfaceVariantBrush}">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Visibility" Value="Visible" />
@@ -391,10 +391,10 @@
                                                FontSize="11" Foreground="{DynamicResource OnSurfaceBrush}"
                                                TextTrimming="CharacterEllipsis" MaxWidth="120" />
                                     <TextBlock Text="{Binding Entry.LatestVersion, StringFormat='  |  latest: {0}'}"
-                                               FontSize="11" Foreground="{DynamicResource OutlineBrush}"
+                                               FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                                TextTrimming="CharacterEllipsis" MaxWidth="120" />
                                     <TextBlock Text="{Binding Entry.LastUpdate, StringFormat='  |  更新: {0}'}"
-                                               FontSize="11" Foreground="{DynamicResource OutlineBrush}"
+                                               FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                                TextTrimming="CharacterEllipsis" MaxWidth="100" />
                                 </StackPanel>
                             </Grid>
@@ -458,34 +458,34 @@
                                                Foreground="{DynamicResource OnSurfaceBrush}" />
                                     <TextBlock Grid.Row="1" Grid.Column="0" FontSize="11" Margin="0,2"
                                                Visibility="{Binding LicenseDisplay, Mode=OneWay, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="License:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="License:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding LicenseDisplay, Mode=OneWay}" />
                                     </TextBlock>
                                     <TextBlock Grid.Row="2" Grid.Column="0" FontSize="11" Margin="0,2"
                                                Visibility="{Binding LanguageDisplay, Mode=OneWay, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="Language:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="Language:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding LanguageDisplay, Mode=OneWay}" />
                                     </TextBlock>
                                     <TextBlock Grid.Row="3" Grid.Column="0" FontSize="11" Margin="0,2"
                                                Visibility="{Binding StarsDisplay, Mode=OneWay, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="Stars:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="Stars:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding StarsDisplay, Mode=OneWay}" />
                                     </TextBlock>
                                     <TextBlock Grid.Row="4" Grid.Column="0" FontSize="11" Margin="0,2"
                                                Visibility="{Binding Entry.ForksCount, Mode=OneWay, Converter={StaticResource ZeroCountToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="Forks:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="Forks:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding Entry.ForksCount, Mode=OneWay}" />
                                     </TextBlock>
                                     <TextBlock Grid.Row="5" Grid.Column="0" FontSize="11" Margin="0,2"
                                                Visibility="{Binding Entry.OpenIssuesCount, Mode=OneWay, Converter={StaticResource ZeroCountToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="Open Issues:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="Open Issues:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding Entry.OpenIssuesCount, Mode=OneWay}" />
                                     </TextBlock>
                                     <TextBlock Grid.Row="6" Grid.Column="0" FontSize="11" Margin="0,2"
                                                TextTrimming="CharacterEllipsis"
                                                ToolTip="{Binding TagsDisplay}"
                                                Visibility="{Binding TagsDisplay, Mode=OneWay, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="Tags:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="Tags:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding TagsDisplay, Mode=OneWay}" />
                                     </TextBlock>
 
@@ -495,17 +495,17 @@
                                                Foreground="{DynamicResource OnSurfaceBrush}" />
                                     <TextBlock Grid.Row="1" Grid.Column="1" FontSize="11" Margin="0,2"
                                                Visibility="{Binding PythonCompatDisplay, Mode=OneWay, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="Python:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="Python:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding PythonCompatDisplay, Mode=OneWay}" />
                                     </TextBlock>
                                     <TextBlock Grid.Row="2" Grid.Column="1" FontSize="11" Margin="0,2"
                                                Visibility="{Binding OsCompatIcons, Mode=OneWay, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="OS:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="OS:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding OsCompatIcons, Mode=OneWay}" />
                                     </TextBlock>
                                     <TextBlock Grid.Row="3" Grid.Column="1" FontSize="11" Margin="0,2"
                                                Visibility="{Binding Entry.InstallType, Mode=OneWay, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="安装方式:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="安装方式:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding Entry.InstallType, Mode=OneWay}" />
                                     </TextBlock>
                                     <ItemsControl Grid.Row="4" Grid.Column="1" Grid.RowSpan="3" Grid.ColumnSpan="1"
@@ -539,17 +539,17 @@
                                                Foreground="{DynamicResource OnSurfaceBrush}" />
                                     <TextBlock Grid.Row="1" Grid.Column="2" FontSize="11" Margin="0,2"
                                                Visibility="{Binding InstalledTag, Mode=OneWay, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="已装 tag:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="已装 tag:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding InstalledTag, Mode=OneWay}" />
                                     </TextBlock>
                                     <TextBlock Grid.Row="2" Grid.Column="2" FontSize="11" Margin="0,2"
                                                Visibility="{Binding InstalledSha, Mode=OneWay, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="已装 SHA:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="已装 SHA:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding InstalledSha, Mode=OneWay}" />
                                     </TextBlock>
                                     <TextBlock Grid.Row="3" Grid.Column="2" FontSize="11" Margin="0,2"
                                                Visibility="{Binding Entry.LatestVersion, Mode=OneWay, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="Latest:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="Latest:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding Entry.LatestVersion, Mode=OneWay}" />
                                     </TextBlock>
                                     <TextBlock Grid.Row="4" Grid.Column="2" FontSize="11" Margin="0,2"
@@ -560,12 +560,12 @@
                                     </TextBlock>
                                     <TextBlock Grid.Row="5" Grid.Column="2" FontSize="11" Margin="0,2"
                                                Visibility="{Binding Entry.LastUpdate, Mode=OneWay, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="catalog 更新:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="catalog 更新:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding Entry.LastUpdate, Mode=OneWay}" />
                                     </TextBlock>
                                     <TextBlock Grid.Row="6" Grid.Column="2" FontSize="11" Margin="0,2"
                                                Visibility="{Binding Entry.MetadataFetchedAt, Mode=OneWay, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
-                                        <Run Text="GitHub 数据:" Foreground="{DynamicResource OutlineBrush}" />
+                                        <Run Text="GitHub 数据:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <Run Text="{Binding Entry.MetadataFetchedAt, Mode=OneWay}" />
                                     </TextBlock>
                                 </Grid>
@@ -580,7 +580,7 @@
         <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,12,0,0"
                     HorizontalAlignment="Right">
             <TextBlock Text="双击未装条目 或 点击行内安装 / 卸载按钮"
-                       FontSize="11" Foreground="{DynamicResource OutlineBrush}"
+                       FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                        VerticalAlignment="Center" Margin="0,0,16,0" />
             <Button Content="取消" Command="{Binding CancelCommand}"
                     Style="{StaticResource MaterialButton}" Width="80" />

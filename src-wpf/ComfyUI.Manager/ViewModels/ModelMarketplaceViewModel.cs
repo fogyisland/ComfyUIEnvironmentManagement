@@ -383,6 +383,7 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
             // v0.6.22+:loading overlay 用 NotIsBusy / empty overlay IsEmpty 用 — IsBusy 翻转时同步通知。
             OnPropertyChanged(nameof(NotIsBusy));
             OnPropertyChanged(nameof(IsEmpty));
+            OnPropertyChanged(nameof(IsEmptyAndNotBusy));
             (RefreshCommand as RelayCommand)?.RaiseCanExecuteChanged();
             (SearchCommand as RelayCommand)?.RaiseCanExecuteChanged();
             (DownloadSelectedCommand as RelayCommand)?.RaiseCanExecuteChanged();
@@ -403,6 +404,12 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
     /// Models.CollectionChanged hook 同步 fire;IsBusy 翻转时也 fire(加载中永远不显示 empty)。
     /// </summary>
     public bool IsEmpty => Models.Count == 0;
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-02):空态 overlay 只在「加载结束且结果为空」时显示。
+    /// 之前直接绑 IsEmpty,加载中也 true → 空态文案和 loading 文案叠在一起。
+    /// </summary>
+    public bool IsEmptyAndNotBusy => Models.Count == 0 && !IsBusy;
 
     /// <summary>
     /// 3-state console visibility:!userHidden &amp;&amp; (IsBusy || hasContent)。

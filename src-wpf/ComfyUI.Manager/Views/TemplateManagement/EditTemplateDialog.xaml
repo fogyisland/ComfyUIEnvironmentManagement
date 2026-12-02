@@ -1,4 +1,4 @@
-<Window x:Class="ComfyUI.Manager.Views.TemplateManagement.EditTemplateDialog"
+﻿<Window x:Class="ComfyUI.Manager.Views.TemplateManagement.EditTemplateDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
@@ -31,7 +31,7 @@
 
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Right" Text="{Binding KindReadOnlyHint}"
-                               Foreground="{DynamicResource OutlineBrush}"
+                               Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                VerticalAlignment="Center" Margin="8,8,0,0"
                                FontStyle="Italic"/>
                     <TextBlock Text="Kind (内置 ComfyUI 只读)" Style="{StaticResource LabelStyle}"/>

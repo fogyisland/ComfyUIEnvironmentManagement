@@ -1,4 +1,4 @@
-<UserControl x:Class="ComfyUI.Manager.Views.ModelMarketplaceView"
+﻿<UserControl x:Class="ComfyUI.Manager.Views.ModelMarketplaceView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
@@ -127,10 +127,10 @@
       <RowDefinition Height="Auto"/>  <!-- console -->
     </Grid.RowDefinitions>
 
-    <!-- v0.6.22+:header "模型下载" — 大字标题,让用户一眼看清当前 view 的用途。
-         前置背景无 card,简单 TextBlock + 字号 20 Bold + OnSurfaceBrush 即可。-->
-    <TextBlock Grid.Row="0" Text="模型下载"
-               FontSize="20" FontWeight="Bold"
+    <!-- v1.0.0.x (2026-12-02):标题修正 —— 本页是「模型市场」(侧栏/状态栏同名),
+         之前误写成「模型下载」(那是另一个页面 DownloadsView),用户无法分辨两页。-->
+    <TextBlock Grid.Row="0" Text="模型市场"
+               FontSize="{DynamicResource FontSizePageTitle}" FontWeight="SemiBold"
                Margin="0,0,0,10"
                Foreground="{DynamicResource OnSurfaceBrush}" />
 
@@ -198,7 +198,7 @@
                 ToolTip="下一页(缓存不足时自动向来源多拉一页)" />
         <!-- 筛选后的条数 — 跟页数同源,勾筛选后跟着变小。-->
         <TextBlock VerticalAlignment="Center" Margin="12,0,0,0"
-                   Foreground="{DynamicResource OutlineBrush}" FontSize="11">
+                   Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11">
           <Run Text="共 " />
           <Run Text="{Binding TotalFilteredCount, Mode=OneWay}" />
           <Run Text=" 条" />
@@ -397,7 +397,7 @@
                           </Border>
                         </StackPanel>
                         <TextBlock Grid.Column="1" VerticalAlignment="Center"
-                                   FontSize="11" Foreground="{DynamicResource OutlineBrush}">
+                                   FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}">
                           <Run Text="{Binding Versions.Count, Mode=OneWay}" />
                           <Run Text=" 个版本" />
                         </TextBlock>
@@ -410,7 +410,7 @@
                                  Foreground="{DynamicResource OnSurfaceBrush}" />
                       <!-- 作者 + baseModel — 1 行,小灰字 -->
                       <TextBlock FontSize="11" Margin="0,2,0,0"
-                                 Foreground="{DynamicResource OutlineBrush}"
+                                 Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                  TextTrimming="CharacterEllipsis">
                         <Run Text="{Binding Author, Mode=OneWay, TargetNullValue=未知}" />
                         <Run Text=" · " />
@@ -438,7 +438,7 @@
                                                     RelativeSource={RelativeSource AncestorType=UserControl}}"
                                           CommandParameter="{Binding}" />
                                 <TextBlock FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource OutlineBrush}"
+                                           Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                            TextTrimming="CharacterEllipsis">
                                   <Run Text="{Binding PrimaryFileName, Mode=OneWay}" />
                                   <Run Text=" · " />
@@ -471,32 +471,34 @@
         </Border>
       </ScrollViewer>
 
-      <!-- v0.6.22+:Loading overlay — IsBusy=true 时半透明黑底覆盖整个卡片区域,
-           ProgressBar 居中显示进度,文字 "加载中…" 提示。ScrollViewer IsEnabled=false
-           已禁用卡片交互(防双击重复触发 SearchCommand),overlay 是视觉反馈。-->
+      <!-- v1.0.0.x (2026-12-02) UI 重塑:
+           之前 loading overlay 用 #80000000(50% 黑)+ ProgressBar,深色遮罩盖住整块
+           卡片区,视觉上像界面坏了;而且 loading 与 empty 两个 overlay 同时可见,
+           文字叠在一起("未找到匹配模型" 压在 "加载中…" 上)。
+           现在:loading 用画布色 92% 蒙层 + 居中小 spinner 文案;empty 只在
+           !IsBusy 时显示(绑定改 IsEmptyAndNotBusy)。 -->
       <Grid Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}"
-            Background="#80000000">
+            Background="{DynamicResource BackgroundBrush}" Opacity="0.92">
         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-          <ProgressBar IsIndeterminate="True" Width="200" Height="6" />
-          <TextBlock Text="加载中…" HorizontalAlignment="Center" Margin="0,12,0,0"
-                     Foreground="{DynamicResource OnSurfaceBrush}" />
+          <ProgressBar IsIndeterminate="True" Width="180" Height="4" />
+          <TextBlock Text="加载中…" HorizontalAlignment="Center" Margin="0,14,0,0"
+                     FontSize="13"
+                     Foreground="{DynamicResource OnSurfaceVariantBrush}" />
         </StackPanel>
       </Grid>
 
-      <!-- v0.6.22+:Empty state overlay — Models.Count==0 且不在加载时显示,
-           镜像 WorkflowMarketplaceView (line 281) 同款 UX。
-           "—" 视觉占位 + "未找到匹配模型" 提示 + "重新刷新" MaterialButton 兜底入口
-           (用户切 HuggingFace 后空结果 / 关键词无匹配都能看到)。-->
-      <Grid Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
+      <!-- Empty state overlay -->
+      <Grid Visibility="{Binding IsEmptyAndNotBusy, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-          <TextBlock Text="—" FontSize="48" Opacity="0.4"
-                     Foreground="{DynamicResource OutlineBrush}"
-                     HorizontalAlignment="Center" />
-          <TextBlock Text="未找到匹配模型" FontSize="14"
+          <TextBlock Text="没有匹配的模型" FontSize="15" FontWeight="SemiBold"
                      Foreground="{DynamicResource OnSurfaceBrush}"
-                     Margin="0,8,0,0" HorizontalAlignment="Center" />
-          <Button Content="重新刷新" Command="{Binding RefreshCommand}"
-                  Margin="0,12,0,0"
+                     HorizontalAlignment="Center" />
+          <TextBlock Text="换个关键词、基础模型或数据源试试"
+                     FontSize="12" Margin="0,6,0,0"
+                     Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                     HorizontalAlignment="Center" />
+          <Button Content="重新加载" Command="{Binding RefreshCommand}"
+                  Margin="0,16,0,0"
                   Style="{StaticResource MaterialButton}" />
         </StackPanel>
       </Grid>

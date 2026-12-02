@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.0.0 (2026-12-03) — UI 重塑
+- 主题重做:Material You 淡紫粉白 → 中性暖灰画布 + 纯白面板 + 单色青绿强调
+  (`Primary` Light `#2F6F62` / Dark `#5FBFAC`)。新增 `AccentButton` 主操作按钮,
+  按钮从「灰色 3D 渐变」改扁平 1px 描边。
+- 侧栏重构:纯黑/纯白实心选中块 → 强调色淡底 + 左侧 3px 指示条;补回品牌区;
+  按「工作区 / 资源 / 系统」分组;删掉重复的齿轮按钮与悬浮箭头;加 `Ctrl+K` 提示。
+- 修复:侧栏搜索框固定 300px 被 220px 侧栏裁成一条线 → 改为撑满 + 几何放大镜图标。
+- 修复:模型市场页标题误写成「模型下载」(与侧栏/状态栏不一致,无法区分两页)。
+- 修复:模型市场 loading 遮罩 `#80000000` 半透明黑盖住整块内容区,且与空态文案叠加
+  → 改画布色蒙层 + 新增 `IsEmptyAndNotBusy`,空态只在加载结束且无结果时显示。
+- 修复:工作流页「排序」选中 chip 渲染成纯黑块(文字不可见)→ 现为强调色 chip。
+- 修复:批量更新空态文案被三列等宽布局裁切右侧 → 加 `TextWrapping` + `MaxWidth`。
+- 修复:全仓 49 处把 `OutlineBrush`(边框灰)当文字色用 → 统一为 `OnSurfaceVariantBrush`,
+  这是界面整体「发灰发虚」的根因。
+- 修复:「未验证」徽标与「已验证可运行」同用绿色(语义矛盾)→ 未验证改中性灰。
+- 修复:`ui-preferences.inf` 的 `last_view_name` 只写不读(重启永远回 Dashboard)
+  → `MainWindow.OnLoaded` 按名字恢复上次页面(实测重启回到「系统状态」)。
+- 修复:设置页表单挤在左侧 640px 窄列、右侧大片空白 → 居中 980 容器 + 分区标题分隔线 +
+  输入框宽度统一(短字段 360 / 长路径撑满)。
+- 统一页面标题层级(20px SemiBold)、圆角(4/6/10 三档)、字重。
+
 ## v1.0.0 (2026-11-06)
 - 品牌更名 ComfyUI Manager → ComfyUIManagement,发布形态改为单文件压缩(一个 exe + native DLL)
 - 顶层目录重构:ComfyUI/ → ComfyUITemplate/,python/ → Embeded/python/,data/ → Data/,logs/ → logs/,语言资源 → languages/

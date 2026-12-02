@@ -38,10 +38,15 @@ public sealed class SpotlightSearchViewModel : ViewModelBase
         {
             if (SetField(ref _query, value ?? ""))
             {
+                // v1.0.0.x (2026-12-02):搜索框占位提示("搜索…")需要在有输入时隐藏。
+                RaisePropertyChanged(nameof(IsSearchEmpty));
                 if (IsOpen) UpdateResults();
             }
         }
     }
+
+    /// <summary>v1.0.0.x (2026-12-02):Query 为空 → true。搜索框 placeholder 用它控制可见性。</summary>
+    public bool IsSearchEmpty => string.IsNullOrEmpty(_query);
 
     private IReadOnlyList<SearchResult> _results = Array.Empty<SearchResult>();
     public IReadOnlyList<SearchResult> Results

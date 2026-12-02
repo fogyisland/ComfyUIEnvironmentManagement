@@ -1,4 +1,4 @@
-<UserControl x:Class="ComfyUI.Manager.Views.NodeManagementView"
+﻿<UserControl x:Class="ComfyUI.Manager.Views.NodeManagementView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!-- v0.6.15.10:行 details 展开状态绑 ScannedNode.RowDetailsVisible(瞬时属性,DB 不持久化)。
@@ -136,22 +136,22 @@
                                    Foreground="{DynamicResource OnSurfaceBrush}" />
 
                         <TextBlock Grid.Row="1" Grid.Column="0" FontSize="11" Margin="0,2">
-                            <Run Text="分支:" Foreground="{DynamicResource OutlineBrush}" />
+                            <Run Text="分支:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             <Run Text="{Binding Branch, TargetNullValue='—', FallbackValue='—'}" />
                         </TextBlock>
                         <TextBlock Grid.Row="2" Grid.Column="0" FontSize="11" Margin="0,2">
-                            <Run Text="最后提交:" Foreground="{DynamicResource OutlineBrush}" />
+                            <Run Text="最后提交:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             <Run Text="{Binding LastCommitDate, TargetNullValue='—', FallbackValue='—'}" />
                         </TextBlock>
                         <TextBlock Grid.Row="3" Grid.Column="0" FontSize="11" Margin="0,2"
                                    TextTrimming="CharacterEllipsis">
-                            <Run Text="提交作者:" Foreground="{DynamicResource OutlineBrush}" />
+                            <Run Text="提交作者:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             <Run Text="{Binding LastCommitAuthor, TargetNullValue='—', FallbackValue='—'}" />
                         </TextBlock>
                         <TextBlock Grid.Row="4" Grid.Column="0" FontSize="11" Margin="0,2"
                                    TextTrimming="CharacterEllipsis"
                                    ToolTip="{Binding LastCommitShort}">
-                            <Run Text="提交说明:" Foreground="{DynamicResource OutlineBrush}" />
+                            <Run Text="提交说明:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             <Run Text="{Binding LastCommitShort, TargetNullValue='—', FallbackValue='—'}" />
                         </TextBlock>
 
@@ -165,12 +165,12 @@
                         <!-- 分区 2:落后 upstream -->
                         <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Margin="0,2">
                             <TextBlock Text="落后 upstream:" FontSize="11"
-                                       Foreground="{DynamicResource OutlineBrush}" />
+                                       Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             <TextBlock Text="{Binding BehindCountDisplay, TargetNullValue='—', FallbackValue='—'}"
                                        FontSize="11" Margin="4,0,0,0"
                                        Foreground="{DynamicResource OnSurfaceBrush}" />
                             <TextBlock Text=" 个 commit" FontSize="11"
-                                       Foreground="{DynamicResource OutlineBrush}" />
+                                       Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                         </StackPanel>
 
                         <!-- 分区 2:文件系统维度 -->
@@ -182,15 +182,15 @@
                             <Run Text="占位" />
                         </TextBlock>
                         <TextBlock Grid.Row="2" Grid.Column="1" FontSize="11" Margin="0,2">
-                            <Run Text="磁盘大小:" Foreground="{DynamicResource OutlineBrush}" />
+                            <Run Text="磁盘大小:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             <Run Text="{Binding DiskSizeDisplay, TargetNullValue='—', FallbackValue='—'}" />
                         </TextBlock>
                         <TextBlock Grid.Row="3" Grid.Column="1" FontSize="11" Margin="0,2">
-                            <Run Text="文件总数:" Foreground="{DynamicResource OutlineBrush}" />
+                            <Run Text="文件总数:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             <Run Text="{Binding FileCountDisplay, TargetNullValue='—', FallbackValue='—'}" />
                         </TextBlock>
                         <TextBlock Grid.Row="4" Grid.Column="1" FontSize="11" Margin="0,2">
-                            <Run Text="Python 文件:" Foreground="{DynamicResource OutlineBrush}" />
+                            <Run Text="Python 文件:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             <Run Text="{Binding PythonFileCountDisplay, TargetNullValue='—', FallbackValue='—'}" />
                         </TextBlock>
 
@@ -199,21 +199,21 @@
                                    FontSize="12" FontWeight="Bold" Margin="0,0,0,6"
                                    Foreground="{DynamicResource OnSurfaceBrush}" />
                         <TextBlock Grid.Row="1" Grid.Column="2" FontSize="11" Margin="0,2">
-                            <Run Text="requirements.txt:" Foreground="{DynamicResource OutlineBrush}" />
+                            <Run Text="requirements.txt:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             <Run Text="{Binding HasRequirements, Mode=OneWay, Converter={StaticResource BoolToText}, ConverterParameter='存在|无'}" />
                         </TextBlock>
                         <TextBlock Grid.Row="2" Grid.Column="2" FontSize="11" Margin="0,2">
-                            <Run Text="pyproject.toml:" Foreground="{DynamicResource OutlineBrush}" />
+                            <Run Text="pyproject.toml:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             <Run Text="{Binding HasPyproject, Mode=OneWay, Converter={StaticResource BoolToText}, ConverterParameter='存在|无'}" />
                         </TextBlock>
                         <TextBlock Grid.Row="3" Grid.Column="2" FontSize="11" Margin="0,2">
-                            <Run Text="__init__.py:" Foreground="{DynamicResource OutlineBrush}" />
+                            <Run Text="__init__.py:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             <Run Text="{Binding HasInit, Mode=OneWay, Converter={StaticResource BoolToText}, ConverterParameter='存在|无'}" />
                         </TextBlock>
                         <TextBlock Grid.Row="4" Grid.Column="2" FontSize="11" Margin="0,2"
                                    TextTrimming="CharacterEllipsis"
                                    ToolTip="{Binding PackagePath}">
-                            <Run Text="本地路径:" Foreground="{DynamicResource OutlineBrush}" />
+                            <Run Text="本地路径:" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                             <Run Text="{Binding PackagePath, Mode=OneWay}" />
                         </TextBlock>
                     </Grid>

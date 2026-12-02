@@ -1,4 +1,4 @@
-<ResourceDictionary
+﻿<ResourceDictionary
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:converters="clr-namespace:ComfyUI.Manager.Converters"
@@ -93,10 +93,23 @@
          v0.6.9 T1 改动:删 line 13-39 的 8 colors + 8 brushes,迁移到 Themes/ 目录的 palette dict。
          styles 仍引用 {StaticResource PrimaryBrush} 等,资源查找会跨 merged dictionaries 命中 palette 槽位。-->
 
-    <!-- 字号 -->
+    <!-- 字号层级(v1.0.0.x 2026-12-02 UI 重塑):
+         之前只有 12/14/18 三档,页面标题、卡片标题、正文、辅助文字之间拉不开差距。
+         现在固定 5 级,新增的 key 供新写的 XAML 引用;旧硬编码字号不动(避免大范围回归)。 -->
     <sys:Double x:Key="FontSizeSmall">12</sys:Double>
     <sys:Double x:Key="FontSizeBody">14</sys:Double>
     <sys:Double x:Key="FontSizeTitle">18</sys:Double>
+    <sys:Double x:Key="FontSizeCaption">11</sys:Double>
+    <sys:Double x:Key="FontSizeSubtitle">15</sys:Double>
+    <sys:Double x:Key="FontSizeCardTitle">16</sys:Double>
+    <sys:Double x:Key="FontSizePageTitle">20</sys:Double>
+    <sys:Double x:Key="FontSizeHero">24</sys:Double>
+
+    <!-- 圆角统一(v1.0.0.x):之前 3/4/6/8 混用导致视觉不齐。
+         RadiusSmall=控件(Tab/小 pill) RadiusMedium=按钮/输入框 RadiusLarge=卡片/面板 -->
+    <CornerRadius x:Key="RadiusSmall">4</CornerRadius>
+    <CornerRadius x:Key="RadiusMedium">6</CornerRadius>
+    <CornerRadius x:Key="RadiusLarge">10</CornerRadius>
 
     <!-- 间距 -->
     <Thickness x:Key="PaddingSmall">4</Thickness>
@@ -121,15 +134,9 @@
          自身(解析时已 in-scope),palette 拆出去后 Setter 解析路径变了。DynamicResource 在
          Setter 里不受此影响 — 仍按 attribute 写法保留。 -->
     <Style x:Key="MaterialButton" TargetType="Button">
-        <!-- v1.0.0.x (2026-09-16) T43h+user 「按钮改成灰色3D效果」:
-             之前 Background=PrimaryBrush(纯黑 #1C1B1F) 在 Light 主题下形成「黑框看不到文字」问题
-             (用户原话"完全看不到文字")。改成 灰色3D 按钮:
-             - Background 浅灰渐变(Light: #FAFAFA→#E0E0E0;Dark: #3A3A3A→#2A2A2A)
-             - Border 1px 深灰 (Light: #9E9E9E;Dark: #7A7A7A) — 视觉描边
-             - Foreground 深灰/浅白,保证对比度足够
-             - MouseOver: 渐变微调(亮度提升一档)
-             - Pressed: 渐变反转(底部变亮 → 模拟按下凹陷)
-             - 两个 palette 自动适配,无需 caller 关心。 -->
+        <!-- v1.0.0.x (2026-12-02) UI 重塑:去掉「灰色 3D 渐变」——
+             1px 描边 + 纯色面 + 悬停微暗,圆角 6。高光/阴影全部删除,
+             让按钮安静下来,把视觉重量留给强调色主按钮(AccentButton)。 -->
         <Setter Property="Background">
             <Setter.Value>
                 <DynamicResource ResourceKey="ButtonBackgroundBrush" />
@@ -145,13 +152,12 @@
                 <DynamicResource ResourceKey="ButtonForegroundBrush" />
             </Setter.Value>
         </Setter>
-        <Setter Property="Padding">
-            <Setter.Value>
-                <StaticResource ResourceKey="PaddingMedium" />
-            </Setter.Value>
-        </Setter>
+        <Setter Property="Padding" Value="12,6" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -159,13 +165,9 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="4"
+                            CornerRadius="{StaticResource RadiusMedium}"
                             Padding="{TemplateBinding Padding}">
                         <Grid>
-                            <!-- TextBlock.Foreground 显式 bind 到 TemplateParent Foreground,
-                                 确保 ContentPresenter 内的 TextBlock 拿到正确颜色(之前依赖
-                                 隐式 TextElement.Foreground propagation,在 gradient background 下
-                                 会丢色 → 文字看不到)。 -->
                             <ContentPresenter HorizontalAlignment="Center"
                                               VerticalAlignment="Center"
                                               TextBlock.Foreground="{TemplateBinding Foreground}" />
@@ -179,13 +181,16 @@
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="RootBorder" Property="Background"
                                     Value="{DynamicResource ButtonBackgroundHoverBrush}" />
+                            <Setter TargetName="RootBorder" Property="BorderBrush"
+                                    Value="{DynamicResource OutlineStrongBrush}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="RootBorder" Property="Background"
                                     Value="{DynamicResource ButtonBackgroundPressedBrush}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="RootBorder" Property="Opacity" Value="0.5" />
+                            <Setter TargetName="RootBorder" Property="Opacity" Value="0.45" />
+                            <Setter Property="Cursor" Value="Arrow" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -194,14 +199,71 @@
         <Setter Property="behaviors:RippleBehavior.IsEnabled" Value="True" />
     </Style>
 
+    <!-- v1.0.0.x (2026-12-02):主操作按钮 —— 强调色实底。
+         每个页面只应有一个(新建环境 / 保存 / 开始),别再到处用黑色实心块。 -->
+    <Style x:Key="AccentButton" TargetType="Button">
+        <Setter Property="Background">
+            <Setter.Value>
+                <DynamicResource ResourceKey="AccentButtonBackgroundBrush" />
+            </Setter.Value>
+        </Setter>
+        <Setter Property="BorderBrush">
+            <Setter.Value>
+                <DynamicResource ResourceKey="AccentButtonBackgroundBrush" />
+            </Setter.Value>
+        </Setter>
+        <Setter Property="Foreground">
+            <Setter.Value>
+                <DynamicResource ResourceKey="AccentButtonForegroundBrush" />
+            </Setter.Value>
+        </Setter>
+        <Setter Property="Padding" Value="14,6" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{StaticResource RadiusMedium}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"
+                                          TextBlock.Foreground="{TemplateBinding Foreground}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background"
+                                    Value="{DynamicResource AccentButtonBackgroundHoverBrush}" />
+                            <Setter TargetName="RootBorder" Property="BorderBrush"
+                                    Value="{DynamicResource AccentButtonBackgroundHoverBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background"
+                                    Value="{DynamicResource AccentButtonBackgroundPressedBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="RootBorder" Property="Opacity" Value="0.45" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- 危险操作按钮:ErrorBrush 红色背景,用于卸载/删除等不可逆操作。
          跟 MaterialButton 同结构(Style Setter 必须 property-element + DynamicResource
          才能跨 merged dict 解析 — v0.6.9.2 hotfix 教训)。ControlTemplate.Triggers 内的
          Setter Value 用 DynamicResource attribute 是允许的(trigger 自己处理 lookup)。 -->
     <Style x:Key="DangerButton" TargetType="Button">
-        <!-- v1.0.0.x (2026-09-16) T43h+user 「按钮改成灰色3D效果」:DangerButton 也升级到 3D 风格 —
-             红边框 + 浅红渐变背景 + 白文字。Light: #FFE0E0→#FFCFCF 渐变 + #B00020 边;
-             Dark: #5A2D2D→#3D1F1F + #B00020 边。OnPrimaryBrush 白字保持(红底白字对比度足够)。-->
+        <!-- v1.0.0.x (2026-12-02) UI 重塑:同样扁平化 —— 淡红底 + 红描边 + 红字,
+             不再用白字压红底(对比刺眼且显廉价)。 -->
         <Setter Property="Background">
             <Setter.Value>
                 <DynamicResource ResourceKey="DangerButtonBackgroundBrush" />
@@ -217,11 +279,9 @@
                 <DynamicResource ResourceKey="DangerButtonForegroundBrush" />
             </Setter.Value>
         </Setter>
-        <Setter Property="Padding">
-            <Setter.Value>
-                <StaticResource ResourceKey="PaddingMedium" />
-            </Setter.Value>
-        </Setter>
+        <Setter Property="Padding" Value="12,6" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
@@ -231,7 +291,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="4"
+                            CornerRadius="{StaticResource RadiusMedium}"
                             Padding="{TemplateBinding Padding}">
                         <Grid>
                             <ContentPresenter HorizontalAlignment="Center"
@@ -253,7 +313,7 @@
                                     Value="{DynamicResource DangerButtonBackgroundPressedBrush}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="RootBorder" Property="Opacity" Value="0.5" />
+                            <Setter TargetName="RootBorder" Property="Opacity" Value="0.45" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -349,76 +409,79 @@
     </Style>
 
     <Style x:Key="SidebarRadioButtonStyle" TargetType="RadioButton">
+        <!-- v1.0.0.x (2026-12-02) UI 重塑:
+             选中态从「纯黑/纯白实心块」改成「强调色淡底 pill + 左侧 3px 指示条」。
+             实心块在 11 个入口里会形成一整块黑墙,眼睛无法快速定位;淡底 + 指示条
+             既能标出当前位置,又不抢内容区的注意力。 -->
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Foreground" Value="{DynamicResource OnSurfaceBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource OnSurfaceVariantBrush}" />
         <Setter Property="HorizontalContentAlignment" Value="Left" />
         <Setter Property="Height" Value="36" />
-        <Setter Property="Margin" Value="0,2" />
+        <Setter Property="Margin" Value="0,1" />
         <Setter Property="Padding" Value="12,0" />
+        <Setter Property="FontSize" Value="13" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Bd"
-                            Background="{TemplateBinding Background}"
-                            CornerRadius="4"
-                            Padding="{TemplateBinding Padding}">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <!-- v1.0.0.x (2026-09-05):ContentPresenter 内 TextBlock 显式 Foreground ——
-                                 之前用 TextElement.Foreground 但 implicit TextBlock style 优先级更高,
-                                 选中态文字仍然是 #1C1B1F(深黑)— 白底看不见。
-                                 改用直接 nested TextBlock + RelativeSource 绑 RadioButton.Foreground,
-                                 绕开 implicit style 优先级。 -->
-                            <ContentPresenter
-                                x:Name="ContentSite"
-                                HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                VerticalAlignment="Center">
-                                <ContentPresenter.Resources>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
-                                    </Style>
-                                </ContentPresenter.Resources>
-                            </ContentPresenter>
-                            <!-- v1.0.0:禁用时显示"未启用"小标签(sidebar.inf 控制 IsEnabled 后,
-                                 让用户一眼看出"为什么这个菜单点不动")。Visibility 默认 Collapsed,
-                                 IsEnabled=False 触发器翻成 Visible。 -->
-                            <Border x:Name="DisabledBadge"
-                                    Margin="8,0,0,0"
-                                    Padding="6,1"
-                                    CornerRadius="3"
-                                    Background="{DynamicResource SurfaceVariantBrush}"
-                                    VerticalAlignment="Center"
-                                    Visibility="Collapsed">
-                                <TextBlock Text="未启用"
-                                           FontSize="10"
-                                           Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                            </Border>
-                        </StackPanel>
-                    </Border>
+                    <Grid>
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="{StaticResource RadiusMedium}"
+                                Padding="{TemplateBinding Padding}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ContentPresenter
+                                    x:Name="ContentSite"
+                                    HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                    VerticalAlignment="Center">
+                                    <ContentPresenter.Resources>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="FontSize" Value="13" />
+                                            <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                                        </Style>
+                                    </ContentPresenter.Resources>
+                                </ContentPresenter>
+                                <Border x:Name="DisabledBadge"
+                                        Margin="8,0,0,0"
+                                        Padding="6,1"
+                                        CornerRadius="3"
+                                        Background="{DynamicResource SurfaceVariantBrush}"
+                                        VerticalAlignment="Center"
+                                        Visibility="Collapsed">
+                                    <TextBlock Text="未启用"
+                                               FontSize="10"
+                                               Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                        <!-- 左侧指示条:只在选中时出现 -->
+                        <Border x:Name="Indicator"
+                                Width="3" Height="18"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center"
+                                Margin="-6,0,0,0"
+                                CornerRadius="2"
+                                Background="{DynamicResource SidebarIndicatorBrush}"
+                                Visibility="Collapsed" />
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceBrush}" />
+                                    Value="{DynamicResource SurfaceVariantBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource OnSurfaceBrush}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <!-- v1.0.0.x (2026-09-05):选中态高对比 ——
-                                 用户原话"白色模式下,选中黑色 文字白色,暗黑模式下,选中的菜单白色,文字黑色"。
-                                 之前用 InverseOnSurfaceBrush 配错(字与底同色看不见)。
-                                 现在用显式 new resource ——
-                                 Light 选中: Background = #000000 黑, Foreground = #FFFFFF 白
-                                 Dark  选中: Background = #FFFFFF 白, Foreground = #000000 黑
-                                 确保任何主题下都高对比。 -->
                             <Setter TargetName="Bd" Property="Background"
                                     Value="{DynamicResource SidebarSelectedBackgroundBrush}" />
                             <Setter Property="Foreground" Value="{DynamicResource SidebarSelectedForegroundBrush}" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                            <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
                         </Trigger>
-                        <!-- v1.0.0:sidebar.inf 控制 IsEnabled 时显示灰底 + 标签 + 改 cursor。
-                             灰底用 SurfaceVariantBrush 跟标签背景同色,视觉统一。 -->
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="Bd" Property="Background"
-                                    Value="{DynamicResource SurfaceVariantBrush}" />
+                            <Setter TargetName="Bd" Property="Background" Value="Transparent" />
                             <Setter TargetName="DisabledBadge" Property="Visibility" Value="Visible" />
                             <Setter Property="Foreground" Value="{DynamicResource OnSurfaceVariantBrush}" />
+                            <Setter Property="Opacity" Value="0.55" />
                             <Setter Property="Cursor" Value="Arrow" />
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -512,8 +575,8 @@
                 </Grid>
                 <StackPanel Orientation="Horizontal" Margin="0,4,0,8">
                     <TextBlock Text="{Binding RawMetadata[author]}"
-                               Foreground="{DynamicResource OutlineBrush}" />
-                    <TextBlock Text=" · " Foreground="{DynamicResource OutlineBrush}" />
+                               Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                    <TextBlock Text=" · " Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                     <TextBlock Text="⭐" />
                     <TextBlock Text="{Binding RawMetadata[stars]}" />
                 </StackPanel>
@@ -688,7 +751,7 @@
                             </Style>
                         </StackPanel.Style>
                         <TextBlock Text="⭐ " FontSize="12"
-                                   Foreground="{DynamicResource OutlineBrush}" />
+                                   Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                         <TextBlock Text="{Binding RawMetadata[stars]}"
                                    FontSize="12" FontWeight="Bold"
                                    Foreground="{DynamicResource OnSurfaceBrush}" />
@@ -698,7 +761,7 @@
                 <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,0">
                     <TextBlock Text="{Binding Author}"
                                FontSize="12"
-                               Foreground="{DynamicResource OutlineBrush}" />
+                               Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                     <Border Style="{StaticResource CatalogInstallTypeBadgeStyle}">
                         <TextBlock Text="{Binding InstallType}"
                                    FontSize="10"
