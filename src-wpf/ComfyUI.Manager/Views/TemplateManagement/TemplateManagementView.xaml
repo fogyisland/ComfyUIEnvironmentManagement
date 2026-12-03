@@ -79,19 +79,10 @@
                                         <TextBlock Text="未验证" FontSize="11" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                     </Border>
-                                    <!-- v1.0.0.x (2026-09-01) T30:本地目录状态 — GitHub 模板(OpenVoice /
-                                         HunyuanVideo / CogVideoX / HivisionIDPhotos)
-                                         首次使用前没 git clone 时显琥珀色 badge 提醒用户点 「下载与更新」。
-                                         SourceKindBadge 之前。v1.0.0.x #630: 颜色 #D32F2F 红 →
-                                         #F59E0B 琥珀 — "未下载" 不是错误,红色让用户误以为坏了。 -->
-                                    <Border DockPanel.Dock="Right" Margin="6,0,0,0"
-                                            Padding="6,2" CornerRadius="3"
-                                            Background="#F59E0B"
-                                            Visibility="{Binding LocalDirMissing, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}"
-                                            ToolTip="模板源码未下载 — 点「下载与更新」按钮把源码 git clone 到本地">
-                                        <TextBlock Text="{x:Static models:TemplateConfig.LocalDirBadgeHint}"
-                                                   Foreground="White" FontSize="11" FontWeight="SemiBold"/>
-                                    </Border>
+                                    <!-- v1.0.0.x (2026-12-03) 用户决定:去掉「源码未下载」徽标 ——
+                                         默认设计就是不下载源码(按需点「下载与更新」才 clone),
+                                         所以"未下载"是常态而非待办提示,常驻琥珀色徽标只会制造噪音。
+                                         保留「下载与更新」按钮作为入口。 -->
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding SourceKindBadge}" Margin="8,0,0,0"
                                                FontSize="12" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                                VerticalAlignment="Center"/>

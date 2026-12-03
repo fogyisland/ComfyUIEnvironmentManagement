@@ -1,3 +1,4 @@
+using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,6 +15,19 @@ public partial class SpotlightSearchBox : UserControl
 
     /// <summary>取得当前绑定的 VM。DataContext 没绑时为 null。</summary>
     public SpotlightSearchViewModel? Vm => DataContext as SpotlightSearchViewModel;
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-03):浮层打开时把焦点送进输入框 —— 否则 Ctrl+K 后
+    /// 用户还要再点一下才能打字。
+    /// </summary>
+    public void FocusQuery()
+    {
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            QueryBox.Focus();
+            Keyboard.Focus(QueryBox);
+        }), System.Windows.Threading.DispatcherPriority.Input);
+    }
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {

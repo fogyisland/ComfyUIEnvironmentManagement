@@ -116,10 +116,32 @@ public class DownloadsQueueServiceTests : IDisposable
         var (m, v) = MakeModel();
         var item = _svc.Enqueue(m, v, ModelKind.Checkpoint, Path.Combine(_tempDir, "x.safetensors"));
 
-        await WaitForStatus(item, DownloadStatus.Completed, timeoutMs: 5000);
+        // v1.0.0.x (2026-12-03) 修并行 flaky:先等状态 Completed 不够 ——
+        // 状态与「移入 Completed 集合」是两步,全量并行时可能卡在中间那一刻。
+        // 改成等集合真的出现,再断言 Active 已移除。
+        await WaitForCondition(
+            () => _svc.Completed.Contains(item) && !_svc.Active.Contains(item),
+            timeoutMs: 5000,
+            because: "下载完成后应移入 Completed 且从 Active 移除");
 
         Assert.Contains(item, _svc.Completed);
         Assert.DoesNotContain(item, _svc.Active);
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-03):通用条件等待 —— 用于状态机「两步之间」的断言,
+    /// 避免固定 Delay 或只等第一步造成的时序 flaky。
+    /// </summary>
+    private static async Task WaitForCondition(
+        Func<bool> predicate, int timeoutMs, string because)
+    {
+        var deadline = System.Environment.TickCount64 + timeoutMs;
+        while (System.Environment.TickCount64 < deadline)
+        {
+            if (predicate()) return;
+            await Task.Delay(20);
+        }
+        Assert.True(predicate(), because);
     }
 
     [Fact]

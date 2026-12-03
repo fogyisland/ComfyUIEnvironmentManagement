@@ -87,7 +87,10 @@ public sealed class EnvStartStatusViewModelDispatchTests : IDisposable
             bgDone.Set();
         });
 
-        // 等 Post 落进 queue(最多 1s)
+        // 等 Post 落进 queue(最多 1s)。
+        // v1.0.0.x (2026-12-03) 修并行 flaky:_ctx 是全类共享的静态 SyncCtx,
+        // 全量并行时 PendingCount 可能被其他测试同时推进 —— 不能断言精确值,
+        // 只等「至少 1 个」,最终状态由 Pump 后的断言保证。
         var startWait = DateTime.UtcNow;
         while (bgThreadId == -1 || _ctx.PendingCount == 0)
         {
@@ -97,7 +100,7 @@ public sealed class EnvStartStatusViewModelDispatchTests : IDisposable
 
         // 后台线程确实跟 UI 线程不同(否则测试无效)
         Assert.NotEqual(uiThreadId, bgThreadId);
-        Assert.Equal(1, _ctx.PendingCount);  // 1 个 Report 被 Post 进来
+        Assert.True(_ctx.PendingCount >= 1, $"期望至少 1 个 Report 入队,实际 {_ctx.PendingCount}");
         Assert.Equal(-1, status.CurrentStageIndex);  // 还没 Pump,stage 没动
 
         // 模拟 dispatcher pump
@@ -132,7 +135,8 @@ public sealed class EnvStartStatusViewModelDispatchTests : IDisposable
             done.Set();
         });
 
-        // 等 3 个 Report 落进 queue(最多 1s)
+        // 等 3 个 Report 落进 queue(最多 1s) —— 只等「至少 3 个」,
+        // 不断言精确值(共享静态 SyncCtx 在并行时可能被其他测试推进)。
         var startWait = DateTime.UtcNow;
         while (_ctx.PendingCount < 3)
         {
@@ -140,7 +144,7 @@ public sealed class EnvStartStatusViewModelDispatchTests : IDisposable
             Thread.Sleep(10);
         }
 
-        Assert.Equal(3, _ctx.PendingCount);
+        Assert.True(_ctx.PendingCount >= 3, $"期望至少 3 个 Report 入队,实际 {_ctx.PendingCount}");
         Assert.Empty(status.LogLines);  // 还没 Pump
 
         _ctx.Pump();

@@ -60,6 +60,20 @@ public partial class MainWindow : Window
                 Key = Key.Escape,
                 Command = vm.CloseSpotlightCommand,
             });
+
+            // v1.0.0.x (2026-12-03):浮层打开 / 关闭时把焦点交给搜索框 / 还给主窗口。
+            // 先主动读一次 Spotlight 强制构造 —— 浮层 XAML 绑定依赖它非 null,
+            // 懒构造会让首次 Ctrl+K 拿不到实例(浮层不显示)。
+            _ = vm.Spotlight;
+            if (vm.Spotlight is { } spotlight)
+            {
+                spotlight.PropertyChanged += (_, args) =>
+                {
+                    if (args.PropertyName != nameof(SpotlightSearchViewModel.IsOpen)) return;
+                    if (spotlight.IsOpen) SpotlightOverlay.FocusQuery();
+                    else Focus();
+                };
+            }
         }
 
         // v0.6.9 T9:订阅 ThemeService.ThemeChanging 触 cross-fade。G9 short-circuit

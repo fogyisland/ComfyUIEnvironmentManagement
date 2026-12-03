@@ -409,16 +409,18 @@
     </Style>
 
     <Style x:Key="SidebarRadioButtonStyle" TargetType="RadioButton">
-        <!-- v1.0.0.x (2026-12-02) UI 重塑:
+        <!-- v1.0.0.x (2026-12-03) UI 重塑:
              选中态从「纯黑/纯白实心块」改成「强调色淡底 pill + 左侧 3px 指示条」。
              实心块在 11 个入口里会形成一整块黑墙,眼睛无法快速定位;淡底 + 指示条
-             既能标出当前位置,又不抢内容区的注意力。 -->
+             既能标出当前位置,又不抢内容区的注意力。
+             v1.0.0.x 追加:导航条目左侧加几何图标 —— Path 数据走 Tag 传(见 MainWindow),
+             不用 emoji(emoji 在不同系统渲染差异大,且彩色 emoji 跟单色主题冲突)。 -->
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{DynamicResource OnSurfaceVariantBrush}" />
         <Setter Property="HorizontalContentAlignment" Value="Left" />
-        <Setter Property="Height" Value="36" />
+        <Setter Property="Height" Value="34" />
         <Setter Property="Margin" Value="0,1" />
-        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="Padding" Value="10,0" />
         <Setter Property="FontSize" Value="13" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
@@ -430,6 +432,16 @@
                                 CornerRadius="{StaticResource RadiusMedium}"
                                 Padding="{TemplateBinding Padding}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Viewbox Width="15" Height="15" Margin="0,0,9,0"
+                                         VerticalAlignment="Center">
+                                    <Path x:Name="Icon"
+                                          Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Stroke="{TemplateBinding Foreground}"
+                                          StrokeThickness="1.6"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          StrokeLineJoin="Round"
+                                          Fill="Transparent" />
+                                </Viewbox>
                                 <ContentPresenter
                                     x:Name="ContentSite"
                                     HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
@@ -456,7 +468,7 @@
                         </Border>
                         <!-- 左侧指示条:只在选中时出现 -->
                         <Border x:Name="Indicator"
-                                Width="3" Height="18"
+                                Width="3" Height="16"
                                 HorizontalAlignment="Left"
                                 VerticalAlignment="Center"
                                 Margin="-6,0,0,0"
@@ -476,6 +488,7 @@
                             <Setter Property="Foreground" Value="{DynamicResource SidebarSelectedForegroundBrush}" />
                             <Setter Property="FontWeight" Value="SemiBold" />
                             <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="Icon" Property="StrokeThickness" Value="2" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Background" Value="Transparent" />

@@ -58,6 +58,7 @@ public sealed class SpotlightSearchViewModel : ViewModelBase
             {
                 RaisePropertyChanged(nameof(CanGoUp));
                 RaisePropertyChanged(nameof(CanGoDown));
+                RaisePropertyChanged(nameof(HasNoResults));
                 UpCommand.RaiseCanExecuteChanged();
                 DownCommand.RaiseCanExecuteChanged();
                 EnterCommand.RaiseCanExecuteChanged();
@@ -76,31 +77,56 @@ public sealed class SpotlightSearchViewModel : ViewModelBase
     public bool IsOpen
     {
         get => _isOpen;
-        private set => SetField(ref _isOpen, value);
+        private set
+        {
+            if (SetField(ref _isOpen, value))
+                RaisePropertyChanged(nameof(HasNoResults));
+        }
     }
 
     private bool _isBuilding;
     public bool IsBuilding
     {
         get => _isBuilding;
-        private set => SetField(ref _isBuilding, value);
+        private set
+        {
+            if (SetField(ref _isBuilding, value))
+                RaisePropertyChanged(nameof(HasNoResults));
+        }
     }
 
     private bool _isUnavailable;
     public bool IsUnavailable
     {
         get => _isUnavailable;
-        private set => SetField(ref _isUnavailable, value);
+        private set
+        {
+            if (SetField(ref _isUnavailable, value))
+                RaisePropertyChanged(nameof(HasNoResults));
+        }
     }
 
     public bool CanGoUp => Results.Count > 0;
     public bool CanGoDown => Results.Count > 0;
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-03):浮层里显示「没有匹配结果」。
+    /// 排除加载中与不可用两种状态,避免两行文案叠在一起。
+    /// </summary>
+    public bool HasNoResults =>
+        !IsBuilding && !IsUnavailable && Results.Count == 0;
 
     public RelayCommand OpenCommand { get; }
     public RelayCommand CloseCommand { get; }
     public RelayCommand UpCommand { get; }
     public RelayCommand DownCommand { get; }
     public RelayCommand EnterCommand { get; }
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-03):空命令 —— 浮层面板本体挂 LeftClick 绑它,
+    /// 阻止点击冒泡到遮罩(否则点面板内部就会关掉浮层)。
+    /// </summary>
+    public RelayCommand DoNothingCommand { get; }
 
     public SpotlightSearchViewModel(
         IGlobalSearchService service,
@@ -115,6 +141,7 @@ public sealed class SpotlightSearchViewModel : ViewModelBase
         EnterCommand = new RelayCommand(
             async _ => await ExecuteSelectedAsync(),
             _ => Results.Count > 0);
+        DoNothingCommand = new RelayCommand(_ => { });
     }
 
     /// <summary>

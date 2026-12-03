@@ -120,82 +120,161 @@
                     </StackPanel>
                 </StackPanel>
 
-                <!-- v1.0.0.x (2026-12-02):搜索框占满侧栏宽度(之前固定 300 被裁成细线)。 -->
-                <controls:SpotlightSearchBox Grid.Row="1"
-                    DataContext="{Binding Spotlight}"
-                    Margin="0,0,0,14" />
-
-                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled">
+                <!-- v1.0.0.x (2026-12-03) 用户决定:删掉侧栏搜索框 —— 侧栏空间宝贵,
+                     全局搜索走 Ctrl+K 快捷键(KeyBinding 仍在),不需要常驻输入框占位。
+                     v1.0.0.x 分组重做:之前三个 10px 灰字标签像浮在条目中间的注释,
+                     跟导航条目重量不对等。现在每个分组 = 小标题 + 右侧延伸的细分隔线,
+                     形成清晰的「章节」节奏;导航条目改用几何图标(Path),弃 emoji。 -->
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Margin="0,4,0,0">
                     <StackPanel>
-                        <TextBlock Text="工作区" FontSize="10" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource OnSurfaceVariantBrush}"
-                                   Margin="12,0,0,4" Opacity="0.8" />
-                        <RadioButton x:Name="DashboardButton" Content="应用总览" GroupName="SidebarNav"
+                        <Grid Margin="12,2,12,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="工作区" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                       Opacity="0.75" />
+                            <Border Grid.Column="1" Height="1" Margin="10,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Background="{DynamicResource OutlineBrush}" Opacity="0.7" />
+                        </Grid>
+                        <RadioButton x:Name="DashboardButton" GroupName="SidebarNav"
                                      Command="{Binding ShowDashboardCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Dashboard, Mode=OneWay}"
-                                     Style="{StaticResource SidebarRadioButtonStyle}" />
-                        <RadioButton x:Name="EnvironmentsButton" Content="环境管理" GroupName="SidebarNav"
+                                     Style="{StaticResource SidebarRadioButtonStyle}"
+                                     Tag="M4,4 h16 v6 h-16 Z M4,14 h7 v6 h-7 Z M15,14 h5 v6 h-5 Z"
+                                     Content="应用总览" />
+                        <RadioButton x:Name="EnvironmentsButton" GroupName="SidebarNav"
                                      Command="{Binding ShowEnvironmentsCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Environments, Mode=OneWay}"
-                                     Style="{StaticResource SidebarRadioButtonStyle}" />
-                        <RadioButton x:Name="NodelistButton" Content="节点市场" GroupName="SidebarNav"
+                                     Style="{StaticResource SidebarRadioButtonStyle}"
+                                     Tag="M10,2 L18,6.5 V16 L10,20.5 L2,16 V6.5 Z M10,2 V20.5 M2,6.5 L10,11 L18,6.5"
+                                     Content="环境管理" />
+                        <RadioButton x:Name="NodelistButton" GroupName="SidebarNav"
                                      Command="{Binding ShowNodelistViewCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Nodelist, Mode=OneWay}"
-                                     Style="{StaticResource SidebarRadioButtonStyle}" />
-                        <RadioButton x:Name="WorkflowsButton" Content="工作流库" GroupName="SidebarNav"
+                                     Style="{StaticResource SidebarRadioButtonStyle}"
+                                     Tag="M8,4 A3,3 0 1 0 8,10 A3,3 0 1 0 8,4 Z M16,14 A3,3 0 1 0 16,20 A3,3 0 1 0 16,14 Z M10,7 H16 M16,7 V14"
+                                     Content="节点市场" />
+                        <RadioButton x:Name="WorkflowsButton" GroupName="SidebarNav"
                                      Command="{Binding ShowWorkflowsCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Workflows, Mode=OneWay}"
-                                     Style="{StaticResource SidebarRadioButtonStyle}" />
-                        <RadioButton x:Name="ModelsButton" Content="模型市场" GroupName="SidebarNav"
+                                     Style="{StaticResource SidebarRadioButtonStyle}"
+                                     Tag="M4,5 h4 v14 h-4 Z M10,5 h4 v14 h-4 Z M16,5 h4 v14 h-4 Z"
+                                     Content="工作流库" />
+                        <RadioButton x:Name="ModelsButton" GroupName="SidebarNav"
                                      Command="{Binding ShowModelsCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Models, Mode=OneWay}"
-                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+                                     Style="{StaticResource SidebarRadioButtonStyle}"
+                                     Tag="M3,7 L12,2 L21,7 V17 L12,22 L3,17 Z M3,7 L12,12 L21,7 M12,12 V22"
+                                     Content="模型市场" />
 
-                        <TextBlock Text="资源" FontSize="10" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource OnSurfaceVariantBrush}"
-                                   Margin="12,14,0,4" Opacity="0.8" />
-                        <RadioButton x:Name="TemplatesButton" Content="模板管理" GroupName="SidebarNav"
+                        <Grid Margin="12,14,12,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="资源" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                       Opacity="0.75" />
+                            <Border Grid.Column="1" Height="1" Margin="10,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Background="{DynamicResource OutlineBrush}" Opacity="0.7" />
+                        </Grid>
+                        <RadioButton x:Name="TemplatesButton" GroupName="SidebarNav"
                                      Command="{Binding ShowTemplateManagementCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Templates, Mode=OneWay}"
-                                     Style="{StaticResource SidebarRadioButtonStyle}" />
-                        <RadioButton x:Name="DownloadsButton" Content="模型下载" GroupName="SidebarNav"
+                                     Style="{StaticResource SidebarRadioButtonStyle}"
+                                     Tag="M4,3 h16 v18 h-16 Z M8,8 h8 M8,12 h8 M8,16 h5"
+                                     Content="模板管理" />
+                        <RadioButton x:Name="DownloadsButton" GroupName="SidebarNav"
                                      Command="{Binding ShowDownloadsCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Downloads, Mode=OneWay}"
-                                     Style="{StaticResource SidebarRadioButtonStyle}" />
-                        <RadioButton x:Name="LocalNodesButton" Content="本地节点" GroupName="SidebarNav"
+                                     Style="{StaticResource SidebarRadioButtonStyle}"
+                                     Tag="M12,3 V15 M7,11 L12,16 L17,11 M4,19 h16"
+                                     Content="模型下载" />
+                        <RadioButton x:Name="LocalNodesButton" GroupName="SidebarNav"
                                      Command="{Binding ShowLocalNodesCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=LocalNodes, Mode=OneWay}"
-                                     Style="{StaticResource SidebarRadioButtonStyle}" />
-                        <RadioButton x:Name="BulkUpdateButton" Content="批量更新" GroupName="SidebarNav"
+                                     Style="{StaticResource SidebarRadioButtonStyle}"
+                                     Tag="M3,6 h7 l2,2 h9 v11 h-18 Z"
+                                     Content="本地节点" />
+                        <RadioButton x:Name="BulkUpdateButton" GroupName="SidebarNav"
                                      Command="{Binding OpenBulkUpdateCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=BulkUpdate, Mode=OneWay}"
-                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+                                     Style="{StaticResource SidebarRadioButtonStyle}"
+                                     Tag="M20,12 A8,8 0 1 1 12,4 M12,4 V8 M12,4 L15,7"
+                                     Content="批量更新" />
 
-                        <TextBlock Text="系统" FontSize="10" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource OnSurfaceVariantBrush}"
-                                   Margin="12,14,0,4" Opacity="0.8" />
-                        <RadioButton x:Name="SettingsButton" Content="应用设置" GroupName="SidebarNav"
+                        <Grid Margin="12,14,12,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="系统" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                       Opacity="0.75" />
+                            <Border Grid.Column="1" Height="1" Margin="10,0,0,0"
+                                    VerticalAlignment="Center"
+                                    Background="{DynamicResource OutlineBrush}" Opacity="0.7" />
+                        </Grid>
+                        <RadioButton x:Name="SettingsButton" GroupName="SidebarNav"
                                      Command="{Binding ShowSettingsCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Settings, Mode=OneWay}"
-                                     Style="{StaticResource SidebarRadioButtonStyle}" />
-                        <RadioButton x:Name="SystemStatusButton" Content="系统状态" GroupName="SidebarNav"
+                                     Style="{StaticResource SidebarRadioButtonStyle}"
+                                     Tag="M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 Z M12,2 V5 M12,19 V22 M2,12 H5 M19,12 H22 M5,5 L7,7 M17,17 L19,19 M19,5 L17,7 M7,17 L5,19"
+                                     Content="应用设置" />
+                        <RadioButton x:Name="SystemStatusButton" GroupName="SidebarNav"
                                      Command="{Binding ShowSystemStatusCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=SystemStatus, Mode=OneWay}"
-                                     Style="{StaticResource SidebarRadioButtonStyle}" />
+                                     Style="{StaticResource SidebarRadioButtonStyle}"
+                                     Tag="M3,18 h18 M6,18 V13 M11,18 V8 M16,18 V11"
+                                     Content="系统状态" />
                     </StackPanel>
                 </ScrollViewer>
 
                 <!-- v1.0.0.x (2026-12-02):删掉侧栏底部重复的齿轮按钮 ——
                      顶部工具条已有「应用设置」入口,侧栏也有「应用设置」条目,
                      第三个齿轮纯属冗余,且那个悬浮的 › 箭头容易误认成折叠按钮。 -->
-                <Border Grid.Row="3" Margin="4,10,4,0" Padding="8,6"
-                        CornerRadius="{StaticResource RadiusMedium}"
-                        Background="{DynamicResource SurfaceVariantBrush}">
-                    <TextBlock Text="Ctrl+K 快速搜索" FontSize="10"
-                               Foreground="{DynamicResource OnSurfaceVariantBrush}"
-                               HorizontalAlignment="Center" />
-                </Border>
+                <!-- v1.0.0.x (2026-12-03):搜索框删除后,Ctrl+K 是唯一的全局搜索入口,
+                     这里把它做成可点击的按钮(不只是文字提示),否则用户无从发现。 -->
+                <Button Grid.Row="3" Margin="4,10,4,0" Padding="8,6"
+                        HorizontalContentAlignment="Center"
+                        Command="{Binding OpenSpotlightCommand}"
+                        Background="{DynamicResource SurfaceVariantBrush}"
+                        BorderBrush="Transparent" BorderThickness="1"
+                        Cursor="Hand"
+                        ToolTip="全局搜索(环境 / 节点 / 工作流 / 模板)">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Bd"
+                                    Background="{TemplateBinding Background}"
+                                    CornerRadius="{StaticResource RadiusMedium}"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Background"
+                                            Value="{DynamicResource OutlineBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="搜索" FontSize="11"
+                                   Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                        <Border Margin="8,0,0,0" Padding="5,1" CornerRadius="3"
+                                Background="{DynamicResource SurfaceBrush}"
+                                BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1">
+                            <TextBlock Text="Ctrl+K" FontSize="10"
+                                       Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                        </Border>
+                    </StackPanel>
+                </Button>
             </Grid>
         </Border>
 
@@ -215,6 +294,14 @@
         <!-- v0.6.9.3 T2:底部状态栏显示当前页面与版本号。 -->
         <views:StatusBar Grid.Row="3" Grid.ColumnSpan="2"
                          DataContext="{Binding StatusBar}" />
+
+        <!-- v1.0.0.x (2026-12-03):全局搜索浮层 —— 覆盖整个窗口(Ctrl+K 打开)。
+             v0.6.9 时它挂在侧栏里(常驻输入框);用户决定删除侧栏搜索框后,
+             改为顶层浮层,不占任何布局空间。 -->
+        <controls:SpotlightSearchBox x:Name="SpotlightOverlay"
+                                     Grid.RowSpan="4" Grid.ColumnSpan="2"
+                                     DataContext="{Binding Spotlight}"
+                                     Panel.ZIndex="900" />
 
         <!-- v0.6.9 T9:主题切换 cross-fade overlay(z-order 顶层,初始 IsHitTestVisible=False + Opacity=0)。
              MainWindow.xaml.cs 订阅 ThemeService.ThemeChanging 触发 fade-out → ThemeService

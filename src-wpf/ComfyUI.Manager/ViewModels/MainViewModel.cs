@@ -1501,6 +1501,11 @@ public class MainViewModel : ViewModelBase
                 _spotlightVm = new SpotlightSearchViewModel(
                     _globalSearchService,
                     target => NavigateToTargetAsync(target));
+                // v1.0.0.x (2026-12-03) 修复:Ctrl+K 浮层无响应 ——
+                // 之前懒构造,但 XAML 绑定在第一次读取后就固定了引用;
+                // 若构造发生在绑定之后,浮层绑的还是 null 的旧值。
+                // 现在构造时补一次通知,保证绑定拿到实例。
+                RaisePropertyChanged(nameof(Spotlight));
             }
             return _spotlightVm;
         }
