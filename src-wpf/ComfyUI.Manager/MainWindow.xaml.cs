@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media.Animation;
@@ -12,6 +13,11 @@ namespace ComfyUI.Manager;
 public partial class MainWindow : Window
 {
     private UiPreferences? _startupPrefs;
+
+    // v1.0.0.x (2026-12-05):Spotlight.IsOpen 订阅的具名 handler + VM 引用,
+    // 用于 OnClosing 取消订阅(避免 long-lived VM 持有 Window)。
+    private SpotlightSearchViewModel? _spotlightVm;
+    private PropertyChangedEventHandler? _spotlightOpenChangedHandler;
 
     // v0.6.9 T9:主题切换 cross-fade 互斥锁 — fade 中再点主题切换会闪烁,
     // 用 flag 串行化:收到 ThemeChanging 时若已有正在跑的 fade,先停旧的再开新的。
@@ -67,12 +73,17 @@ public partial class MainWindow : Window
             _ = vm.Spotlight;
             if (vm.Spotlight is { } spotlight)
             {
-                spotlight.PropertyChanged += (_, args) =>
+                // v1.0.0.x (2026-12-05):具名字段存 handler,OnClosing 里取消订阅,
+                // 避免 long-lived VM 持有 Window 引用(以及可能的重复订阅)。
+                _spotlightVm = spotlight;
+                _spotlightOpenChangedHandler ??= (_, args) =>
                 {
                     if (args.PropertyName != nameof(SpotlightSearchViewModel.IsOpen)) return;
                     if (spotlight.IsOpen) SpotlightOverlay.FocusQuery();
                     else Focus();
                 };
+                spotlight.PropertyChanged -= _spotlightOpenChangedHandler;
+                spotlight.PropertyChanged += _spotlightOpenChangedHandler;
             }
         }
 
@@ -206,6 +217,15 @@ public partial class MainWindow : Window
         // LastSelectedEnvId 在 MainViewModel 维护)
         var svc = App.UiPreferencesService;
         if (svc is null || _startupPrefs is null) return;
+        // v1.0.0.x (2026-12-05):取消 Spotlight 订阅,避免长生命周期 VM 持有 Window。
+        if (_spotlightVm is not null && _spotlightOpenChangedHandler is not null)
+        {
+            _spotlightVm.PropertyChanged -= _spotlightOpenChangedHandler;
+        }
+        // v1.0.0.x (2026-12-05) 修复:原来 LastViewName 写的是 _startupPrefs.LastViewName
+        // (启动时的旧值)→ 用户切到页面 B 后关闭,存的还是页面 A,重启永远恢复不到最新页面。
+        // 改为读当前实际页面。
+        var currentViewName = (DataContext as MainViewModel)?.ResolveCurrentViewNamePublic();
         var write = new UiPreferences
         {
             // WindowState 还原(避免记 Normal 时存 Maximized 还原时又把窗口当 Normal)
@@ -220,7 +240,7 @@ public partial class MainWindow : Window
             WindowMaximized = WindowState == WindowState.Maximized,
             SidebarVisible = _startupPrefs.SidebarVisible,
             LastSelectedEnvId = _startupPrefs.LastSelectedEnvId,
-            LastViewName = _startupPrefs.LastViewName,
+            LastViewName = currentViewName ?? _startupPrefs.LastViewName,
         };
         svc.SaveToFile(svc.DefaultPath, write);
     }

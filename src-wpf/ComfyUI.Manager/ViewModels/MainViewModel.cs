@@ -1482,9 +1482,25 @@ public class MainViewModel : ViewModelBase
             "NodelistView"        => "Nodelist",
             "SettingsView"        => "Settings",
             "SystemStatusView"    => "SystemStatus",
+            // v1.0.0.x (2026-12-05) 修复:下面 6 个页面之前落到 default 分支返回类名
+            // (如 "TemplateManagementView"),而 RestoreLastView 的 switch 期望 "Templates"
+            // → 恢复时匹配不上,重启永远回落 Dashboard。补齐映射后与恢复端一一对应。
+            "TemplateManagementView" => "Templates",
+            "ModelMarketplaceView"   => "Models",
+            "DownloadsView"          => "Downloads",
+            "LocalNodeListView"      => "LocalNodes",
+            "BulkUpdateView"         => "BulkUpdate",
+            "WorkflowMarketplaceView" => "Workflows",
             _                     => t,
         };
     }
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-05):<see cref="ResolveCurrentViewName"/> 的公开包装,
+    /// 供 MainWindow.OnClosing 写回 ui-preferences 时读取**当前**页面
+    /// (之前写的是启动时的旧值,导致重启恢复不到最新页面)。
+    /// </summary>
+    public string? ResolveCurrentViewNamePublic() => ResolveCurrentViewName();
 
     // ============ v0.6.9 T7 Spotlight UI 集成 ============
 

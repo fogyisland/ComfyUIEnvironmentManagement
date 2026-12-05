@@ -17,14 +17,14 @@
                            FontSize="{DynamicResource FontSizePageTitle}" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnSurfaceBrush}" />
                 <TextBlock Text="{Binding Environments.Count, StringFormat='共 {0} 个环境'}"
-                           FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                           FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                            Margin="0,2,0,0" />
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Content="刷新" Command="{Binding RefreshCommand}"
                         Style="{StaticResource MaterialButton}" />
                 <Button Content="+ 新建环境" Command="{Binding CreateCommand}"
-                        Style="{StaticResource MaterialButton}" Margin="6,0,0,0" />
+                        Style="{StaticResource AccentButton}" Margin="6,0,0,0" />
             </StackPanel>
         </Grid>
 
@@ -40,7 +40,7 @@
                     <!-- v1.0.0.x #590:Console 抽取 — title + ✕ 关闭按钮交给 Controls/ConsolePanel
                          (terminal 深灰底浅字风格);面板不再 auto-hide,关闭后可通过
                           env 行 "再次打开" 命令重新显示。 -->
-                    <TextBlock Text="{Binding CurrentStageText}" FontSize="16" Margin="0,4"
+                    <TextBlock Text="{Binding CurrentStageText}" FontSize="{StaticResource FontSizeCardTitle}" Margin="0,4"
                                Foreground="{DynamicResource OnSurfaceBrush}" />
                     <ItemsControl ItemsSource="{Binding Stages}" Margin="0,4,0,0">
                         <ItemsControl.ItemsPanel>
@@ -52,7 +52,7 @@
                                         Background="{DynamicResource OutlineBrush}">
                                     <TextBlock Text="{Binding}"
                                                Foreground="{DynamicResource OnPrimaryBrush}"
-                                               FontSize="11" />
+                                               FontSize="{StaticResource FontSizeCaption}" />
                                 </Border>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
@@ -74,7 +74,7 @@
                     CornerRadius="6"
                     Visibility="{Binding RequirementsStatus.IsVisible, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
                 <StackPanel DataContext="{Binding RequirementsStatus}">
-                    <TextBlock Text="{Binding StatusText}" FontSize="14" Margin="0,4"
+                    <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource FontSizeBody}" Margin="0,4"
                                Foreground="{DynamicResource OnSurfaceBrush}" TextWrapping="Wrap" />
                     <controls:ConsolePanel Title="装依赖状态"
                                            Lines="{Binding LogLines}"
@@ -114,7 +114,7 @@
                     CornerRadius="6"
                     Visibility="{Binding BaseEnvStatus.IsVisible, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
                 <StackPanel DataContext="{Binding BaseEnvStatus}">
-                    <TextBlock Text="{Binding StatusText}" FontSize="14" Margin="0,4"
+                    <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource FontSizeBody}" Margin="0,4"
                                Foreground="{DynamicResource OnSurfaceBrush}" TextWrapping="Wrap" />
                     <controls:ConsolePanel Title="Forge 基础环境安装状态"
                                            Lines="{Binding LogLines}"
@@ -136,7 +136,7 @@
                     CornerRadius="6"
                     Visibility="{Binding ComfyUiManagerStatus.IsVisible, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
                 <StackPanel DataContext="{Binding ComfyUiManagerStatus}">
-                    <TextBlock Text="{Binding StatusText}" FontSize="14" Margin="0,4"
+                    <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource FontSizeBody}" Margin="0,4"
                                Foreground="{DynamicResource OnSurfaceBrush}" TextWrapping="Wrap" />
                     <controls:ConsolePanel Title="ComfyUI Manager 状态"
                                            Lines="{Binding LogLines}"
@@ -159,7 +159,7 @@
                     CornerRadius="6"
                     Visibility="{Binding LocalNodeInstallStatus.IsVisible, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
                 <StackPanel DataContext="{Binding LocalNodeInstallStatus}">
-                    <TextBlock Text="{Binding StatusText}" FontSize="14" Margin="0,4"
+                    <TextBlock Text="{Binding StatusText}" FontSize="{StaticResource FontSizeBody}" Margin="0,4"
                                Foreground="{DynamicResource OnSurfaceBrush}" TextWrapping="Wrap" />
                     <controls:ConsolePanel Title="本地常用节点安装状态"
                                            Lines="{Binding LogLines}"
@@ -193,8 +193,8 @@
                                     Foreground="{DynamicResource OnSurfaceBrush}" />
                         </StackPanel>
                         <TextBlock VerticalAlignment="Center">
-                            <Run Text="{Binding EnvName, Mode=OneWay}" FontWeight="Bold" FontSize="14" Foreground="{DynamicResource OnSurfaceBrush}" />
-                            <Run Text=" 的节点管理" FontWeight="Bold" FontSize="14" Foreground="{DynamicResource OnSurfaceBrush}" />
+                            <Run Text="{Binding EnvName, Mode=OneWay}" FontWeight="Bold" FontSize="{StaticResource FontSizeBody}" Foreground="{DynamicResource OnSurfaceBrush}" />
+                            <Run Text=" 的节点管理" FontWeight="Bold" FontSize="{StaticResource FontSizeBody}" Foreground="{DynamicResource OnSurfaceBrush}" />
                         </TextBlock>
                     </DockPanel>
                     <ContentControl Content="{Binding}" Margin="0,8,0,0" MinHeight="300">
@@ -222,11 +222,11 @@
                 <StackPanel HorizontalAlignment="Center">
                     <TextBlock Text="📦" FontSize="48" HorizontalAlignment="Center"
                                Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                    <TextBlock Text="还没有任何环境" FontSize="16" Margin="0,8,0,4"
+                    <TextBlock Text="还没有任何环境" FontSize="{StaticResource FontSizeCardTitle}" Margin="0,8,0,4"
                                HorizontalAlignment="Center"
                                Foreground="{DynamicResource OnSurfaceBrush}" />
                     <TextBlock Text="点右上角「+ 新建环境」开始"
-                               FontSize="12" HorizontalAlignment="Center"
+                               FontSize="{StaticResource FontSizeSmall}" HorizontalAlignment="Center"
                                Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                 </StackPanel>
             </Border>
@@ -307,7 +307,7 @@
                                         </Ellipse.Style>
                                     </Ellipse>
                                     <TextBlock Grid.Column="1" Text="{Binding Name}"
-                                               FontSize="16" FontWeight="Bold" VerticalAlignment="Center"
+                                               FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold" VerticalAlignment="Center"
                                                Foreground="{DynamicResource OnSurfaceBrush}" />
                                     <!-- v0.6.17.1:启动控制台图标按钮(常驻)+ Port 标签。
                                          图标在 Port 左边,常驻可见(open 时深色 / close 时浅色)。
@@ -331,7 +331,7 @@
                                                       Data="M2,4 L8,9 L2,14 M9,4 L13,4 M9,14 L13,14" />
                                             </Viewbox>
                                         </Button>
-                                        <Button Content="⌨" FontSize="14" MinWidth="24" MinHeight="24"
+                                        <Button Content="⌨" FontSize="{StaticResource FontSizeBody}" MinWidth="24" MinHeight="24"
                                                 ToolTip="env 启动后,点此重新打开启动状态面板(3 阶段 + stdout 日志)。env 未启动时点击会提示"
                                                 Command="{Binding DataContext.ReopenStartStatusCommand,
                                                           RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -381,7 +381,7 @@
                                                     </Style.Triggers>
                                                 </Style>
                                             </Grid.Style>
-                                            <Button Content="!" FontSize="14" FontWeight="Bold" MinWidth="24" MinHeight="24"
+                                            <Button Content="!" FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" MinWidth="24" MinHeight="24"
                                                     Command="{Binding DataContext.ShowNodeStartupStatusCommand,
                                                               RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding}">
@@ -403,7 +403,7 @@
                                         </Grid>
                                         <Border Padding="8,2" CornerRadius="4"
                                                 Background="{DynamicResource BackgroundBrush}">
-                                            <TextBlock FontSize="11"
+                                            <TextBlock FontSize="{StaticResource FontSizeCaption}"
                                                        Foreground="{DynamicResource OnSurfaceBrush}">
                                                 <Run Text="Port " Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                                 <Run Text="{Binding Port, Mode=OneWay}" FontWeight="Bold" />
@@ -429,13 +429,13 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </Border.Style>
-                                        <TextBlock Text="{Binding BedDisplay}" FontSize="11"
+                                        <TextBlock Text="{Binding BedDisplay}" FontSize="{StaticResource FontSizeCaption}"
                                                    Foreground="{DynamicResource OnPrimaryBrush}" />
                                     </Border>
                                 </Grid>
 
                                 <!-- Row 1: Meta — PID + Python/BED profile + (Forge) 待装 torch hint -->
-                                <TextBlock Grid.Row="1" Margin="18,4,0,8" FontSize="11"
+                                <TextBlock Grid.Row="1" Margin="18,4,0,8" FontSize="{StaticResource FontSizeCaption}"
                                            Foreground="{DynamicResource OnSurfaceVariantBrush}">
                                     <Run Text="PID " />
                                     <Run Text="{Binding Pid, Mode=OneWay, TargetNullValue='-'}" />

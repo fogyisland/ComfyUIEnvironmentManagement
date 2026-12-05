@@ -39,7 +39,10 @@ public partial class SpotlightSearchBox : UserControl
                 e.Handled = true;
                 break;
             case Key.Enter:
-                Vm.EnterCommand.Execute(null);
+                // v1.0.0.x (2026-12-05):先查 CanExecute —— Execute 本身不检查,
+                // 空结果时回车会走到 ExecuteSelectedAsync(内部有边界保护,但这里更早短路)。
+                if (Vm.EnterCommand.CanExecute(null))
+                    Vm.EnterCommand.Execute(null);
                 e.Handled = true;
                 break;
             case Key.Down:

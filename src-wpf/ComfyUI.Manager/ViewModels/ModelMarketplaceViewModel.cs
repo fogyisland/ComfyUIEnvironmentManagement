@@ -274,7 +274,13 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
         // 3-state console visibility:任何 ConsoleLog 变化触发 IsConsoleVisible 重算
         ConsoleLog.CollectionChanged += OnConsoleLogChanged;
         // v0.6.22+:Models 集合变化触发 IsEmpty 重算 — empty overlay Visibility 用。
-        Models.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsEmpty));
+        Models.CollectionChanged += (_, _) =>
+        {
+            // v1.0.0.x (2026-12-05) 修复:IsEmptyAndNotBusy 也依赖 Models.Count,
+            // 之前只通知 IsEmpty → 加载结束后集合为空时,空态 overlay 不刷新。
+            OnPropertyChanged(nameof(IsEmpty));
+            OnPropertyChanged(nameof(IsEmptyAndNotBusy));
+        };
     }
 
     // —— Bindable properties ——

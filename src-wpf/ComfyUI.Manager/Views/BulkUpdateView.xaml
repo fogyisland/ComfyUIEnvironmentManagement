@@ -90,10 +90,10 @@
                     <TextBlock VerticalAlignment="Center">
                         <Run Text="{Binding DisplayName, Mode=OneWay}" FontSize="13"
                              Foreground="{DynamicResource OnSurfaceBrush}" />
-                        <Run Text=" (" FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                        <Run Text="{Binding InstalledEnvId, Mode=OneWay}" FontSize="11"
+                        <Run Text=" (" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                        <Run Text="{Binding InstalledEnvId, Mode=OneWay}" FontSize="{StaticResource FontSizeCaption}"
                              Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                        <Run Text=")" FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
+                        <Run Text=")" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                     </TextBlock>
                 </CheckBox>
             </Border>
@@ -112,7 +112,7 @@
                 <TextBlock Text="批量更新"
                            FontSize="{DynamicResource FontSizePageTitle}" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnSurfaceBrush}" />
-                <TextBlock FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                <TextBlock FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                            Margin="0,2,0,0">
                     <Run Text="环境:" />
                     <Run Text="{Binding EnvRows.Count, Mode=OneWay}" />
@@ -127,7 +127,7 @@
                 <Button Content="全选/反选 环境" Command="{Binding ToggleSelectAllEnvCommand}"
                         Style="{StaticResource MaterialButton}" Margin="0,0,6,0" />
                 <Button Content="开始" Command="{Binding StartCommand}" MinWidth="80"
-                        Style="{StaticResource MaterialButton}" Margin="0,0,6,0" />
+                        Style="{StaticResource AccentButton}" Margin="0,0,6,0" />
                 <Button Content="取消" Command="{Binding CancelCommand}" MinWidth="80"
                         Style="{StaticResource MaterialButton}" />
             </StackPanel>
@@ -147,7 +147,7 @@
                            Foreground="{DynamicResource ErrorBrush}">
                     <Run Text="⚠ 检测到正在运行的环境,更新前请先关闭" />
                 </TextBlock>
-                <TextBlock FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"
+                <TextBlock FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0" TextWrapping="Wrap"
                            Foreground="{DynamicResource OnSurfaceBrush}">
                     <Run Text="选中环境中包含正在运行的 ComfyUI 实例。git 操作期间 live 进程可能持有文件锁,导致 pull 失败或留下脏状态。" />
                     <Run Text="建议:切到「环境」页点击对应环境的「停止」按钮,确认关闭后再回来运行批量更新。" />
@@ -164,7 +164,7 @@
                     CornerRadius="6"
                     Visibility="{Binding Summary, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
                 <StackPanel>
-                    <TextBlock FontWeight="Bold" FontSize="14"
+                    <TextBlock FontWeight="Bold" FontSize="{StaticResource FontSizeBody}"
                                Foreground="{DynamicResource OnSurfaceBrush}">
                         <Run Text="完成:" />
                         <Run Text="{Binding Summary.Total, Mode=OneWay}" />
@@ -221,7 +221,7 @@
                                        TextAlignment="Center"
                                        Foreground="{DynamicResource OnSurfaceBrush}" />
                             <TextBlock Text="批量更新只支持 ComfyUI 模板环境，请在「环境管理」页新建"
-                                       FontSize="11" Margin="0,6,0,0"
+                                       FontSize="{StaticResource FontSizeCaption}" Margin="0,6,0,0"
                                        HorizontalAlignment="Center"
                                        TextWrapping="Wrap"
                                        TextAlignment="Center"
@@ -251,7 +251,7 @@
                                        HorizontalAlignment="Center"
                                        Foreground="{DynamicResource OnSurfaceBrush}" />
                             <TextBlock Text="勾选左侧环境,这里自动列出"
-                                       FontSize="11" Margin="0,4,0,0"
+                                       FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0"
                                        HorizontalAlignment="Center"
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                         </StackPanel>
