@@ -48,7 +48,7 @@ public class EnvironmentListViewLoadTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        StaJoin.Bounded(thread);
 
         if (caught is not null)
         {
@@ -90,7 +90,7 @@ public class EnvironmentListViewLoadTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        StaJoin.Bounded(thread);
 
         if (caught is not null)
         {
@@ -135,7 +135,7 @@ public class EnvironmentListViewLoadTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        StaJoin.Bounded(thread);
 
         if (caught is not null)
         {

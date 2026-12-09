@@ -32,6 +32,9 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
     // v0.6.22+:可选 settings 持久化钩子 — proxy toggle 写完设置后立即 Save(用户勾选
     // 期待下次重启生效)。null = 测试 ctor 不传,纯内存可写。
     private readonly SettingsRepository? _settingsRepo;
+    private readonly DownloadsQueueService? _downloadsQueue;
+    private CancellationTokenSource? _refreshCts;
+    private string? _lastError;
 
     private readonly List<ModelEntry> _allModels = new();
     // v0.6.22+:筛选后的全集(kind / NSFW / query 过滤之后)。页码分页建在这个集合上,
@@ -133,13 +136,15 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
         Func<ModelEntry, ModelVersionEntry, Task>? onDownloadToModels = null,
         // v1.0.0.x (2026-09-18) T51:test seam — 直接替代 dialog 调用,验证 command 行为
         // 不依赖 UI(WPF ShowDialog 会阻塞 STA test thread)。
-        Action<ModelEntry, ModelVersionEntry>? downloadToModelsOverride = null)
+        Action<ModelEntry, ModelVersionEntry>? downloadToModelsOverride = null,
+        DownloadsQueueService? downloadsQueue = null)
     {
         _marketplace = marketplace;
         _downloader = downloader;
         _settings = settings;
         _logger = logger;
         _settingsRepo = settingsRepo;
+        _downloadsQueue = downloadsQueue;
         // v1.0.0.x (2026-09-17):从 settings 初始化 NSFW 开关 — settings 关闭时 _includeNsfw
         // 起步就 false,UI checkbox 自动 unchecked。用户在 Settings 页改 settings 后再
         // 下次重启或重新打开 view 时才生效(R4 决策:settings POCO 无 INPC,跨 VM 通知复杂)。
@@ -519,11 +524,30 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
         }
     }
 
+    public string? LastError
+    {
+        get => _lastError;
+        private set
+        {
+            if (_lastError == value) return;
+            _lastError = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasLastError));
+        }
+    }
+
+    public bool HasLastError => !string.IsNullOrEmpty(_lastError);
+
     // —— Operations ——
     public async Task RefreshAsync()
     {
-        if (IsBusy) return;
+        var cts = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _refreshCts, cts);
+        try { prev?.Cancel(); } catch { }
+        try { prev?.Dispose(); } catch { }
+
         IsBusy = true;
+        LastError = null;
         _userHiddenConsole = false;  // reset user-hidden on new refresh
         // v0.6.22+:分页 — 切 query/source/filter 都从第一页开始。RefreshAsync 用 LoadPageAsync
         // 而不是 LoadAllAsync 是关键:LoadAllAsync 内部循环 maxResults=50 后就停,根本不知道
@@ -532,19 +556,28 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
         _nextCursor = null;
         try
         {
+            string? pageFailure = null;
             // v0.6.22++:Progress<string> 在 VM 端构造 — ctor 捕获 UI SynchronizationContext,
             // service 内 Report() 自动 marshal 回 UI 线程 → AppendConsole 安全。
-            var progress = new Progress<string>(line => AppendConsole(line));
+            var progress = new Progress<string>(line =>
+            {
+                AppendConsole(line);
+                if (line.Contains("] 失败:", StringComparison.Ordinal))
+                    pageFailure = line;
+            });
             // VM-side await MUST NOT use .ConfigureAwait(false) — continuation runs on UI sync ctx,
             // touching Models.Clear() / Add() requires WPF-friendly context.
             var (entries, nextCursor) = await _marketplace.LoadPageAsync(
                 _query, cursor: null, pageSize: 50, sourceFilter: _activeSource,
                 sort: _activeSort, period: _activePeriod,
                 progress: progress, includeNsfw: _includeNsfw, baseModel: _activeBaseModel.ApiValue(),
-                ct: CancellationToken.None);
+                ct: cts.Token);
+            if (cts.IsCancellationRequested) return;
             _allModels.Clear();
             _allModels.AddRange(entries);
             _nextCursor = nextCursor;
+            if (entries.Count == 0 && pageFailure is not null)
+                LastError = pageFailure;
             ApplyFilter();
             _logger?.Info("model-marketplace",
                 $"DEBUG refresh: _allModels={_allModels.Count} _filtered={_filtered.Count} Models={Models.Count} curPage={_currentPage}");
@@ -552,14 +585,22 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(LoadedCount));
             (LoadMoreCommand as RelayCommand)?.RaiseCanExecuteChanged();
         }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // 已被更新的 RefreshAsync 取代,静默退出。
+        }
         catch (Exception ex)
         {
             _logger?.Warn("model-marketplace", $"刷新失败: {ex.Message}");
             AppendConsole($"[错误] 刷新失败: {ex.Message}");
+            LastError = ex.Message;
         }
         finally
         {
-            IsBusy = false;
+            if (ReferenceEquals(_refreshCts, cts))
+            {
+                IsBusy = false;
+            }
         }
     }
 
@@ -580,7 +621,12 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
                 sort: _activeSort, period: _activePeriod,
                 progress: progress, includeNsfw: _includeNsfw, baseModel: _activeBaseModel.ApiValue(),
                 ct: CancellationToken.None);
-            _allModels.AddRange(entries);
+            var seen = _allModels.Select(m => (m.Source, m.SourceId)).ToHashSet();
+            foreach (var e in entries)
+            {
+                if (seen.Add((e.Source, e.SourceId)))
+                    _allModels.Add(e);
+            }
             _nextCursor = nextCursor;
             // 追加数据不动当前页码 —— 用户正在第 3 页时补拉不该把他弹回第 1 页。
             ApplyFilter(resetPage: false);
@@ -629,6 +675,22 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
     public async Task DownloadSelectedAsync()
     {
         if (SelectedVersions.Count == 0 || IsBusy) return;
+        var versions = SelectedVersions.ToList();
+        if (_downloadsQueue is not null)
+        {
+            foreach (var v in versions)
+            {
+                var kind = v.Parent.Kind;
+                var subfolder = kind.ToComfyUiSubfolder();
+                var fileName = ModelsPathHelper.DefaultFileName(v.Parent.Title, v.Name);
+                var targetPath = ModelsPathHelper.BuildTargetPath(
+                    _settings.DefaultModelsDirectory ?? "", subfolder, fileName);
+                _downloadsQueue.Enqueue(v.Parent, v, kind, targetPath);
+            }
+            SelectedVersions.Clear();
+            AppendConsole($"[队列] 已将 {versions.Count} 个模型加入下载队列（可在「模型下载」页查看进度与暂停）");
+            return;
+        }
         IsBusy = true;
         _userHiddenConsole = false;
         try
@@ -636,7 +698,6 @@ public class ModelMarketplaceViewModel : INotifyPropertyChanged
             // Progress<string> captures the current SynchronizationContext (UI thread) at
             // construction — Report() automatically marshals back to UI thread.
             var progress = new Progress<string>(line => AppendConsole(line));
-            var versions = SelectedVersions.ToList();
             // v0.6.22+:ModelsDirectory 字段已硬删,改用 DefaultModelsDirectory (同时担任 env-create
             // junction 目标 + 模型市场下载目录)。空字符串时 ModelDownloader 内部 fallback。
             var summary = await _downloader.DownloadBatchAsync(

@@ -189,7 +189,7 @@ public sealed class EnvStartStatusViewModelDispatchTests : IDisposable
         }) { IsBackground = true, Name = "EnvStartStatusDispatchTest-Bg" };
         bgThread.Start();
         bgDone.Wait(TimeSpan.FromSeconds(5));
-        bgThread.Join();
+        StaJoin.Bounded(bgThread, context: "EnvStartStatusDispatch");
         Assert.Single(status.LogLines);
         Assert.Equal("hello", status.LogLines[0]);
         Assert.NotEqual(uiThreadId, bgAddThreadId);

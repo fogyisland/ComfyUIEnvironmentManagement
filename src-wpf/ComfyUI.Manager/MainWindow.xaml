@@ -5,7 +5,7 @@
         xmlns:controls="clr-namespace:ComfyUI.Manager.Controls"
         xmlns:behaviors="clr-namespace:ComfyUI.Manager.Behaviors"
         xmlns:models="clr-namespace:ComfyUI.Manager.Models"
-        Title="ComfyUI 多环境管理系统" Height="700" Width="1100"
+        Title="ComfyUI Multiplatform Manager" Height="700" Width="1100"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BackgroundBrush}"
         Icon="pack://siteoforigin:,,,/assets/comfyuiLogo.png">
@@ -36,49 +36,43 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Menu Grid.Column="0">
-                <MenuItem Header="_文件(_F)">
-                    <MenuItem Header="_保存环境..."
+                <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuFile}">
+                    <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuSaveUi}"
                               Command="{Binding SaveUiPreferencesCommand}" />
-                    <MenuItem Header="_加载环境..."
+                    <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuLoadUi}"
                               Command="{Binding LoadUiPreferencesCommand}" />
                     <Separator />
-                    <MenuItem Header="打开项目文件夹"
+                    <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuOpenProjectFolder}"
                               Command="{Binding OpenProjectFolderCommand}" />
                     <Separator />
-                    <MenuItem Header="_退出"
+                    <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuExit}"
                               Command="{Binding ExitAppCommand}" />
                 </MenuItem>
-                <!-- TODO(resx): 工具菜单硬编码中文,后续 spec 应统一抽 resx。 -->
-                <MenuItem Header="_工具(_T)">
-                    <MenuItem Header="_打开 ComfyUI 设置..."
+                <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuTools}">
+                    <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuOpenComfySettings}"
                               Command="{Binding OpenComfySettingsJsonCommand}"
                               InputGestureText="comfy.settings.json" />
-                    <MenuItem Header="_打开 Models 配置..."
+                    <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuOpenExtraModels}"
                               Command="{Binding OpenExtraModelPathsYamlCommand}"
                               InputGestureText="extra_model_paths.yaml" />
                     <Separator />
-                    <MenuItem Header="打开日志目录"
+                    <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuOpenLogFolder}"
                               Command="{Binding OpenLogFolderCommand}" />
                     <Separator />
-                    <!-- v1.0.0 T11: removed "模板更新" MenuItem — 模板更新改到
-                         TemplateManagementView 每张模板卡的 "更新源码" 按钮(T9/T11)。
-                         工具菜单不再有全局模板更新入口。 -->
                 </MenuItem>
-                <!-- v1.0.0.x:把 4 个关于类顶级 dropdown 折成「_关于(_A)」一个顶级
-                     dropdown + 4 个子菜单项(关于系统 / ComfyUI课程 / ComfyUI群组 /
-                     赞助作者)。用户原话:"菜单中的关于系统、comfyui课程、comfyui群组、
-                     赞助作者 都是关于的二级菜单"。
-
-                     助记符:4 个子项各自的 Alt 字母照旧(About=_S, Courses=_C,
-                     Group=_G, Donate=_D)— 父菜单 _A 不冲突。 -->
-                <MenuItem Header="_关于(_A)">
-                    <MenuItem Header="_关于系统(_S)"
+                <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuHelp}">
+                    <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuHelpOverview}"
+                              Command="{Binding ShowHelpCommand}"
+                              InputGestureText="F1" />
+                </MenuItem>
+                <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuAbout}">
+                    <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuAboutSystem}"
                               Command="{Binding ShowAboutCommand}" />
-                    <MenuItem Header="_ComfyUI课程(_C)"
+                    <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuCourses}"
                               Command="{Binding ShowCoursesCommand}" />
-                    <MenuItem Header="_ComfyUI群组(_G)"
+                    <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuGroup}"
                               Command="{Binding ShowComfyUIGroupCommand}" />
-                    <MenuItem Header="_赞助作者(_D)"
+                    <MenuItem Header="{x:Static models:MainWindowLocalizable.MenuDonate}"
                               Command="{Binding ShowDonateQrCommand}" />
                 </MenuItem>
             </Menu>
@@ -110,12 +104,12 @@
                     <Border Width="28" Height="28" CornerRadius="{StaticResource RadiusSmall}"
                             Background="{DynamicResource PrimaryBrush}" VerticalAlignment="Center">
                         <TextBlock Text="C" Foreground="{DynamicResource OnPrimaryBrush}"
-                                   FontSize="15" FontWeight="Bold"
+                                   FontSize="{StaticResource FontSizeSubtitle}" FontWeight="Bold"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <StackPanel Margin="9,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="ComfyUI Manager" FontSize="13" FontWeight="SemiBold" />
-                        <TextBlock Text="{Binding StatusBar.Version}" FontSize="10"
+                        <TextBlock Text="ComfyUI Multiplatform Manager" FontSize="{StaticResource FontSizeSmall}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding StatusBar.Version}" FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                     </StackPanel>
                 </StackPanel>
@@ -134,7 +128,7 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="工作区" FontSize="10" FontWeight="SemiBold"
+                            <TextBlock Grid.Column="0" Text="{x:Static models:MainWindowLocalizable.GroupWorkspace}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold"
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                        Opacity="0.75" />
                             <Border Grid.Column="1" Height="1" Margin="10,0,0,0"
@@ -146,38 +140,38 @@
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Dashboard, Mode=OneWay}"
                                      Style="{StaticResource SidebarRadioButtonStyle}"
                                      Tag="M4,4 h16 v6 h-16 Z M4,14 h7 v6 h-7 Z M15,14 h5 v6 h-5 Z"
-                                     Content="应用总览" />
+                                     Content="{x:Static models:MainWindowLocalizable.NavDashboard}" />
                         <RadioButton x:Name="EnvironmentsButton" GroupName="SidebarNav"
                                      Command="{Binding ShowEnvironmentsCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Environments, Mode=OneWay}"
                                      Style="{StaticResource SidebarRadioButtonStyle}"
                                      Tag="M10,2 L18,6.5 V16 L10,20.5 L2,16 V6.5 Z M10,2 V20.5 M2,6.5 L10,11 L18,6.5"
-                                     Content="环境管理" />
+                                     Content="{x:Static models:MainWindowLocalizable.NavEnvironments}" />
                         <RadioButton x:Name="NodelistButton" GroupName="SidebarNav"
                                      Command="{Binding ShowNodelistViewCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Nodelist, Mode=OneWay}"
                                      Style="{StaticResource SidebarRadioButtonStyle}"
                                      Tag="M8,4 A3,3 0 1 0 8,10 A3,3 0 1 0 8,4 Z M16,14 A3,3 0 1 0 16,20 A3,3 0 1 0 16,14 Z M10,7 H16 M16,7 V14"
-                                     Content="节点市场" />
+                                     Content="{x:Static models:MainWindowLocalizable.NavNodelist}" />
                         <RadioButton x:Name="WorkflowsButton" GroupName="SidebarNav"
                                      Command="{Binding ShowWorkflowsCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Workflows, Mode=OneWay}"
                                      Style="{StaticResource SidebarRadioButtonStyle}"
                                      Tag="M4,5 h4 v14 h-4 Z M10,5 h4 v14 h-4 Z M16,5 h4 v14 h-4 Z"
-                                     Content="工作流库" />
+                                     Content="{x:Static models:MainWindowLocalizable.NavWorkflows}" />
                         <RadioButton x:Name="ModelsButton" GroupName="SidebarNav"
                                      Command="{Binding ShowModelsCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Models, Mode=OneWay}"
                                      Style="{StaticResource SidebarRadioButtonStyle}"
                                      Tag="M3,7 L12,2 L21,7 V17 L12,22 L3,17 Z M3,7 L12,12 L21,7 M12,12 V22"
-                                     Content="模型市场" />
+                                     Content="{x:Static models:MainWindowLocalizable.NavModels}" />
 
                         <Grid Margin="12,14,12,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="资源" FontSize="10" FontWeight="SemiBold"
+                            <TextBlock Grid.Column="0" Text="{x:Static models:MainWindowLocalizable.GroupResources}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold"
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                        Opacity="0.75" />
                             <Border Grid.Column="1" Height="1" Margin="10,0,0,0"
@@ -189,32 +183,32 @@
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Templates, Mode=OneWay}"
                                      Style="{StaticResource SidebarRadioButtonStyle}"
                                      Tag="M4,3 h16 v18 h-16 Z M8,8 h8 M8,12 h8 M8,16 h5"
-                                     Content="模板管理" />
+                                     Content="{x:Static models:MainWindowLocalizable.NavTemplates}" />
                         <RadioButton x:Name="DownloadsButton" GroupName="SidebarNav"
                                      Command="{Binding ShowDownloadsCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Downloads, Mode=OneWay}"
                                      Style="{StaticResource SidebarRadioButtonStyle}"
                                      Tag="M12,3 V15 M7,11 L12,16 L17,11 M4,19 h16"
-                                     Content="模型下载" />
+                                     Content="{x:Static models:MainWindowLocalizable.NavDownloads}" />
                         <RadioButton x:Name="LocalNodesButton" GroupName="SidebarNav"
                                      Command="{Binding ShowLocalNodesCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=LocalNodes, Mode=OneWay}"
                                      Style="{StaticResource SidebarRadioButtonStyle}"
                                      Tag="M3,6 h7 l2,2 h9 v11 h-18 Z"
-                                     Content="本地节点" />
+                                     Content="{x:Static models:MainWindowLocalizable.NavLocalNodes}" />
                         <RadioButton x:Name="BulkUpdateButton" GroupName="SidebarNav"
                                      Command="{Binding OpenBulkUpdateCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=BulkUpdate, Mode=OneWay}"
                                      Style="{StaticResource SidebarRadioButtonStyle}"
                                      Tag="M20,12 A8,8 0 1 1 12,4 M12,4 V8 M12,4 L15,7"
-                                     Content="批量更新" />
+                                     Content="{x:Static models:MainWindowLocalizable.NavBulkUpdate}" />
 
                         <Grid Margin="12,14,12,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="系统" FontSize="10" FontWeight="SemiBold"
+                            <TextBlock Grid.Column="0" Text="{x:Static models:MainWindowLocalizable.GroupSystem}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold"
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                        Opacity="0.75" />
                             <Border Grid.Column="1" Height="1" Margin="10,0,0,0"
@@ -226,13 +220,13 @@
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=Settings, Mode=OneWay}"
                                      Style="{StaticResource SidebarRadioButtonStyle}"
                                      Tag="M12,8 A4,4 0 1 0 12,16 A4,4 0 1 0 12,8 Z M12,2 V5 M12,19 V22 M2,12 H5 M19,12 H22 M5,5 L7,7 M17,17 L19,19 M19,5 L17,7 M7,17 L5,19"
-                                     Content="应用设置" />
+                                     Content="{x:Static models:MainWindowLocalizable.NavSettings}" />
                         <RadioButton x:Name="SystemStatusButton" GroupName="SidebarNav"
                                      Command="{Binding ShowSystemStatusCommand}"
                                      IsChecked="{Binding CurrentSection, Converter={StaticResource SectionEquality}, ConverterParameter=SystemStatus, Mode=OneWay}"
                                      Style="{StaticResource SidebarRadioButtonStyle}"
                                      Tag="M3,18 h18 M6,18 V13 M11,18 V8 M16,18 V11"
-                                     Content="系统状态" />
+                                     Content="{x:Static models:MainWindowLocalizable.NavSystemStatus}" />
                     </StackPanel>
                 </ScrollViewer>
 
@@ -247,7 +241,7 @@
                         Background="{DynamicResource SurfaceVariantBrush}"
                         BorderBrush="Transparent" BorderThickness="1"
                         Cursor="Hand"
-                        ToolTip="全局搜索(环境 / 节点 / 工作流 / 模板)">
+                        ToolTip="{x:Static models:MainWindowLocalizable.SearchTooltip}">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
                             <Border x:Name="Bd"
@@ -265,12 +259,12 @@
                         </ControlTemplate>
                     </Button.Template>
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="搜索" FontSize="11"
+                        <TextBlock Text="{x:Static models:MainWindowLocalizable.SearchText}" FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                         <Border Margin="8,0,0,0" Padding="5,1" CornerRadius="3"
                                 Background="{DynamicResource SurfaceBrush}"
                                 BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1">
-                            <TextBlock Text="Ctrl+K" FontSize="10"
+                            <TextBlock Text="Ctrl+K" FontSize="{StaticResource FontSizeCaption}"
                                        Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                         </Border>
                     </StackPanel>

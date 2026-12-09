@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:ComfyUI.Manager.Views"
              xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
+             xmlns:models="clr-namespace:ComfyUI.Manager.Models"
              xmlns:controls="clr-namespace:ComfyUI.Manager.Controls"
              d:DataContext="{d:DesignInstance Type=vm:SettingsViewModel}"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -20,7 +21,7 @@
                 BorderBrush="{DynamicResource OutlineBrush}"
                 BorderThickness="0,0,0,1">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Left" Text="设置"
+                <TextBlock DockPanel.Dock="Left" Text="{x:Static models:SettingsPageLocalizable.Title}"
                            FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold"
                            VerticalAlignment="Center"/>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
@@ -29,10 +30,10 @@
                                Foreground="{DynamicResource WarningBrush}"
                                Text="{Binding UnsavedCount, StringFormat='⚠ {0} 项未保存'}"
                                Visibility="{Binding HasUnsavedChanges, Converter={StaticResource BoolToVisibility}}"/>
-                    <Button Content="↩ 放弃" Width="80" Margin="0,0,8,0"
+                    <Button Content="{x:Static models:SettingsPageLocalizable.Discard}" Width="80" Margin="0,0,8,0"
                             Style="{StaticResource MaterialButton}"
                             Command="{Binding DiscardCommand}"/>
-                    <Button Content="💾 保存" Width="80"
+                    <Button Content="{x:Static models:SettingsPageLocalizable.Save}" Width="80"
                             Style="{StaticResource AccentButton}"
                             Command="{Binding SaveCommand}"/>
                 </StackPanel>
@@ -42,19 +43,52 @@
         <!-- v1.0.0.x (2026-12-02) UI 重塑:设置页改为居中容器 + 分区卡片。
              之前 MaxWidth=640 + HorizontalAlignment=Left → 表单挤在左侧窄列,
              右侧 2/3 全空,在大窗口下非常失衡。现在:
-             容器居中、最大 980,每个分区是一张 Surface 卡片,字段仍单列但拉宽。 -->
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="28,20,28,32" MaxWidth="980" HorizontalAlignment="Stretch">
+             左侧固定目录锚点栏 + 右侧居中内容容器(最大 980)。 -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="172"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0"
+                    Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource OutlineBrush}"
+                    BorderThickness="0,0,1,0"
+                    Padding="8,12">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <TextBlock Text="{x:Static models:SettingsPageLocalizable.Directory}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="8,0,8,6"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionGeneral}" Tag="General" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionMcp}" Tag="Mcp" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionDownloads}" Tag="Downloads" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionNodelistDirectory}" Tag="NodelistDirectory" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionForgePaths}" Tag="ForgePaths" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionPaths}" Tag="Paths" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionPipMirror}" Tag="PipMirror" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionCommonNodes}" Tag="CommonNodes" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionWorkflows}" Tag="Workflows" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionModels}" Tag="Models" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionPythonInterpreters}" Tag="PythonInterpreters" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionPythonDownload}" Tag="PythonDownload" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionEnvTools}" Tag="EnvTools" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                        <Button Content="{x:Static models:SettingsPageLocalizable.SectionExtraPaths}" Tag="ExtraPaths" Click="OnAnchorClicked" Style="{StaticResource GearIconButtonStyle}" HorizontalContentAlignment="Left" Padding="8,5"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <ScrollViewer x:Name="SettingsScrollViewer" Grid.Column="1" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="SettingsContentPanel" Margin="28,20,28,32" MaxWidth="980" HorizontalAlignment="Stretch">
 
             <!-- ============ 基础 ============ -->
             <Border Margin="0,0,0,10" Padding="0,0,0,6"
                     BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
-                <TextBlock x:Name="SectionGeneral" Text="基础" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold"
+                <TextBlock x:Name="SectionGeneral" Text="{x:Static models:SettingsPageLocalizable.SectionGeneral}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnSurfaceBrush}" />
             </Border>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
-                <TextBlock Text="语言" VerticalAlignment="Center"/>
+                <TextBlock Text="{x:Static models:SettingsPageLocalizable.Language}" VerticalAlignment="Center"/>
                 <TextBlock Text="⚠" FontSize="{StaticResource FontSizeCaption}" Margin="6,0,0,0"
                            VerticalAlignment="Center"
                            Foreground="{DynamicResource WarningBrush}"
@@ -63,10 +97,14 @@
             </StackPanel>
             <ComboBox ItemsSource="{Binding Languages}" SelectedItem="{Binding Language}"
                       Width="360" HorizontalAlignment="Left" />
+            <TextBlock Text="{x:Static models:SettingsPageLocalizable.LanguageRestartHint}"
+                       FontSize="{StaticResource FontSizeCaption}"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                       Margin="0,2,0,0" HorizontalAlignment="Left" />
             <!-- v0.6.9.3 T5:删 "主题模式" ComboBox — ThemeToggleButton 是唯一入口。
                  ThemeMode property 仍保留(SettingsViewModel ctor 启动时调 ThemeService.Apply 持久化恢复)。 -->
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
-                <TextBlock Text="Catalog 缓存 TTL(分钟)" VerticalAlignment="Center"/>
+                <TextBlock Text="{x:Static models:SettingsPageLocalizable.CacheTtl}" VerticalAlignment="Center"/>
                 <TextBlock Text="⚠" FontSize="{StaticResource FontSizeCaption}" Margin="6,0,0,0"
                            VerticalAlignment="Center"
                            Foreground="{DynamicResource WarningBrush}"
@@ -79,7 +117,7 @@
 
             <!-- v0.6.7.1: ComfyUI 启动就绪超时 -->
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
-                <TextBlock Text="ComfyUI 启动就绪超时(秒)" VerticalAlignment="Center"/>
+                <TextBlock Text="{x:Static models:SettingsPageLocalizable.StartupTimeout}" VerticalAlignment="Center"/>
                 <TextBlock Text="⚠" FontSize="{StaticResource FontSizeCaption}" Margin="6,0,0,0"
                            VerticalAlignment="Center"
                            Foreground="{DynamicResource WarningBrush}"
@@ -198,7 +236,7 @@
                     因为它们不等用户点「保存」就生效)。 -->
             <Border Margin="0,24,0,10" Padding="0,0,0,6"
                     BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
-                <TextBlock Text="MCP" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold"
+                <TextBlock x:Name="SectionMcp" Text="{x:Static models:SettingsPageLocalizable.SectionMcp}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnSurfaceBrush}" />
             </Border>
             <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
@@ -267,7 +305,11 @@
                        HorizontalAlignment="Left" />
 
             <!-- ============ v1.0.0.x (2026-09-18) T52 v2:下载 section ============ -->
-            <TextBlock Text="下载" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock x:Name="SectionDownloads" Text="{x:Static models:SettingsPageLocalizable.SectionDownloads}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
             <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                 <TextBlock Text="模型下载并发上限:" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <ComboBox x:Name="MaxConcurrentDownloadsCombo"
@@ -285,34 +327,12 @@
                            Visibility="{Binding Dirty[MaxConcurrentDownloads], Converter={StaticResource BoolToVisibility}}" />
             </StackPanel>
 
-            <!-- ============ v1.0.0.x (2026-09-17):模型市场 section ============
-                 默认关(避免尴尬),用户需在 marketplace 之外主动勾选才能看 NSFW 内容。
-                 ModelMarketplaceVM ctor 读这个字段初始化 _includeNsfw;关闭时强制
-                 marketplace NSFW checkbox 灰掉,getter 永远返 false。 -->
-            <TextBlock Text="模型市场" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold" Margin="0,24,0,8" />
-            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                <CheckBox Content="启用 NSFW 模型查询(关闭时不显示/不拉取 NSFW 内容,避免尴尬场景)"
-                          IsChecked="{Binding EnableNsfwInMarketplace}"
-                          VerticalAlignment="Center"/>
-                <TextBlock Text="⚠" FontSize="{StaticResource FontSizeCaption}" Margin="6,0,0,0"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource WarningBrush}"
-                           ToolTip="尚未保存"
-                           Visibility="{Binding Dirty[EnableNsfwInMarketplace], Converter={StaticResource BoolToVisibility}}"/>
-            </StackPanel>
-
-            <!-- ============ v1.0.0.x (2026-08-29):Forge 模型目录独立 section ============
-                 之前 ForgePathsGroupBox 嵌在「基础」section 里(DefaultModelsDirectory 下方),
-                 Forge 用户一眼看不到 6 个 per-type 配置;6 个 TextBox 也没有浏览按钮,只能手敲路径。
-                 用户原话:"forge 模型目录是单独的一个区域,然后这么六个配置项都使用浏览方式进行指向"。
-                 实施:提到顶级 section + 6 个「浏览...」按钮(DockPanel 镜像 DefaultModelsDirectory pattern)。
-                 留空 = Forge 走 cmd_args.py 内置 default;非空 = 该 sub-key 用绝对路径
-                 拼对应 dir 类 CLI arg 注入 Forge 启动命令(Forge fork 保留的标准 A1111 args)。
-                 ProcessLauncher.BuildStartCommand 读这里,下次 Forge env 启动生效。
-                 JumpToForgePaths 依赖 x:Name="ForgePathsGroupBox" 必须保留(防御:
-                 SettingsView.cs 注释也提到 FindName 找的就是这个 x:Name)。 -->
             <!-- v1.0.0.x (2026-09-05) feat/nodelist-directory:节点列表目录配置 -->
-            <TextBlock x:Name="SectionNodelistDirectory" Text="节点列表目录" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock x:Name="SectionNodelistDirectory" Text="{x:Static models:SettingsPageLocalizable.SectionNodelistDirectory}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
                 <TextBlock Text="含 custom-node-list.json 的根目录(递归)。点击扫描→NodeListScanner 解析所有 json + 拉 GitHub metadata + 写 scanned_nodes。"
                            VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="600" />
@@ -369,11 +389,15 @@
                 </StackPanel>
             </StackPanel>
 
-            <TextBlock x:Name="SectionForgePaths" Text="Forge 模型目录" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock x:Name="SectionForgePaths" Text="{x:Static models:SettingsPageLocalizable.SectionForgePaths}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
             <TextBlock Text="Forge env 启动时通过 6 个 CLI 参数(--ckpt-dir / --vae-dir / --lora-dir / --embeddings-dir / --hypernetwork-dir / --controlnet-dir)指定的 per-type 路径。"
-                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="600"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,8" TextWrapping="Wrap"
                        HorizontalAlignment="Left" />
-            <GroupBox x:Name="ForgePathsGroupBox" Header="Forge 模型目录" Margin="0,0,0,0" Padding="8">
+            <GroupBox x:Name="ForgePathsGroupBox" Margin="0,0,0,0" Padding="8">
                 <!-- v1.0.0.x (2026-09-05) followup:6 个 per-type 字段改 1 列 6 横条 ——
                      用户原话"forge 模型目录采用多个横条方式,不是现在的 3X2 而是 6个设置排下来"。
                      之前 UniformGrid Columns="3" 3X2 网格 → 每行 3 个,纵向挤。
@@ -494,7 +518,11 @@
                        HorizontalAlignment="Left" />
 
             <!-- ============ 路径 ============ -->
-            <TextBlock x:Name="SectionPaths" Text="路径" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock x:Name="SectionPaths" Text="{x:Static models:SettingsPageLocalizable.SectionPaths}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
 
             <!-- v1.0.0.x #630: 系统模板库目录加回 Settings 页 ——
                  v1.0.0.x 用户改名为"模板路径",改用 ResolveAsAbsolute 自动 seed 当前项目根
@@ -522,7 +550,11 @@
                        HorizontalAlignment="Left" />
 
             <!-- ============ v0.6.11++ Pip 镜像 ============ -->
-            <TextBlock x:Name="SectionPipMirror" Text="Pip 镜像" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock x:Name="SectionPipMirror" Text="{x:Static models:SettingsPageLocalizable.SectionPipMirror}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
             <TextBlock Text="选择 pip 镜像源(影响 ComfyUI / ComfyUI Manager 依赖安装,BED 仍走 pytorch.org)"
                        FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
@@ -559,7 +591,11 @@
                        Margin="0,4,0,0" TextWrapping="Wrap" MaxWidth="480" HorizontalAlignment="Left" />
 
             <!-- ============ v0.6.11++ 常规节点 ============ -->
-            <TextBlock x:Name="SectionCommonNodes" Text="常规节点" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock x:Name="SectionCommonNodes" Text="{x:Static models:SettingsPageLocalizable.SectionCommonNodes}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
             <TextBlock Text="env-create 或装依赖末尾自动克隆以下节点(已装自动跳过)。Built-in 不可删,可取消勾选;User-added 可删可改 Id。"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
@@ -766,7 +802,11 @@
             </DockPanel>
 
             <!-- ============ v0.6.19:工作流市场 ============ -->
-            <TextBlock x:Name="SectionWorkflows" Text="工作流市场" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock x:Name="SectionWorkflows" Text="{x:Static models:SettingsPageLocalizable.SectionWorkflows}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
             <TextBlock Text="共享 workflows 目录(留空 = 默认 workflows/),以及 3 个工作流来源的开关。"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="360"
                        HorizontalAlignment="Left" />
@@ -833,10 +873,26 @@
             </StackPanel>
 
             <!-- ============ v0.6.21 + v0.6.22+:模型市场(扩展) ============ -->
-            <TextBlock x:Name="SectionModels" Text="模型市场" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock x:Name="SectionModels" Text="{x:Static models:SettingsPageLocalizable.SectionModels}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
             <TextBlock Text="下载到「全局默认 Models 目录」(见「环境/工具」段,可改路径)。下载完成后通过 env-start junction 链接到 env 的对应子目录(checkpoint/lora/vae/...)。"
-                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,8" TextWrapping="Wrap" MaxWidth="360"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,8" TextWrapping="Wrap"
                        HorizontalAlignment="Left" />
+
+            <!-- v1.0.0.x (2026-09-17):NSFW 查询开关合并至模型市场分区 -->
+            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <CheckBox Content="启用 NSFW 模型查询(关闭时不显示/不拉取 NSFW 内容,避免尴尬场景)"
+                          IsChecked="{Binding EnableNsfwInMarketplace}"
+                          VerticalAlignment="Center"/>
+                <TextBlock Text="⚠" FontSize="{StaticResource FontSizeCaption}" Margin="6,0,0,0"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource WarningBrush}"
+                           ToolTip="尚未保存"
+                           Visibility="{Binding Dirty[EnableNsfwInMarketplace], Converter={StaticResource BoolToVisibility}}"/>
+            </StackPanel>
 
             <!-- CivitAI enabled + mirror sub-block -->
             <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
@@ -1098,7 +1154,7 @@
             <!-- ============ Python 解释器(v0.6.5.6) ============ -->
             <Border Margin="0,24,0,10" Padding="0,0,0,6"
                     BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
-                <TextBlock x:Name="SectionPythonInterpreters" Text="Python 解释器" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold"
+                <TextBlock x:Name="SectionPythonInterpreters" Text="{x:Static models:SettingsPageLocalizable.SectionPythonInterpreters}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnSurfaceBrush}" />
             </Border>
             <TextBlock Text="可定义多个,选一个作为新建环境 auto-fill 的默认解释器"
@@ -1173,13 +1229,14 @@
             <!-- 独立区块:+ 添加版本 → 选 3.11/3.12/3.13 → 右侧「下载」 → 装到 PythonEnv/<版本>/ -->
             <Border Margin="0,24,0,10" Padding="0,0,0,6"
                     BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
-                <TextBlock Text="Python 版本下载" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold"
+                <TextBlock x:Name="SectionPythonDownload" Text="{x:Static models:SettingsPageLocalizable.SectionPythonDownload}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnSurfaceBrush}" />
             </Border>
             <TextBlock Text="下载完整 Python 到 PythonEnv/&lt;版本&gt;/ 目录,创建环境时可用该版本建 venv(仅用于 bootstrap,不预装包)"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,8"
                        TextWrapping="Wrap" />
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,4"
+                        Visibility="{Binding IsDownloadingPython, Converter={StaticResource BoolToVisibility}}">
                 <Button Content="取消下载" HorizontalAlignment="Left"
                         Command="{Binding CancelDownloadPythonVersionCommand}"
                         Style="{StaticResource MaterialButton}" />
@@ -1210,7 +1267,7 @@
             <!-- ============ 环境 / 工具 ============ -->
             <Border Margin="0,24,0,10" Padding="0,0,0,6"
                     BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
-                <TextBlock x:Name="SectionEnvTools" Text="环境 / 工具" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold"
+                <TextBlock x:Name="SectionEnvTools" Text="{x:Static models:SettingsPageLocalizable.SectionEnvTools}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnSurfaceBrush}" />
             </Border>
 
@@ -1291,7 +1348,7 @@
                     CornerRadius="4"
                     Visibility="{Binding ShowsIgnoredProxyUrlWarning, Converter={StaticResource BoolToVisibility}}">
                 <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="⚠" FontSize="13" Foreground="{DynamicResource WarningBrush}"
+                    <TextBlock Text="⚠" FontSize="{StaticResource FontSizeSmall}" Foreground="{DynamicResource WarningBrush}"
                                VerticalAlignment="Center"/>
                     <TextBlock Margin="6,0,0,0" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap"
                                Foreground="{DynamicResource OnWarningBrush}"
@@ -1301,7 +1358,11 @@
             </Border>
 
             <!-- ============ 高级:额外 paths 表格 ============ -->
-            <TextBlock x:Name="SectionExtraPaths" Text="高级 — 额外路径" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold" Margin="0,24,0,8" />
+            <Border Margin="0,24,0,10" Padding="0,0,0,6"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock x:Name="SectionExtraPaths" Text="{x:Static models:SettingsPageLocalizable.SectionExtraPaths}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource OnSurfaceBrush}" />
+            </Border>
             <ItemsControl ItemsSource="{Binding ExtraPaths}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
@@ -1343,7 +1404,7 @@
                  ScaleTransform 而非 Height/Width 避免 layout invalidate,Opacity 走 GPU 合成。
                  当前 CheckUpdateCommand 同步完成所以 pulse 几乎看不到,IsChecking 留给
                  future async 检查接线(spec §4.4)。 -->
-            <Button Content="检查更新" Margin="0,32,0,16"
+            <Button Content="{x:Static models:SettingsPageLocalizable.CheckUpdate}" Margin="0,32,0,16"
                     Command="{Binding CheckUpdateCommand}"
                     HorizontalAlignment="Left">
                 <Button.Style>
@@ -1373,7 +1434,8 @@
                     </Style>
                 </Button.Style>
             </Button>
-        </StackPanel>
-    </ScrollViewer>
+            </StackPanel>
+        </ScrollViewer>
+        </Grid>
     </Grid>
 </UserControl>

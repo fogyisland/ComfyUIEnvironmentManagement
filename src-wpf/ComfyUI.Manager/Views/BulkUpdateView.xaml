@@ -70,7 +70,7 @@
                     </Ellipse>
                     <TextBlock Grid.Column="1" Text="{Binding DisplayName}"
                                VerticalAlignment="Center"
-                               FontSize="13"
+                               FontSize="{StaticResource FontSizeSmall}"
                                Foreground="{DynamicResource OnSurfaceBrush}" />
                     <CheckBox Grid.Column="2" IsChecked="{Binding Selected}"
                               VerticalAlignment="Center"
@@ -88,7 +88,7 @@
                     CornerRadius="6">
                 <CheckBox IsChecked="{Binding Selected}" VerticalAlignment="Center">
                     <TextBlock VerticalAlignment="Center">
-                        <Run Text="{Binding DisplayName, Mode=OneWay}" FontSize="13"
+                        <Run Text="{Binding DisplayName, Mode=OneWay}" FontSize="{StaticResource FontSizeSmall}"
                              Foreground="{DynamicResource OnSurfaceBrush}" />
                         <Run Text=" (" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                         <Run Text="{Binding InstalledEnvId, Mode=OneWay}" FontSize="{StaticResource FontSizeCaption}"
@@ -143,7 +143,7 @@
                 CornerRadius="6"
                 Visibility="{Binding HasRunningSelectedEnv, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
             <StackPanel>
-                <TextBlock FontWeight="Bold" FontSize="13"
+                <TextBlock FontWeight="Bold" FontSize="{StaticResource FontSizeSmall}"
                            Foreground="{DynamicResource ErrorBrush}">
                     <Run Text="⚠ 检测到正在运行的环境,更新前请先关闭" />
                 </TextBlock>
@@ -215,7 +215,7 @@
                                  空态文案指引用户去建 ComfyUI env。 -->
                             <!-- v1.0.0.x (2026-12-02):空态文案加 TextWrapping ——
                                  之前被三列等宽布局裁掉右半边("支持 ComfyUI 模板环境,请去「环…")。 -->
-                            <TextBlock Text="还没有任何 ComfyUI 环境" FontSize="13"
+                            <TextBlock Text="还没有任何 ComfyUI 环境" FontSize="{StaticResource FontSizeSmall}"
                                        HorizontalAlignment="Center"
                                        TextWrapping="Wrap"
                                        TextAlignment="Center"
@@ -247,7 +247,7 @@
                     <Border Visibility="{Binding UpdateItems.Count, Converter={StaticResource ZeroCountToVisibility}}"
                             HorizontalAlignment="Center" VerticalAlignment="Center" Padding="16">
                         <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="选中环境后才有更新项" FontSize="13"
+                            <TextBlock Text="选中环境后才有更新项" FontSize="{StaticResource FontSizeSmall}"
                                        HorizontalAlignment="Center"
                                        Foreground="{DynamicResource OnSurfaceBrush}" />
                             <TextBlock Text="勾选左侧环境,这里自动列出"
@@ -274,7 +274,7 @@
                     <Border Visibility="{Binding Rows.Count, Converter={StaticResource ZeroCountToVisibility}}"
                             HorizontalAlignment="Center" VerticalAlignment="Center" Padding="16">
                         <TextBlock Text="勾选中列更新项 → 点「开始」"
-                                   FontSize="13"
+                                   FontSize="{StaticResource FontSizeSmall}"
                                    Foreground="{DynamicResource OnSurfaceBrush}" />
                     </Border>
                     <DataGrid x:Name="RowsGrid"

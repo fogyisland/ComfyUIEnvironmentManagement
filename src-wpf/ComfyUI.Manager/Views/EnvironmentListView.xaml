@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:v="clr-namespace:ComfyUI.Manager.Views"
              xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
+             xmlns:models="clr-namespace:ComfyUI.Manager.Models"
              xmlns:controls="clr-namespace:ComfyUI.Manager.Controls">
     <DockPanel>
         <!-- 顶部:section 标题 + 工具栏 (Grid 3 列:标题 | spacer | 操作) -->
@@ -13,7 +14,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                <TextBlock Text="环境管理"
+                <TextBlock Text="{x:Static models:CoreViewsLocalizable.EnvListTitle}"
                            FontSize="{DynamicResource FontSizePageTitle}" FontWeight="SemiBold"
                            Foreground="{DynamicResource OnSurfaceBrush}" />
                 <TextBlock Text="{Binding Environments.Count, StringFormat='共 {0} 个环境'}"
@@ -21,9 +22,25 @@
                            Margin="0,2,0,0" />
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Content="刷新" Command="{Binding RefreshCommand}"
+                <TextBox Width="180" Padding="6,4" Margin="0,0,4,0"
+                         Text="{Binding SearchFilter, UpdateSourceTrigger=PropertyChanged}"
+                         Background="{DynamicResource SurfaceVariantBrush}"
+                         Foreground="{DynamicResource OnSurfaceBrush}"
+                         BorderBrush="{DynamicResource OutlineBrush}"
+                         ToolTip="按环境名称、模板类型或端口筛选"
+                         Visibility="{Binding Environments.Count, Converter={StaticResource InverseZeroCountToVisibility}}" />
+                <ToggleButton Content="{x:Static models:CoreViewsLocalizable.EnvListOnlyRunning}" IsChecked="{Binding OnlyRunningFilter, Mode=TwoWay}"
+                              Margin="0,0,6,0" Padding="8,4"
+                              ToolTip="仅显示当前正在运行的环境"
+                              Visibility="{Binding Environments.Count, Converter={StaticResource InverseZeroCountToVisibility}}" />
+                <Button Content="✕" Command="{Binding ClearFilterCommand}"
+                        AutomationProperties.Name="清除环境筛选" ToolTip="清除筛选"
+                        Style="{StaticResource GearIconButtonStyle}"
+                        Margin="0,0,6,0" Padding="6,2"
+                        Visibility="{Binding HasActiveFilter, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}" />
+                <Button Content="{x:Static models:CoreViewsLocalizable.EnvListRefresh}" Command="{Binding RefreshCommand}"
                         Style="{StaticResource MaterialButton}" />
-                <Button Content="+ 新建环境" Command="{Binding CreateCommand}"
+                <Button Content="{x:Static models:CoreViewsLocalizable.EnvListCreate}" Command="{Binding CreateCommand}"
                         Style="{StaticResource AccentButton}" Margin="6,0,0,0" />
             </StackPanel>
         </Grid>
@@ -187,7 +204,7 @@
                                     Style="{StaticResource MaterialButton}" />
                             <Button Content="安装节点" Command="{Binding InstallCommand}"
                                     Style="{StaticResource MaterialButton}" Margin="6,0,0,0" />
-                            <Button Content="✕" Margin="6,0,0,0"
+                            <Button Content="✕" Margin="6,0,0,0" ToolTip="关闭节点管理" AutomationProperties.Name="关闭节点管理"
                                     Click="OnNodeManagementCloseClicked"
                                     Style="{StaticResource GearIconButtonStyle}"
                                     Foreground="{DynamicResource OnSurfaceBrush}" />
@@ -222,10 +239,10 @@
                 <StackPanel HorizontalAlignment="Center">
                     <TextBlock Text="📦" FontSize="48" HorizontalAlignment="Center"
                                Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                    <TextBlock Text="还没有任何环境" FontSize="{StaticResource FontSizeCardTitle}" Margin="0,8,0,4"
+                    <TextBlock Text="{x:Static models:CoreViewsLocalizable.EnvListEmptyTitle}" FontSize="{StaticResource FontSizeCardTitle}" Margin="0,8,0,4"
                                HorizontalAlignment="Center"
                                Foreground="{DynamicResource OnSurfaceBrush}" />
-                    <TextBlock Text="点右上角「+ 新建环境」开始"
+                    <TextBlock Text="{x:Static models:CoreViewsLocalizable.EnvListEmptyHint}"
                                FontSize="{StaticResource FontSizeSmall}" HorizontalAlignment="Center"
                                Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                 </StackPanel>
@@ -321,24 +338,33 @@
                                         <!-- v0.6.22 T4:进入虚拟环境图标按钮 — 在 ⌨ 左边,terminal <Path>
                                              图标(无 emoji per v0.6.17.1)。点开新 cmd.exe /k cd 到 venv。 -->
                                         <Button MinWidth="24" MinHeight="24"
+                                                AutomationProperties.Name="打开虚拟环境终端"
                                                 ToolTip="在新窗口中打开该环境的虚拟环境(cmd.exe)"
                                                 Command="{Binding DataContext.OpenVenvCommand,
                                                           RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding}"
                                                 Style="{StaticResource GearIconButtonStyle}">
                                             <Viewbox Width="14" Height="14">
-                                                <Path Fill="{DynamicResource OutlineBrush}"
+                                                <!-- 2026-12-06:原本 Fill={DynamicResource OutlineBrush} ——
+                                                     OutlineBrush 是描边色(浅色主题 #D3CFC8 对 Surface 只有
+                                                     1.4:1),这个图标在两套主题下都几乎看不见。
+                                                     改用次要文字色 OnSurfaceVariantBrush(6.6~7.1:1)。 -->
+                                                <Path Fill="{DynamicResource OnSurfaceVariantBrush}"
                                                       Data="M2,4 L8,9 L2,14 M9,4 L13,4 M9,14 L13,14" />
                                             </Viewbox>
                                         </Button>
-                                        <Button Content="⌨" FontSize="{StaticResource FontSizeBody}" MinWidth="24" MinHeight="24"
+                                        <Button Content="⌨" AutomationProperties.Name="打开启动状态面板" FontSize="{StaticResource FontSizeBody}" MinWidth="24" MinHeight="24"
                                                 ToolTip="env 启动后,点此重新打开启动状态面板(3 阶段 + stdout 日志)。env 未启动时点击会提示"
                                                 Command="{Binding DataContext.ReopenStartStatusCommand,
                                                           RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding}">
                                             <Button.Style>
                                                 <Style TargetType="Button" BasedOn="{StaticResource GearIconButtonStyle}">
-                                                    <Setter Property="Foreground" Value="{DynamicResource OutlineBrush}" />
+                                                    <!-- 2026-12-06:原本 OutlineBrush(描边色)当文字色 ——
+                                                         对 Surface 只有 1.4:1,⌨ 字形在两套主题下都看不见。
+                                                         改用 OnSurfaceVariantBrush;下面 DataTrigger 命中
+                                                         「该 env 面板开着」时仍切到 OnSurfaceBrush(更醒目)。 -->
+                                                    <Setter Property="Foreground" Value="{DynamicResource OnSurfaceVariantBrush}" />
                                                     <!-- v0.6.17.1:DataTrigger.Value 不能挂 {Binding}(非
                                                          DependencyProperty,WPF 启动崩)。改用 MultiBinding
                                                          把 VM.ActiveStartStatusEnvId + this.Id 喂给

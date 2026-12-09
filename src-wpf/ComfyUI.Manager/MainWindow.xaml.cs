@@ -66,6 +66,12 @@ public partial class MainWindow : Window
                 Key = Key.Escape,
                 Command = vm.CloseSpotlightCommand,
             });
+            // v1.0.0.x (2026-12-09):F1 打开帮助窗口。
+            InputBindings.Add(new KeyBinding
+            {
+                Key = Key.F1,
+                Command = vm.ShowHelpCommand,
+            });
 
             // v1.0.0.x (2026-12-03):浮层打开 / 关闭时把焦点交给搜索框 / 还给主窗口。
             // 先主动读一次 Spotlight 强制构造 —— 浮层 XAML 绑定依赖它非 null,

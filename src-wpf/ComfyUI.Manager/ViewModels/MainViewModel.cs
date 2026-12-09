@@ -426,6 +426,8 @@ public class MainViewModel : ViewModelBase
     public RelayCommand ShowCoursesCommand { get; }       // v1.0.0:顶级 dropdown "ComfyUI 课程" → ComfyUICoursesWindow
     public RelayCommand ShowComfyUIGroupCommand { get; }   // v1.0.0:顶级 dropdown "ComfyUI 群组" → ComfyUIGroupQrWindow
     public RelayCommand ShowDonateQrCommand { get; }       // v0.6.5.21 hotfix:菜单直接打开赞助二维码独立窗口
+    // v1.0.0.x (2026-12-09):帮助窗口(左侧功能域导航 + 右侧功能卡片)
+    public RelayCommand ShowHelpCommand { get; }
     // v0.6.9 T7:Spotlight 全局搜索。MainWindow.xaml.cs 在 OnLoaded 把 Ctrl+K 绑到
     // OpenSpotlightCommand(等 DataContext 就绪)。CloseSpotlightCommand 给 Esc 键用。
     public RelayCommand OpenSpotlightCommand { get; }
@@ -609,27 +611,35 @@ public class MainViewModel : ViewModelBase
         _downloadsQueueService = new DownloadsQueueService(
             downloadAsync: async (version, modelsDir, log, progress, kindOverride, ct) =>
             {
+                using var dlHttp = CreateModelDownloadHttpClient(TimeSpan.FromMinutes(30));
                 var dl = new ModelDownloader(
-                    new HttpClient { Timeout = TimeSpan.FromMinutes(30) },
+                    dlHttp,
                     logger: _logger,
                     civitaiToken: _settings.CivitAiApiToken);
                 return await dl.DownloadAsync(version, modelsDir, log, progress, kindOverride, ct).ConfigureAwait(false);
             },
-            probeSizeAsync: (url, ct) =>
+            probeSizeAsync: async (url, ct) =>
             {
-                // v1.0.0.x (2026-09-23) T57:Enqueue fallback HEAD probe —
-                // 复用 ModelDownloader 的 HttpClient (proxy / handler 一致),
-                // 每次 Enqueue new 一个 short-lived downloader (5s probe 用完即弃,避免 30min timeout 占用)。
+                using var probeHttp = CreateModelDownloadHttpClient(TimeSpan.FromSeconds(10));
                 var probe = new ModelDownloader(
-                    new HttpClient { Timeout = TimeSpan.FromSeconds(10) },
+                    probeHttp,
                     logger: _logger,
                     civitaiToken: _settings.CivitAiApiToken);
-                return probe.ProbeContentLengthAsync(url, ct);
+                return await probe.ProbeContentLengthAsync(url, ct).ConfigureAwait(false);
             },
             repo: _downloadsRepository,
             modelsDir: _settings.DefaultModelsDirectory ?? "",
             maxConcurrent: _settings.MaxConcurrentDownloads,
-            logger: _logger);
+            logger: _logger,
+            downloadToTargetAsync: async (version, modelsDir, targetPath, log, progress, kindOverride, ct) =>
+            {
+                using var dlHttp = CreateModelDownloadHttpClient(TimeSpan.FromMinutes(30));
+                var dl = new ModelDownloader(
+                    dlHttp,
+                    logger: _logger,
+                    civitaiToken: _settings.CivitAiApiToken);
+                return await dl.DownloadAsync(version, modelsDir, log, progress, kindOverride, ct, targetPath).ConfigureAwait(false);
+            });
 
         // v1.0.0.x (2026-09-23) T56:DownloadsQueueService 启动期 reload —
         // 此前 LoadFromDiskAsync 仅测试调用,生产 0 caller,重启后历史 Completed/Failed
@@ -676,6 +686,13 @@ public class MainViewModel : ViewModelBase
         ShowCoursesCommand = new RelayCommand(_ => ShowCourses());
         ShowComfyUIGroupCommand = new RelayCommand(_ => ShowComfyUIGroup());
         ShowDonateQrCommand = new RelayCommand(_ => ShowDonateQr());
+        // v1.0.0.x (2026-12-09):帮助窗口 —— 左导航 + 右功能卡片,可一键跳转。
+        ShowHelpCommand = new RelayCommand(_ =>
+        {
+            var owner = Application.Current?.MainWindow;
+            if (owner is null) return;
+            HelpWindow.Show(owner, OpenHelpTarget);
+        });
         // v0.6.9 T7:Ctrl+K 打开 Spotlight popup。MainWindow.xaml.cs 在 OnLoaded 后注入 KeyBinding。
         OpenSpotlightCommand = new RelayCommand(_ => OpenSpotlight());
         CloseSpotlightCommand = new RelayCommand(_ => Spotlight?.Close());
@@ -851,7 +868,8 @@ public class MainViewModel : ViewModelBase
             _modelMarketplaceViewModel = new ModelMarketplaceViewModel(
                 marketplace, downloader, _settings, logger: _logger,
                 settingsRepo: _settingsRepo,
-                onDownloadToModels: ShowDownloadToModelsDialogAsync);
+                onDownloadToModels: ShowDownloadToModelsDialogAsync,
+                downloadsQueue: _downloadsQueueService);
             _modelMarketplaceView = ModelMarketplaceViewFactory is null
                 ? new ModelMarketplaceView { DataContext = _modelMarketplaceViewModel }
                 : ModelMarketplaceViewFactory(_modelMarketplaceViewModel) as ModelMarketplaceView;
@@ -1539,6 +1557,59 @@ public class MainViewModel : ViewModelBase
     /// <summary>测试用:获取当前缓存的 BulkUpdate VM(若有),验证 OpenBulkUpdate 复用同一实例。</summary>
     internal BulkUpdateViewModel? CurrentBulkUpdateViewModel => _bulkUpdateViewModel;
 
+    /// <summary>
+    /// v1.0.0.x (2026-12-09):帮助窗口「打开」按钮的路由分发。
+    /// 主页面 = section 名;window:* = 独立窗口;cmd:* = 菜单命令。
+    /// 未知 key 静默忽略(帮助页数据与代码不同步时不应崩)。
+    /// </summary>
+    private void OpenHelpTarget(string routeKey)
+    {
+        if (string.IsNullOrWhiteSpace(routeKey)) return;
+
+        if (routeKey.StartsWith(HelpRouteTarget.WindowPrefix, StringComparison.Ordinal))
+        {
+            var owner = Application.Current?.MainWindow;
+            if (owner is null) return;
+            switch (routeKey.Substring(HelpRouteTarget.WindowPrefix.Length))
+            {
+                case "About": AboutDialog.Show(owner, _projectRoot); break;
+                case "Courses": ShowCourses(); break;
+                case "Group": ShowComfyUIGroup(); break;
+                case "Donate": ShowDonateQr(); break;
+            }
+            return;
+        }
+
+        if (routeKey.StartsWith(HelpRouteTarget.CommandPrefix, StringComparison.Ordinal))
+        {
+            switch (routeKey.Substring(HelpRouteTarget.CommandPrefix.Length))
+            {
+                case "OpenProjectFolder": OpenProjectFolderCommand.Execute(null); break;
+                case "OpenLogFolder": OpenLogFolderCommand.Execute(null); break;
+                case "OpenComfySettingsJson": OpenComfySettingsJsonCommand.Execute(null); break;
+                case "OpenExtraModelPathsYaml": OpenExtraModelPathsYamlCommand.Execute(null); break;
+                case "Spotlight": OpenSpotlightCommand.Execute(null); break;
+            }
+            return;
+        }
+
+        // 主页面:复用已有命令(section 名与 ResolveCurrentViewName 的产出保持一致)。
+        switch (routeKey)
+        {
+            case "Dashboard": ShowDashboardCommand.Execute(null); break;
+            case "Environments": ShowEnvironmentsCommand.Execute(null); break;
+            case "Nodelist": ShowNodelistViewCommand.Execute(null); break;
+            case "Workflows": ShowWorkflowsCommand.Execute(null); break;
+            case "Models": ShowModelsCommand.Execute(null); break;
+            case "Templates": ShowTemplateManagementCommand.Execute(null); break;
+            case "Downloads": ShowDownloadsCommand.Execute(null); break;
+            case "LocalNodes": ShowLocalNodesCommand.Execute(null); break;
+            case "BulkUpdate": OpenBulkUpdateCommand.Execute(null); break;
+            case "Settings": ShowSettingsCommand.Execute(null); break;
+            case "SystemStatus": ShowSystemStatusCommand.Execute(null); break;
+        }
+    }
+
     private void OpenSpotlight()
     {
         var vm = Spotlight;
@@ -1698,6 +1769,14 @@ public class MainViewModel : ViewModelBase
             MessageBoxResult.No  => UnsavedChoice.Discard,
             _                    => UnsavedChoice.Cancel,
         };
+    }
+
+    private HttpClient CreateModelDownloadHttpClient(TimeSpan timeout)
+    {
+        var proxy = Infrastructure.HttpProxyConfig.From(_settings);
+        var client = _httpBuilder?.Invoke(proxy) ?? new HttpClient();
+        client.Timeout = timeout;
+        return client;
     }
 
     /// <summary>

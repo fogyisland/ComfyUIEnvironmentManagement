@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -123,37 +123,7 @@
   <data name="DepPanel_冲突_1_2" xml:space="preserve">
     <value>冲突: %1 (%2)</value>
   </data>
-  <data name="EnvironmentDetailPanel_运行中" xml:space="preserve">
-    <value>运行中</value>
-  </data>
-  <data name="EnvironmentDetailPanel_已停止" xml:space="preserve">
-    <value>已停止</value>
-  </data>
-  <data name="EnvironmentDetailPanel_端口_1" xml:space="preserve">
-    <value>端口: %1</value>
-  </data>
-  <data name="EnvironmentDetailPanel_Python_1" xml:space="preserve">
-    <value>Python: %1</value>
-  </data>
-  <data name="EnvironmentDetailPanel_启动" xml:space="preserve">
-    <value>启动</value>
-  </data>
-  <data name="EnvironmentDetailPanel_停止" xml:space="preserve">
-    <value>停止</value>
-  </data>
-  <data name="EnvironmentDetailPanel_删除" xml:space="preserve">
-    <value>删除</value>
-  </data>
-  <data name="EnvironmentDetailPanel_自定义节点_1" xml:space="preserve">
-    <value>自定义节点 (%1)</value>
-  </data>
-  <data name="EnvironmentDetailPanel_重新扫描" xml:space="preserve">
-    <value>重新扫描</value>
-  </data>
-  <data name="EnvironmentDetailPanel_实时日志" xml:space="preserve">
-    <value>实时日志</value>
-  </data>
-  <data name="EnvironmentPage_搜索环境" xml:space="preserve">
+<data name="EnvironmentPage_搜索环境" xml:space="preserve">
     <value>搜索环境...</value>
   </data>
   <data name="EnvironmentPage_端口_1" xml:space="preserve">
@@ -193,7 +163,7 @@
     <value>安装</value>
   </data>
   <data name="Main_ComfyUI_Manager" xml:space="preserve">
-    <value>ComfyUI 多环境管理系统</value>
+    <value>ComfyUI Multiplatform Manager</value>
   </data>
   <data name="Main_环境管理" xml:space="preserve">
     <value>环境管理</value>
@@ -361,7 +331,7 @@
     <value>Help</value>
   </data>
   <data name="About_Title" xml:space="preserve">
-    <value>ComfyUI 多环境管理系统</value>
+    <value>ComfyUI Multiplatform Manager</value>
   </data>
   <data name="About_Description" xml:space="preserve">
     <value>One-stop ComfyUI environment manager</value>
@@ -513,4 +483,123 @@
   <data name="SettingsPage_日志目录提示" xml:space="preserve">
     <value>Where log files are written (Logs/ subdirectory is created here). Empty = default &lt;install dir&gt;.</value>
   </data>
+  <data name="SettingsPage_放弃" xml:space="preserve">
+    <value>↩ 放弃</value>
+  </data>
+  <data name="SettingsPage_保存" xml:space="preserve">
+    <value>💾 保存</value>
+  </data>
+  <data name="SettingsPage_目录" xml:space="preserve">
+    <value>目录</value>
+  </data>
+  <data name="SettingsPage_Section_General" xml:space="preserve">
+    <value>基础</value>
+  </data>
+  <data name="SettingsPage_Section_Mcp" xml:space="preserve">
+    <value>MCP 服务</value>
+  </data>
+  <data name="SettingsPage_Section_Downloads" xml:space="preserve">
+    <value>下载并发</value>
+  </data>
+  <data name="SettingsPage_Section_NodelistDirectory" xml:space="preserve">
+    <value>节点列表目录</value>
+  </data>
+  <data name="SettingsPage_Section_ForgePaths" xml:space="preserve">
+    <value>Forge 模型目录</value>
+  </data>
+  <data name="SettingsPage_Section_Paths" xml:space="preserve">
+    <value>路径</value>
+  </data>
+  <data name="SettingsPage_Section_PipMirror" xml:space="preserve">
+    <value>Pip 镜像</value>
+  </data>
+  <data name="SettingsPage_Section_CommonNodes" xml:space="preserve">
+    <value>常规节点</value>
+  </data>
+  <data name="SettingsPage_Section_Workflows" xml:space="preserve">
+    <value>工作流市场</value>
+  </data>
+  <data name="SettingsPage_Section_Models" xml:space="preserve">
+    <value>模型市场</value>
+  </data>
+  <data name="SettingsPage_Section_PythonInterpreters" xml:space="preserve">
+    <value>Python 解释器</value>
+  </data>
+  <data name="SettingsPage_Section_PythonDownload" xml:space="preserve">
+    <value>Python 下载</value>
+  </data>
+  <data name="SettingsPage_Section_EnvTools" xml:space="preserve">
+    <value>环境 / 工具</value>
+  </data>
+  <data name="SettingsPage_Section_ExtraPaths" xml:space="preserve">
+    <value>额外路径</value>
+  </data>
+  <data name="SettingsPage_语言重启提示" xml:space="preserve">
+    <value>保存后重启应用生效</value>
+  </data>
+  <data name="SettingsPage_缓存TTL" xml:space="preserve">
+    <value>Catalog 缓存 TTL(分钟)</value>
+  </data>
+  <data name="SettingsPage_启动超时" xml:space="preserve">
+    <value>ComfyUI 启动就绪超时(秒)</value>
+  </data>
+  <data name="SettingsPage_检查更新" xml:space="preserve">
+    <value>检查更新</value>
+  </data>
+  <data name="Main_Menu_File" xml:space="preserve"><value>_文件(_F)</value></data>
+  <data name="Main_Menu_SaveUi" xml:space="preserve"><value>_保存环境...</value></data>
+  <data name="Main_Menu_LoadUi" xml:space="preserve"><value>_加载环境...</value></data>
+  <data name="Main_Menu_OpenProjectFolder" xml:space="preserve"><value>打开项目文件夹</value></data>
+  <data name="Main_Menu_Exit" xml:space="preserve"><value>_退出</value></data>
+  <data name="Main_Menu_Tools" xml:space="preserve"><value>_工具(_T)</value></data>
+  <data name="Main_Menu_OpenComfySettings" xml:space="preserve"><value>_打开 ComfyUI 设置...</value></data>
+  <data name="Main_Menu_OpenExtraModels" xml:space="preserve"><value>_打开 Models 配置...</value></data>
+  <data name="Main_Menu_OpenLogFolder" xml:space="preserve"><value>打开日志目录</value></data>
+  <data name="Main_Menu_About" xml:space="preserve"><value>_关于(_A)</value></data>
+  <data name="Main_Menu_Help" xml:space="preserve"><value>_帮助(_H)</value></data>
+  <data name="Main_Menu_HelpOverview" xml:space="preserve"><value>功能总览...</value></data>
+  <data name="Main_Menu_AboutSystem" xml:space="preserve"><value>_关于系统(_S)</value></data>
+  <data name="Main_Menu_Courses" xml:space="preserve"><value>_ComfyUI课程(_C)</value></data>
+  <data name="Main_Menu_Group" xml:space="preserve"><value>_ComfyUI群组(_G)</value></data>
+  <data name="Main_Menu_Donate" xml:space="preserve"><value>_赞助作者(_D)</value></data>
+  <data name="Main_Group_Workspace" xml:space="preserve"><value>工作区</value></data>
+  <data name="Main_Group_Resources" xml:space="preserve"><value>资源</value></data>
+  <data name="Main_Group_System" xml:space="preserve"><value>系统</value></data>
+  <data name="Main_Nav_Dashboard" xml:space="preserve"><value>应用总览</value></data>
+  <data name="Main_Nav_Environments" xml:space="preserve"><value>环境管理</value></data>
+  <data name="Main_Nav_Nodelist" xml:space="preserve"><value>节点市场</value></data>
+  <data name="Main_Nav_Workflows" xml:space="preserve"><value>工作流库</value></data>
+  <data name="Main_Nav_Models" xml:space="preserve"><value>模型市场</value></data>
+  <data name="Main_Nav_Templates" xml:space="preserve"><value>应用管理</value></data>
+  <data name="Main_Nav_Downloads" xml:space="preserve"><value>模型下载</value></data>
+  <data name="Main_Nav_LocalNodes" xml:space="preserve"><value>本地节点</value></data>
+  <data name="Main_Nav_BulkUpdate" xml:space="preserve"><value>批量更新</value></data>
+  <data name="Main_Nav_Settings" xml:space="preserve"><value>应用设置</value></data>
+  <data name="Main_Nav_SystemStatus" xml:space="preserve"><value>系统状态</value></data>
+  <data name="Main_Search_Text" xml:space="preserve"><value>搜索</value></data>
+  <data name="Main_Search_Tooltip" xml:space="preserve"><value>全局搜索(环境 / 节点 / 工作流 / 模板)</value></data>
+  <data name="SysStatus_Title" xml:space="preserve"><value>系统状态</value></data>
+  <data name="SysStatus_Refresh" xml:space="preserve"><value>刷新</value></data>
+  <data name="SysStatus_Loading" xml:space="preserve"><value>加载中...</value></data>
+  <data name="SysStatus_Os" xml:space="preserve"><value>操作系统</value></data>
+  <data name="SysStatus_Memory" xml:space="preserve"><value>内存</value></data>
+  <data name="SysStatus_Disks" xml:space="preserve"><value>磁盘</value></data>
+  <data name="SysStatus_GpuNotFound" xml:space="preserve"><value>未检测到 Nvidia GPU(需要 nvidia-smi 在 PATH)</value></data>
+  <data name="SysStatus_CudaRecommend" xml:space="preserve"><value>建议安装的基础环境</value></data>
+  <data name="SysStatus_Recommended" xml:space="preserve"><value>推荐</value></data>
+  <data name="SysStatus_Alternative" xml:space="preserve"><value>备选</value></data>
+  <data name="AppMgmt_Title" xml:space="preserve"><value>应用管理</value></data>
+  <data name="AppMgmt_Add" xml:space="preserve"><value>+ 添加模板</value></data>
+  <data name="AppMgmt_EmptyTitle" xml:space="preserve"><value>还没有任何应用模板</value></data>
+  <data name="AppMgmt_EmptyHint" xml:space="preserve"><value>点击右上角「+ 添加模板」添加本地或 GitHub 模板</value></data>
+  <data name="AppMgmt_DownloadOrUpdate" xml:space="preserve"><value>下载与更新</value></data>
+  <data name="AppMgmt_UpdateSource" xml:space="preserve"><value>更新源码</value></data>
+  <data name="AppMgmt_Edit" xml:space="preserve"><value>编辑</value></data>
+  <data name="AppMgmt_Delete" xml:space="preserve"><value>删除</value></data>
+  <data name="EnvList_Title" xml:space="preserve"><value>环境管理</value></data>
+  <data name="EnvList_OnlyRunning" xml:space="preserve"><value>仅运行中</value></data>
+  <data name="EnvList_Refresh" xml:space="preserve"><value>刷新</value></data>
+  <data name="EnvList_Create" xml:space="preserve"><value>+ 新建环境</value></data>
+  <data name="EnvList_EmptyTitle" xml:space="preserve"><value>还没有任何环境</value></data>
+  <data name="EnvList_EmptyHint" xml:space="preserve"><value>点右上角「+ 新建环境」开始</value></data>
 </root>

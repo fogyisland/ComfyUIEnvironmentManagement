@@ -153,6 +153,11 @@ public class DownloadsQueueServiceTests : IDisposable
 
         await WaitForStatus(item, DownloadStatus.Failed, timeoutMs: 5000);
 
+        // v1.0.0.x (2026-12-09):状态翻 Failed 与移入 Failed 集合是两步 → 等集合。
+        await WaitForCondition(
+            () => _svc.Failed.Contains(item),
+            timeoutMs: 5000,
+            because: "下载失败后应移入 Failed 集合");
         Assert.Contains(item, _svc.Failed);
         Assert.NotNull(item.ErrorMessage);
     }
@@ -414,6 +419,60 @@ public class DownloadsQueueServiceTests : IDisposable
         var item = _svc.Enqueue(m, v, ModelKind.LORA, Path.Combine(_tempDir, "x.safetensors"));
         Assert.Null(item.BaseModel);
         Assert.Equal("LORA-Test-(?)", item.DisplayTitle);
+    }
+
+    [Fact]
+    public async Task Enqueue_DownloadReturnsFailureResultWithoutThrowing_MovesToFailed()
+    {
+        using var svc = new DownloadsQueueService(
+            downloadAsync: (_, _, _, _, _, _) => Task.FromResult(new ModelDownloadResult
+            {
+                Success = false,
+                FailureReason = "HTTP 403 Forbidden",
+            }),
+            repo: _repo,
+            modelsDir: _tempDir);
+        var (m, v) = MakeModel();
+        var item = svc.Enqueue(m, v, ModelKind.Checkpoint, Path.Combine(_tempDir, "f.safetensors"));
+
+        await WaitForStatus(item, DownloadStatus.Failed, timeoutMs: 5000);
+        // v1.0.0.x (2026-12-09):同 MoveToCompleted —— 状态翻 Failed 与移入 Failed 集合
+        // 是两步,全量并行时中间那一刻会 Assert.Contains 失败。等集合真出现。
+        await WaitForCondition(
+            () => svc.Failed.Contains(item) && !svc.Active.Contains(item),
+            timeoutMs: 5000,
+            because: "下载失败后应移入 Failed 且从 Active 移除");
+        Assert.Contains(item, svc.Failed);
+        Assert.DoesNotContain(item, svc.Completed);
+        Assert.Equal("HTTP 403 Forbidden", item.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Enqueue_WithDownloadToTargetDelegate_PassesTargetPathAndSyncsFilePath()
+    {
+        string? receivedTarget = null;
+        var expectedTarget = Path.Combine(_tempDir, "loras", "custom-name.safetensors");
+        using var svc = new DownloadsQueueService(
+            downloadAsync: (_, _, _, _, _, _) => throw new InvalidOperationException("should use downloadToTargetAsync"),
+            repo: _repo,
+            modelsDir: _tempDir,
+            downloadToTargetAsync: (_, _, targetPath, _, _, _, _) =>
+            {
+                receivedTarget = targetPath;
+                return Task.FromResult(new ModelDownloadResult
+                {
+                    Success = true,
+                    FilePath = expectedTarget,
+                    SizeBytes = 1234,
+                });
+            });
+        var (m, v) = MakeModel();
+        var item = svc.Enqueue(m, v, ModelKind.LORA, expectedTarget);
+
+        await WaitForStatus(item, DownloadStatus.Completed, timeoutMs: 5000);
+        Assert.Equal(expectedTarget, receivedTarget);
+        Assert.Equal(expectedTarget, item.TargetPath);
+        Assert.Equal(1234, item.TotalBytes);
     }
 
     private static async Task WaitFor(Func<bool> predicate, int timeoutMs)
