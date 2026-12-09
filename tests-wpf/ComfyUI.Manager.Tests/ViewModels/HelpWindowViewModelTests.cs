@@ -8,15 +8,15 @@ namespace ComfyUI.Manager.Tests.ViewModels;
 /// <summary>
 /// v1.0.0.x (2026-12-09):帮助窗口 VM 契约测试。
 ///
-/// 帮助页是「软件全部功能的可操作索引」—— 内容遗漏或路由键写错,
-/// 用户就点不到对应功能。这里锁死:
-///   1. 四个功能域都存在且非空;
-///   2. 所有 RouteKey 都属于已知的 section / window: / cmd: 前缀;
-///   3. 点「打开」会以正确 key 回调。
+/// 帮助页是**操作手册** —— 每个功能必须讲清「怎么用」。
+/// 这里锁死:
+///   1. 业务域都存在且非空;
+///   2. 每条功能都有标题、目的说明、至少 2 个操作步骤;
+///   3. 所有 RouteKey 都属于已知的 section / window: / cmd: 前缀;
+///   4. 点「前往」会以正确 key 回调。
 /// </summary>
 public sealed class HelpWindowViewModelTests
 {
-    /// <summary>MainViewModel 里能处理的路由键(与 OpenHelpTarget 的 switch 保持一致)。</summary>
     private static readonly string[] KnownSections =
     {
         "Dashboard", "Environments", "Nodelist", "Workflows", "Models",
@@ -32,14 +32,34 @@ public sealed class HelpWindowViewModelTests
     };
 
     [Fact]
-    public void Categories_CoverFourDomains_AndAreNonEmpty()
+    public void Categories_CoverFiveDomains_AndAreNonEmpty()
     {
         var vm = new HelpWindowViewModel();
-        Assert.Equal(4, vm.Categories.Count);
-        Assert.All(vm.Categories, c => Assert.NotEmpty(c.Items));
+        Assert.Equal(5, vm.Categories.Count);
+        Assert.All(vm.Categories, c => Assert.NotEmpty(c.Guides));
         Assert.Equal(
-            new[] { "workspace", "resources", "system", "tools" },
+            new[] { "env", "node", "res", "sys", "tools" },
             vm.Categories.Select(c => c.Key).ToArray());
+    }
+
+    [Fact]
+    public void EveryGuide_HasTitlePurposeAndSteps()
+    {
+        var vm = new HelpWindowViewModel();
+        var problems = new System.Collections.Generic.List<string>();
+
+        foreach (var guide in vm.Categories.SelectMany(c => c.Guides))
+        {
+            if (string.IsNullOrWhiteSpace(guide.Title))
+                problems.Add($"[{guide.GetHashCode()}] 缺标题");
+            if (string.IsNullOrWhiteSpace(guide.Purpose))
+                problems.Add($"{guide.Title}: 缺目的说明(这个功能解决什么问题)");
+            if (guide.Steps.Count < 2)
+                problems.Add($"{guide.Title}: 操作步骤少于 2 步(操作手册必须讲清怎么做)");
+        }
+
+        Assert.True(problems.Count == 0,
+            "以下功能说明不完整:\n  " + string.Join("\n  ", problems));
     }
 
     [Fact]
@@ -47,10 +67,10 @@ public sealed class HelpWindowViewModelTests
     {
         var vm = new HelpWindowViewModel();
         var bad = vm.Categories
-            .SelectMany(c => c.Items)
-            .Where(i => i.RouteKey is not null)
-            .Where(i => !IsKnownRoute(i.RouteKey!))
-            .Select(i => $"{i.Title} -> {i.RouteKey}")
+            .SelectMany(c => c.Guides)
+            .Where(g => g.RouteKey is not null)
+            .Where(g => !IsKnownRoute(g.RouteKey!))
+            .Select(g => $"{g.Title} -> {g.RouteKey}")
             .ToList();
 
         Assert.True(bad.Count == 0,
@@ -64,31 +84,18 @@ public sealed class HelpWindowViewModelTests
         string? captured = null;
         var vm = new HelpWindowViewModel(key => captured = key);
 
-        var item = vm.Categories
-            .SelectMany(c => c.Items)
-            .First(i => i.RouteKey == "Environments");
+        var guide = vm.Categories
+            .SelectMany(c => c.Guides)
+            .First(g => g.RouteKey == "Environments");
 
-        Assert.True(vm.OpenCommand.CanExecute(item));
-        vm.OpenCommand.Execute(item);
+        Assert.True(vm.OpenCommand.CanExecute(guide));
+        vm.OpenCommand.Execute(guide);
 
         Assert.Equal("Environments", captured);
     }
 
     [Fact]
-    public void OpenCommand_HiddenForItemsWithoutRoute()
-    {
-        var vm = new HelpWindowViewModel();
-        var noRoute = vm.Categories
-            .SelectMany(c => c.Items)
-            .FirstOrDefault(i => i.RouteKey is null);
-
-        Assert.NotNull(noRoute);  // 「保存 / 加载界面环境」走菜单,无直达路由
-        Assert.False(vm.OpenCommand.CanExecute(noRoute));
-        Assert.False(noRoute.CanOpen);
-    }
-
-    [Fact]
-    public void SelectedCategory_SwitchesItems()
+    public void SelectedCategory_SwitchesGuides()
     {
         var vm = new HelpWindowViewModel();
         var tools = vm.Categories.First(c => c.Key == "tools");
@@ -96,9 +103,27 @@ public sealed class HelpWindowViewModelTests
         vm.SelectedCategory = tools;
 
         Assert.Same(tools, vm.SelectedCategory);
-        Assert.Same(tools.Items, vm.SelectedItems);
+        Assert.Same(tools.Guides, vm.SelectedGuides);
         Assert.Equal(tools.Summary, vm.SelectedSummary);
-        Assert.Contains("关于系统", vm.SelectedItems.Select(i => i.Title));
+        Assert.Contains("全局搜索", vm.SelectedGuides.Select(g => g.Title));
+    }
+
+    [Fact]
+    public void CoreWorkflows_AreDocumented()
+    {
+        // 这几个是用户最常问「怎么弄」的,必须都有操作手册。
+        var vm = new HelpWindowViewModel();
+        var titles = vm.Categories.SelectMany(c => c.Guides).Select(g => g.Title).ToList();
+
+        foreach (var must in new[]
+                 {
+                     "创建环境", "启动 / 停止环境", "安装依赖 / 基础环境",
+                     "从节点市场安装节点", "下载 / 更新模板源码", "下载模型",
+                     "下载 Python 版本", "启用 MCP 服务", "全局搜索",
+                 })
+        {
+            Assert.True(titles.Contains(must), $"缺少核心功能的操作说明: {must}");
+        }
     }
 
     private static bool IsKnownRoute(string key)

@@ -11,9 +11,8 @@
         MinWidth="820" MinHeight="520"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BackgroundBrush}">
-    <!-- v1.0.0.x (2026-12-09):帮助窗口 —— 左侧功能域导航,右侧功能卡片。
-         设计取向:左栏是一张「目录」,右栏是「正文」。左栏用极窄的 216px,
-         避免抢正文的注意力;选中项用强调色淡底 + 左侧指示条(与主窗口侧栏同语言)。 -->
+    <!-- v1.0.0.x (2026-12-09):帮助窗口 = 操作手册。
+         左侧按业务域分组,右侧逐条展开「前置条件 → 操作步骤 → 结果 → 注意」。 -->
     <Window.InputBindings>
         <KeyBinding Key="Escape" Command="{Binding CloseCommand}" />
     </Window.InputBindings>
@@ -25,11 +24,11 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="196" />
+            <ColumnDefinition Width="188" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- ============ 顶部标题(跨两列) ============ -->
+        <!-- ============ 顶部标题 ============ -->
         <Border Grid.Row="0" Grid.ColumnSpan="2"
                 Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,0,1"
@@ -41,11 +40,11 @@
             </StackPanel>
         </Border>
 
-        <!-- ============ 左:功能域导航 ============ -->
+        <!-- ============ 左:业务域 ============ -->
         <Border Grid.Row="1" Grid.Column="0"
                 Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,0,1,0"
-                Padding="10,12">
+                Padding="8,12">
             <ListBox ItemsSource="{Binding Categories}"
                      SelectedItem="{Binding SelectedCategory, Mode=TwoWay}"
                      Background="Transparent" BorderThickness="0"
@@ -60,25 +59,22 @@
                             <Setter.Value>
                                 <ControlTemplate TargetType="ListBoxItem">
                                     <Grid>
-                                        <Border x:Name="Bd"
-                                                Background="Transparent"
+                                        <Border x:Name="Bd" Background="Transparent"
                                                 CornerRadius="{StaticResource RadiusMedium}"
                                                 Padding="{TemplateBinding Padding}">
                                             <StackPanel>
-                                                <TextBlock x:Name="TitleText"
-                                                           Text="{Binding Title}"
+                                                <TextBlock x:Name="TitleText" Text="{Binding Title}"
                                                            FontSize="13" FontWeight="SemiBold"
                                                            Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                                                <TextBlock Text="{Binding Items.Count, StringFormat='{}{0} 项'}"
+                                                <TextBlock Text="{Binding CountText}"
                                                            FontSize="10" Margin="0,3,0,0"
                                                            Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                                            Opacity="0.75" />
                                             </StackPanel>
                                         </Border>
-                                        <Border x:Name="Indicator"
-                                                Width="3" Height="16"
+                                        <Border x:Name="Indicator" Width="3" Height="16"
                                                 HorizontalAlignment="Left" VerticalAlignment="Center"
-                                                Margin="-6,0,0,0" CornerRadius="2"
+                                                Margin="-5,0,0,0" CornerRadius="2"
                                                 Background="{DynamicResource SidebarIndicatorBrush}"
                                                 Visibility="Collapsed" />
                                     </Grid>
@@ -108,68 +104,120 @@
             </ListBox>
         </Border>
 
-        <!-- ============ 右:功能卡片 ============ -->
+        <!-- ============ 右:操作手册 ============ -->
         <Grid Grid.Row="1" Grid.Column="1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <Border Grid.Row="0" Padding="20,14,20,10">
-                <TextBlock Text="{Binding SelectedSummary}"
-                           FontSize="{DynamicResource FontSizeSmall}"
-                           Foreground="{DynamicResource OnSurfaceVariantBrush}"
-                           TextWrapping="Wrap" />
-            </Border>
+            <TextBlock Grid.Row="0" Text="{Binding SelectedSummary}"
+                       Margin="20,14,20,8"
+                       FontSize="{DynamicResource FontSizeSmall}"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                       TextWrapping="Wrap" />
 
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled"
                           Padding="20,0,20,20">
-                <ItemsControl ItemsSource="{Binding SelectedItems}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
+                <ItemsControl ItemsSource="{Binding SelectedGuides}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Margin="0,0,0,8" Padding="14,12"
+                            <Border Margin="0,0,0,10" Padding="16,14"
                                     Background="{DynamicResource SurfaceBrush}"
                                     BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1"
                                     CornerRadius="{StaticResource RadiusLarge}">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" MinWidth="220" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0">
-                                        <TextBlock Text="{Binding Title}"
-                                                   FontSize="{DynamicResource FontSizeCardTitle}"
-                                                   FontWeight="SemiBold" TextWrapping="Wrap" />
-                                        <TextBlock Text="{Binding Description}"
-                                                   FontSize="{DynamicResource FontSizeSmall}"
-                                                   Foreground="{DynamicResource OnSurfaceVariantBrush}"
-                                                   TextWrapping="Wrap" Margin="0,6,0,0" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal"
-                                                VerticalAlignment="Top" Margin="16,2,0,0">
-                                        <Border Margin="0,0,8,0" Padding="6,2"
-                                                VerticalAlignment="Center"
-                                                CornerRadius="{StaticResource RadiusSmall}"
-                                                Background="{DynamicResource SurfaceVariantBrush}"
-                                                Visibility="{Binding Shortcut, Converter={StaticResource StringNotEmptyToVisibility}}">
-                                            <TextBlock Text="{Binding Shortcut}" FontSize="10"
-                                                       Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-                                        </Border>
-                                        <Button Content="{Binding ActionText}"
+                                <StackPanel>
+                                    <!-- 标题行 + 前往按钮 -->
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="{Binding Title}"
+                                                       FontSize="{DynamicResource FontSizeCardTitle}"
+                                                       FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding Purpose}"
+                                                       FontSize="{DynamicResource FontSizeSmall}"
+                                                       Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                                       TextWrapping="Wrap" Margin="0,5,0,0" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="前往"
+                                                VerticalAlignment="Top" Margin="12,0,0,0"
+                                                MinWidth="60"
                                                 Command="{Binding DataContext.OpenCommand,
                                                           RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                 CommandParameter="{Binding}"
                                                 Style="{StaticResource MaterialButton}"
-                                                MinWidth="66"
                                                 Visibility="{Binding CanOpen, Converter={StaticResource BoolToVisibility}}" />
+                                    </Grid>
+
+                                    <!-- 前置条件 -->
+                                    <Border Margin="0,10,0,0" Padding="10,7"
+                                            Background="{DynamicResource SurfaceVariantBrush}"
+                                            CornerRadius="{StaticResource RadiusSmall}"
+                                            Visibility="{Binding HasPrerequisite, Converter={StaticResource BoolToVisibility}}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="前置" FontSize="10" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                                       Margin="0,1,8,0" />
+                                            <TextBlock Text="{Binding Prerequisite}" FontSize="11"
+                                                       Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                                       TextWrapping="Wrap" MaxWidth="640" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- 操作步骤 -->
+                                    <StackPanel Margin="0,10,0,0">
+                                        <TextBlock Text="操作步骤" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                                   Margin="0,0,0,6" />
+                                        <ItemsControl ItemsSource="{Binding Steps}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding}" Margin="0,0,0,4"
+                                                               FontSize="12.5"
+                                                               TextWrapping="Wrap"
+                                                               LineHeight="20" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
                                     </StackPanel>
-                                </Grid>
+
+                                    <!-- 结果 -->
+                                    <Border Margin="0,8,0,0" Padding="10,7"
+                                            Background="{DynamicResource SurfaceVariantBrush}"
+                                            CornerRadius="{StaticResource RadiusSmall}"
+                                            Visibility="{Binding HasResult, Converter={StaticResource BoolToVisibility}}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="结果" FontSize="10" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource SuccessBrush}"
+                                                       Margin="0,1,8,0" />
+                                            <TextBlock Text="{Binding Result}" FontSize="11"
+                                                       TextWrapping="Wrap" MaxWidth="640" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- 注意 -->
+                                    <StackPanel Margin="0,8,0,0"
+                                                Visibility="{Binding HasNotes, Converter={StaticResource BoolToVisibility}}">
+                                        <ItemsControl ItemsSource="{Binding Notes}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                        <TextBlock Text="·" FontSize="12"
+                                                                   Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                                                   Margin="0,0,6,0" />
+                                                        <TextBlock Text="{Binding}" FontSize="11"
+                                                                   Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                                                   TextWrapping="Wrap" MaxWidth="620" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </StackPanel>
                             </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -177,7 +225,7 @@
             </ScrollViewer>
         </Grid>
 
-        <!-- ============ 底部动作条 ============ -->
+        <!-- ============ 底部 ============ -->
         <Border Grid.Row="2" Grid.ColumnSpan="2"
                 Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="0,1,0,0"
@@ -186,10 +234,10 @@
                 <Button DockPanel.Dock="Right" Content="关闭"
                         Command="{Binding CloseCommand}"
                         Style="{StaticResource MaterialButton}"
-                        MinWidth="88" />
+                        MinWidth="84" />
                 <TextBlock VerticalAlignment="Center" FontSize="10"
                            Foreground="{DynamicResource OnSurfaceVariantBrush}"
-                           Text="Esc 关闭 · 点「打开」直接跳到对应页面或窗口" />
+                           Text="Esc 关闭 · 点「前往」直接跳到对应页面" />
             </DockPanel>
         </Border>
     </Grid>

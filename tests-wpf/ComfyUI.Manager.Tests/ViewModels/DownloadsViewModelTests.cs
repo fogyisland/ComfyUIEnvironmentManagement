@@ -133,6 +133,25 @@ public class DownloadsViewModelTests : IDisposable
         return (svc, vm, sink);
     }
 
+    /// <summary>
+    /// v1.0.0.x (2026-12-09):等队列里真的出现 N 项。
+    ///
+    /// 入队是 <c>Enqueue</c> 写入 Queued 后由后台 worker(每 100ms 扫一次)接手;
+    /// 全量并行时 CPU 被抢,iperf 迟一拍,断言 <c>Assert.Single(svc.Active)</c>
+    /// 就可能看到空集合。改为条件等待,断言仍在,但不再依赖「恰好那一刻」。
+    /// </summary>
+    private static async Task AssertActiveCount(
+        DownloadsQueueService svc, int expected, string because, int timeoutMs = 5000)
+    {
+        var deadline = System.Environment.TickCount64 + timeoutMs;
+        while (System.Environment.TickCount64 < deadline && svc.Active.Count < expected)
+        {
+            await Task.Delay(20);
+        }
+        Assert.True(svc.Active.Count == expected,
+            $"{because}(期望 {expected} 项,实际 {svc.Active.Count} 项)");
+    }
+
     // ==================================================================================
     // 🔴 登记完整性护栏(`Track` 的三个构造点各一条)
     //
@@ -441,7 +460,7 @@ public class DownloadsViewModelTests : IDisposable
         Assert.Equal("RealModelName", vm.ImportedModel!.Title);
         Assert.Null(vm.ImportError);                  // API 成功无 fallback warn
         Assert.Equal(1, sink.ResolveCallCount);        // 解析直链 = 1 次 API
-        Assert.Single(svc.Active);                    // 自动入队 = 1 项
+        await AssertActiveCount(svc, 1, "自动入队 = 1 项");
         Assert.Equal("RealModelName", svc.Active[0].Title);
         Assert.Equal(ModelKind.LORA, svc.Active[0].Kind); // v1.0.0.x (2026-09-22):用 user-selected kind
     }
@@ -597,7 +616,7 @@ public class DownloadsViewModelTests : IDisposable
         // -> atomicRejectOnInvalidType=false -> kind=null -> fall through to single-record Dialog
         // -> 1 enqueue. Title becomes "URL2" (line 1 passed as overrideTitle=name). The v4
         // EnqueueMultipleUrlsAsync behavior (3 items, CivitAI #111/#222/#333) is broken here.
-        Assert.Single(svc.Active);
+        await AssertActiveCount(svc, 1, "三行三元组应入队 1 项");
         Assert.Null(vm.ImportError);
     }
 
