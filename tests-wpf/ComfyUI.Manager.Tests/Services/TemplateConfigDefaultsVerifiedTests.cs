@@ -10,7 +10,6 @@ namespace ComfyUI.Manager.Tests.Services;
 ///   <item>ComfyUI + Forge + OpenVoice = <c>true</c>(项目方已实测 env-create + 启动 + 接口可达)</item>
 ///   <item>HivisionIdPhotos / GifAnimate / MusicVoiceSplit = <c>true</c>
 ///     (v1.0.0.x 2026-12-11 实测通过)</item>
-///   <item>CogVideoX = <c>false</c>(未实测)</item>
 /// </list>
 /// T29 (2026-09-01): Fooocus 已下线,从 9 → 8。
 /// T30 (2026-09-01): CoquiTTS + Bark 已下线,从 8 → 6。
@@ -62,10 +61,4 @@ public sealed class TemplateConfigDefaultsVerifiedTests
         Assert.True(cfg.Verified, $"{factoryName}: 已实测通过,应 Verified=true");
     }
 
-    [Fact]
-    public void CogVideoX_Verified_DefaultsToFalse()
-    {
-        // 仍未实测 —— 保持 false(NotDeveloped 徽标 + 新建环境下拉过滤)。
-        Assert.False(TemplateConfigDefaults.CogVideoX(ProjectRoot).Verified);
-    }
 }

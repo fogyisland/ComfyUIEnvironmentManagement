@@ -35,14 +35,14 @@ public class SettingsDefaultsTemplateSeedTests
         Assert.False(s.Templates.ContainsKey("Bark"));
         Assert.False(s.Templates.ContainsKey("HunyuanVideo"));
         Assert.False(s.Templates.ContainsKey("LTXVideo"));
-        Assert.True(s.Templates.ContainsKey("CogVideoX"));
         Assert.True(s.Templates.ContainsKey("HivisionIDPhotos"));
-        // v1.0.0.x (2026-12-11): HunyuanVideo + YuE 已下线。
+        // v1.0.0.x (2026-12-11): HunyuanVideo + YuE + CogVideoX + ACE-Step 已下线。
         Assert.False(s.Templates.ContainsKey("HunyuanVideo"));
         Assert.False(s.Templates.ContainsKey("YuE"));
+        Assert.False(s.Templates.ContainsKey("CogVideoX"));
+        Assert.False(s.Templates.ContainsKey("ACE-Step"));
 
         // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板也要 seed(2026-12-11 YuE 下线后剩 5 个)。
-        Assert.True(s.Templates.ContainsKey("ACE-Step"));
         Assert.True(s.Templates.ContainsKey("ACE-Step-1.5"));
         Assert.True(s.Templates.ContainsKey("SongGeneration"));
         Assert.True(s.Templates.ContainsKey("DiffRhythm"));
@@ -131,7 +131,6 @@ public class SettingsDefaultsTemplateSeedTests
     /// Meta 写明 deploy/vram/python/webui 四项(把本地部署的核查结论固化进代码)。
     /// </summary>
     [Theory]
-    [InlineData("ACE-Step", "3.10", "app.py (Gradio, 7865)")]
     [InlineData("ACE-Step-1.5", "3.11-3.12 + uv", "app.py / uv run acestep (Gradio, 7860)")]
     [InlineData("SongGeneration", "3.8.12+", "tools/gradio/app.py (需先备权重)")]
     [InlineData("DiffRhythm", "3.10", "无官方 WebUI(CLI 推理)")]
@@ -169,8 +168,11 @@ public class SettingsDefaultsTemplateSeedTests
     }
 
     [Theory]
-    [InlineData("CogVideoX")]
-    public void Apply_EmptySettings_NonImageBuiltInTemplate_VerifiedDefaultsToFalse(string kind)
+    [InlineData("ACE-Step-1.5")]
+    [InlineData("SongGeneration")]
+    [InlineData("DiffRhythm")]
+    [InlineData("DiffRhythm-2")]
+    public void Apply_EmptySettings_UnverifiedBuiltInTemplate_VerifiedDefaultsToFalse(string kind)
     {
         // v1.0.0.x (2026-08-31):非 ComfyUI/Forge built-in 默认 Verified=false ——
         // 验证后逐个 ship 时由 TemplateConfigDefaults factory 改 true。
@@ -180,6 +182,7 @@ public class SettingsDefaultsTemplateSeedTests
         // v1.0.0.x (2026-11-29):OpenVoice 实测部署成功 → 已移出本列表,Verified=true。
         // v1.0.0.x (2026-12-11):HivisionIDPhotos / GifAnimate / MusicVoiceSplit
         // 实测通过 → 也移出本列表(见下面的 VerifiedNodeTemplates 断言)。
+        // v1.0.0.x (2026-12-11):CogVideoX / ACE-Step v1 已下线 → 也从列表移除。
         var s = new Settings();
         SettingsDefaults.Apply(s, ProjectRoot);
 
@@ -439,7 +442,7 @@ public class SettingsDefaultsTemplateSeedTests
         Assert.Equal("OpenVoice", s.Templates["OpenVoice"].LocalSourceDir);
         // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 模板已下线,无 seed entry。
         // v1.0.0.x (2026-12-11): HunyuanVideo + YuE 已下线,无 seed entry。
-        Assert.Equal("CogVideoX", s.Templates["CogVideoX"].LocalSourceDir);
+        // v1.0.0.x (2026-12-11): CogVideoX 已下线,无 seed entry。
         // v1.0.0.x (2026-12-11): HivisionIDPhotos 换源为 Node.js 移植版,
         // 源码目录跟随新仓库名(不再是 kind 名)。
         Assert.Equal("hivisionphotowithNODEJS", s.Templates["HivisionIDPhotos"].LocalSourceDir);

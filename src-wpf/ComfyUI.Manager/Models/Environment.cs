@@ -161,18 +161,16 @@ public class Environment : INotifyPropertyChanged
         && TemplateKind != "Forge";
 
     /// <summary>
-    /// v1.0.0.x (2026-09-01): BaseEnv 按钮显示条件 ——
-    /// TemplateKind 在 {CogVideoX} 时显示(正向列举)。
-    /// CogVideoX → BaseEnvProfilePickerDialog 选 live defaults ≥2.5.1。
-    /// OpenVoice / HivisionIDPhotos 是 CLI / CPU / TF,
-    /// 也不在列举里(env-create 时 pip install -e . 已搞定依赖)。ComfyUI / Forge
-    /// 各自 Actions Grid 有自己的 BaseEnv 按钮。
-    /// v1.0.0.x (2026-09-01) T30: CoquiTTS + Bark 已下线,不再列举。
-    /// v1.0.0.x (2026-09-02) T31: LTXVideo (uv sync) 已下线,无需排除注释。
-    /// v1.0.0.x (2026-12-11): HunyuanVideo 模板已下线,从列举中移除。
+    /// v1.0.0.x (2026-09-01): BaseEnv 按钮显示条件。
+    /// v1.0.0.x (2026-12-11): 最后一个列举项 CogVideoX 也已下线(用户要求),
+    /// 所以恒为 false —— 保留该属性(以及它的 XAML 绑定 / 测试)是为了
+    /// 「BaseEnv 按钮按模板正向列举」这个机制仍然可用:将来若有新模板需要
+    /// BaseEnvProfilePickerDialog,只要在这里加 kind 即可。
+    /// OpenVoice / HivisionIDPhotos 是 CLI / CPU / Node,不在列举里。
+    /// ComfyUI / Forge 各自 Actions Grid 有自己的 BaseEnv 按钮。
     /// </summary>
     [JsonIgnore]
-    public bool BaseEnvButtonVisible => TemplateKind == "CogVideoX";
+    public bool BaseEnvButtonVisible => false;
 
     /// <summary>
     /// v1.0.0.x (2026-09-01): Requirements 按钮显示条件 ——

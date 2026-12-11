@@ -66,21 +66,21 @@ public class CreateEnvDialogTemplateOptionsTests
     [Fact]
     public void TemplateOptions_FiltersOutNotDevelopedBuiltIns()
     {
-        // 合成夹具:2 个 Verified built-in + 3 个 NotDeveloped built-in + 1 个用户自定义,
+        // 合成夹具:2 个 Verified built-in + 2 个 NotDeveloped built-in + 1 个用户自定义,
         // 都 LocalDirExists=true。这里刻意用 Verified=false 模拟「未开发」状态,
-        // 与真实工厂的默认值无关(真实世界里 HivisionIDPhotos 已经是 true)。
+        // 与真实工厂的默认值无关(真实世界里这些模板的状态各不相同)。
         var (vm, settings) = BuildVm(templates: new Dictionary<string, TemplateConfig>
         {
             ["ComfyUI"]          = new TemplateConfig { Name = "ComfyUI", Verified = true },
             ["Forge"]            = new TemplateConfig { Name = "Forge", Verified = true },
             ["OpenVoice"]        = new TemplateConfig { Name = "OpenVoice", Verified = false },
-            ["CogVideoX"]        = new TemplateConfig { Name = "CogVideoX", Verified = false },
+            ["ACE-Step-1.5"]     = new TemplateConfig { Name = "ACE-Step-1.5", Verified = false },
             ["HivisionIDPhotos"] = new TemplateConfig { Name = "HivisionIDPhotos", Verified = false },
             ["MyCustom"]         = new TemplateConfig { Name = "MyCustom", Verified = false },
         });
 
         // 期望:ComfyUI + Forge + MyCustom = 3 项(2 Verified built-in + 用户自定义)。
-        // v1.0.0.x (2026-12-11): HunyuanVideo 已下线,从测试夹具移除(不再是 built-in)。
+        // v1.0.0.x (2026-12-11): HunyuanVideo / CogVideoX 已下线,不再出现在夹具。
         Assert.Equal(3, vm.TemplateOptions.Count);
         var vmKinds = new HashSet<string>(System.StringComparer.Ordinal);
         foreach (var t in vm.TemplateOptions) vmKinds.Add(t.Kind);
@@ -88,7 +88,7 @@ public class CreateEnvDialogTemplateOptionsTests
         Assert.Contains("Forge", vmKinds);
         Assert.Contains("MyCustom", vmKinds);
         Assert.DoesNotContain("OpenVoice", vmKinds);
-        Assert.DoesNotContain("CogVideoX", vmKinds);
+        Assert.DoesNotContain("ACE-Step-1.5", vmKinds);
         Assert.DoesNotContain("HivisionIDPhotos", vmKinds);
     }
 

@@ -511,12 +511,10 @@ public static class SettingsDefaults
         // 走 GitHub-clone 模式 — 仓库都 ~GB 级不 ship,TemplateSourceUpdater.UpdateAsync
         // 首次创建 env 时 git clone。Built-in count 6 → 9;+HivisionIDPhotos → 10。
         // v1.0.0.x (2026-09-01) T29: Fooocus 移除 → 10; T30: CoquiTTS + Bark 移除 → 8。
-        if (!s.Templates.ContainsKey("CogVideoX"))
-        {
-            s.Templates["CogVideoX"] = TemplateConfigDefaults.CogVideoX(projectRoot);
-        }
+        // v1.0.0.x (2026-12-11): CogVideoX 已下线(用户要求),从 seed 移除,
+        // 老配置由 PruneDeprecatedBuiltInKinds 清理。
         // v1.0.0.x (2026-08-29): +HivisionIDPhotos → 10 → 11。HivisionIDPhotos 是
-        // AI 身份证/护照照片生成 Gradio app,git clone + pip install 后 app.py 启动。
+        // AI 身份证/护照照片生成,Node.js 版(2026-12-11 换源)。
         if (!s.Templates.ContainsKey("HivisionIDPhotos"))
         {
             s.Templates["HivisionIDPhotos"] = TemplateConfigDefaults.HivisionIdPhotos(projectRoot);
@@ -527,10 +525,8 @@ public static class SettingsDefaults
         // 注意:其中 3 个(DiffRhythm/DiffRhythm2/YuE)官方无 WebUI,2 个需
         // Python 3.11/3.12(本机 3.10 跑不了),SongGeneration 官方仓库已删
         // 用镜像 fork —— 都在各自工厂的 Meta.deploy 里写清,seed 时照原样登记。
-        if (!s.Templates.ContainsKey("ACE-Step"))
-        {
-            s.Templates["ACE-Step"] = TemplateConfigDefaults.AceStep(projectRoot);
-        }
+        // v1.0.0.x (2026-12-11): ACE-Step v1 下线(用户要求,保留 1.5),
+        // 从 seed 移除,老配置由 PruneDeprecatedBuiltInKinds 清理。
         if (!s.Templates.ContainsKey("ACE-Step-1.5"))
         {
             s.Templates["ACE-Step-1.5"] = TemplateConfigDefaults.AceStep15(projectRoot);
@@ -581,13 +577,13 @@ public static class SettingsDefaults
     {
         "ComfyUI", "Forge",
         "OpenVoice",
-        "CogVideoX",
+        // v1.0.0.x (2026-12-11): CogVideoX 下线(用户要求)。
         "HivisionIDPhotos",
         // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板 — 加入 BuiltInKinds 让
         // NotDeveloped 徽标生效(Verified=false ⇒ CreateEnvDialog 默认过滤),
         // 且 NormalizeBuiltInTemplatePaths 会归一化它们的 LocalSourceDir。
-        // v1.0.0.x (2026-12-11): YuE 下线,剩 5 个。
-        "ACE-Step", "ACE-Step-1.5", "SongGeneration",
+        // v1.0.0.x (2026-12-11): YuE 下线;ACE-Step v1 也下线(保留 1.5)→ 剩 4 个。
+        "ACE-Step-1.5", "SongGeneration",
         "DiffRhythm", "DiffRhythm-2",
         // v1.0.0.x (2026-12-10): MusicVoiceSplit(本地音乐分离,Node 网关入口)。
         "MusicVoiceSplit",
@@ -622,6 +618,10 @@ public static class SettingsDefaults
         // HunyuanVideo(显存需求 45GB+,消费级显卡跑不动) + YuE(需 Python 3.12 + uv,
         // 官方 24GB,本机 8GB 仅实验性)。
         "HunyuanVideo", "YuE",
+        // v1.0.0.x (2026-12-11): CogVideoX 下线(用户要求)。
+        "CogVideoX",
+        // v1.0.0.x (2026-12-11): ACE-Step v1 下线(用户要求,保留 ACE-Step-1.5)。
+        "ACE-Step",
     };
 
     /// <summary>
@@ -809,10 +809,10 @@ public static class SettingsDefaults
         yield return ("ComfyUI", TemplateConfigDefaults.ComfyUi(""));
         yield return ("Forge", TemplateConfigDefaults.Forge(""));
         yield return ("OpenVoice", TemplateConfigDefaults.OpenVoice(""));
-        yield return ("CogVideoX", TemplateConfigDefaults.CogVideoX(""));
         yield return ("HivisionIDPhotos", TemplateConfigDefaults.HivisionIdPhotos(""));
-        yield return ("ACE-Step", TemplateConfigDefaults.AceStep(""));
+        // v1.0.0.x (2026-12-11): CogVideoX 下线,从 Meta 回填列表移除。
         yield return ("ACE-Step-1.5", TemplateConfigDefaults.AceStep15(""));
+        // v1.0.0.x (2026-12-11): ACE-Step v1 下线,从 Meta 回填列表移除。
         yield return ("SongGeneration", TemplateConfigDefaults.SongGeneration(""));
         yield return ("DiffRhythm", TemplateConfigDefaults.DiffRhythm(""));
         yield return ("DiffRhythm-2", TemplateConfigDefaults.DiffRhythm2(""));

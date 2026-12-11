@@ -8,7 +8,7 @@ namespace ComfyUI.Manager.Tests.Services;
 /// v1.0.0.x (2026-09-01): 锁 <see cref="TemplateConfigDefaults"/> 8 个 built-in 工厂的
 /// <c>RequirementsFile</c> 默认值 ——
 /// <list type="bullet">
-///   <item>HunyuanVideo / CogVideoX = "requirements.txt"</item>
+///   <item>v1.0.0.x (2026-12-11): HunyuanVideo + CogVideoX 已下线,无 requirements.txt 用例</item>
 ///   <item>删 LTXVideo(2026-09-02 T31: uv sync 已下线)</item>
 ///   <item>ComfyUI / Forge / OpenVoice / HivisionIDPhotos = ""
 ///   (走自己 Actions Grid,或 env-create 自动处理依赖;
@@ -24,13 +24,6 @@ namespace ComfyUI.Manager.Tests.Services;
 public sealed class TemplateConfigDefaultsRequirementsFileTests
 {
     private const string ProjectRoot = "D:/proj";
-
-    [Fact]
-    public void CogVideoX_RequirementsFile_IsRequirementsTxt()
-    {
-        var cfg = TemplateConfigDefaults.CogVideoX(ProjectRoot);
-        Assert.Equal("requirements.txt", cfg.RequirementsFile);
-    }
 
     [Theory]
     [InlineData("ComfyUi")]

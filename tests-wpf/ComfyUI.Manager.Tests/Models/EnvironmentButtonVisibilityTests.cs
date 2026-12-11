@@ -82,26 +82,25 @@ public sealed class EnvironmentButtonVisibilityTests
         Assert.True(openvoice.GenericActionsVisible);           // OpenVoice 用通用 5-button Grid
     }
 
-    // --- v1.0.0.x (2026-09-01): BaseEnv / Requirements 按钮显示条件 ---
+    // --- BaseEnv / Requirements 按钮显示条件 ---
+    //
+    // v1.0.0.x (2026-12-11): CogVideoX 下线(用户要求)后,BaseEnvButtonVisible 的
+    // 正向列举集合已空 —— 目前对**所有** kind 恒为 false。保留这组测试是为了锁住
+    // 「BaseEnv 按钮按模板正向列举」这个机制:将来若有新模板需要 BaseEnvProfilePicker
+    // (例如新的 CogVideoX 类视频模板),只需在 Environment.BaseEnvButtonVisible 里
+    // 加 kind 并同步更新下面的 InlineData。
 
     [Theory]
-    [InlineData("CogVideoX")]
-    public void BaseEnvButtonVisible_TrueForHunyuanVideoAndCogVideoX(string kind)
-    {
-        // v1.0.0.x (2026-09-01): BaseEnv 按钮显示 ——
-        // HunyuanVideo / CogVideoX → BaseEnvProfilePickerDialog 选 ≥2.5.1。
-        // (T29 Fooocus 已下线,锁版 torch 路径删除)
-        var env = new Environment { TemplateKind = kind };
-        Assert.True(env.BaseEnvButtonVisible);
-    }
-
-    [Theory]
-    [InlineData("ComfyUI")]   // 回归 — ComfyUI 走自己 5×2 Grid(有自己 BaseEnv 按钮)
-    [InlineData("Forge")]     // 回归 — Forge 走自己 3×2 Grid(有自己 BaseEnv 按钮)
+    [InlineData("ComfyUI")]
+    [InlineData("Forge")]
     [InlineData("OpenVoice")]
     [InlineData("HivisionIDPhotos")]
-    public void BaseEnvButtonVisible_FalseForNonImageVideoKinds(string kind)
+    [InlineData("MusicVoiceSplit")]
+    [InlineData("GifAnimate")]
+    [InlineData("ACE-Step-1.5")]
+    public void BaseEnvButtonVisible_FalseForAllCurrentKinds(string kind)
     {
+        // 当前没有任何模板需要 BaseEnvProfilePickerDialog。
         var env = new Environment { TemplateKind = kind };
         Assert.False(env.BaseEnvButtonVisible);
     }
@@ -115,12 +114,12 @@ public sealed class EnvironmentButtonVisibilityTests
     }
 
     [Theory]
-    [InlineData("CogVideoX")]    // requirements.txt
-    public void RequirementsFileButtonVisible_TrueWhenBothBaseEnvAndRequirementsFileSet(string kind)
+    [InlineData("HivisionIDPhotos")]
+    [InlineData("ComfyUI")]
+    public void RequirementsFileButtonVisible_FalseWhenBaseEnvHidden(string kind)
     {
-        // v1.0.0.x (2026-09-01): Requirements 按钮 = BaseEnv 可见 + RequirementsFile 非空。
-        // 双锁:HunyuanVideo / CogVideoX factory 都配了 RequirementsFile = "requirements.txt",
-        // 所以 BaseEnv 可见时 Requirements 一定可见。
+        // Requirements 按钮 = BaseEnv 可见 && RequirementsFile 非空。BaseEnv 恒 false
+        // ⇒ 即便 snapshot 里配了 requirements.txt,按钮也不显示(旧的 CogVideoX 路径已下线)。
         var env = new Environment
         {
             TemplateKind = kind,
@@ -132,27 +131,7 @@ public sealed class EnvironmentButtonVisibilityTests
                 RequirementsFile = "requirements.txt",
             },
         };
-        Assert.True(env.BaseEnvButtonVisible);
-        Assert.True(env.RequirementsFileButtonVisible);
-    }
-
-    [Fact]
-    public void RequirementsFileButtonVisible_BaseEnvVisibleButRequirementsFileEmpty_False()
-    {
-        // 双锁验证:BaseEnv 可见但 RequirementsFile 空 → Requirements 按钮隐藏
-        // (e.g. 未来用户手动编辑 settings.inf 加了 CogVideoX entry 但没配 RequirementsFile)
-        var env = new Environment
-        {
-            TemplateKind = "CogVideoX",
-            TemplateConfigSnapshot = new TemplateConfig
-            {
-                Kind = "CogVideoX",
-                Name = "CogVideoX",
-                LocalSourceDir = "CogVideoX",
-                RequirementsFile = "",  // 用户手动清空
-            },
-        };
-        Assert.True(env.BaseEnvButtonVisible);
+        Assert.False(env.BaseEnvButtonVisible);
         Assert.False(env.RequirementsFileButtonVisible);
     }
 
@@ -161,8 +140,8 @@ public sealed class EnvironmentButtonVisibilityTests
     {
         // 老 env 没有 TemplateConfigSnapshot(env 是 env-create 前)→ RequirementsFile 链 = null
         // → RequirementsFileButtonVisible 防御性 false
-        var env = new Environment { TemplateKind = "CogVideoX" };
-        Assert.True(env.BaseEnvButtonVisible);
+        var env = new Environment { TemplateKind = "HivisionIDPhotos" };
+        Assert.False(env.BaseEnvButtonVisible);
         Assert.False(env.RequirementsFileButtonVisible);  // null safe
     }
 }

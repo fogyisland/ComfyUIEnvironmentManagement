@@ -872,19 +872,18 @@ public class EnvironmentListViewModel : ViewModelBase
         RaiseCommandsChanged();
     }
 
-    /// <summary>
-    /// v1.0.0.x (2026-09-01): 老 env 回填 RequirementsFile 字段 ——
-    /// 2 个 image/video kind(HunyuanVideo / CogVideoX)的 TemplateConfigSnapshot
-    /// 在 env-create 时如果早于 T19 commit `3bf87b08`,RequirementsFile 是空(老 factory
-    /// 没这字段)。本方法在 Load() 末尾调一次,从 <see cref="TemplateConfigDefaults"/>
-    /// factory 拉当前默认值 + 写 DB(跟 BED 老 env 回填同 pattern,line 834-848)。
+    /// <summary>老 env 回填 RequirementsFile 字段。
+    /// v1.0.0.x (2026-09-01): 首批覆盖 HunyuanVideo / CogVideoX 这类
+    /// TemplateConfigSnapshot 在 env-create 时早于 T19 commit `3bf87b08` 的老 env
+    /// (那时候 factory 还没有 RequirementsFile 字段)。
     ///
-    /// 安全:RequirementsFile 不是用户在 EditTemplateDialog 可编辑的字段
-    /// (T19 plan "用户决策:EditTemplateDialog 不暴露 Checkbox"),所以"覆盖"
-    /// 语义安全 —— factory 是 single source of truth。
+    /// v1.0.0.x (2026-12-11): 那两个 kind 都已下线(HunyuanVideo → 2026-12-11、
+    /// CogVideoX → 2026-12-11),本 wave 的 kind 集合变空 —— 保留方法是为了
+    /// 「从 factory 回填 snapshot 字段」这个机制还在:将来若有模板新增
+    /// RequirementsFile,在下面的 switch 里加一个 case 即可。
+    /// 当前恒为 no-op(不会误伤任何 env)。
     ///
-    /// 幂等:第一次 Load 后 RequirementsFile != "",后续 Load 跳过;空 RequirementsFile
-    /// 才回填(factory 没配的 kind 也不回填,避免强制添加 LTXVideo 等不该有的字段)。
+    /// 幂等:同一个 env 只会被回填一次(回填后 RequirementsFile 非空即跳过)。
     /// </summary>
     private void MigrateRequirementsFileFromFactory(Environment env)
     {
@@ -892,11 +891,9 @@ public class EnvironmentListViewModel : ViewModelBase
         // 已填好(用户手动设 / 老 wave 已迁移过)→ no-op
         if (!string.IsNullOrWhiteSpace(env.TemplateConfigSnapshot?.RequirementsFile)) return;
 
-        // 该 wave 范围内的 kind 才需要回填 —— 其它 kind 不在本 wave 范围。
-        // v1.0.0.x (2026-12-11): HunyuanVideo 模板已下线,只剩 CogVideoX。
+        // v1.0.0.x (2026-12-11): 本 wave 的 kind 均已下线 → 集合为空 → 恒 no-op。
         TemplateConfig? factoryDefault = env.TemplateKind switch
         {
-            "CogVideoX" => TemplateConfigDefaults.CogVideoX(_projectRoot),
             _ => null,
         };
         if (factoryDefault is null || string.IsNullOrWhiteSpace(factoryDefault.RequirementsFile))

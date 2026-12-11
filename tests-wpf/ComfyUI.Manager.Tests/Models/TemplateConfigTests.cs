@@ -231,14 +231,8 @@ public class TemplateConfigTests
         Assert.False(cfg.CanDelete);
     }
 
-    // --- v1.0.0.x (2026-08-29): 4 new built-in video/image-gen kinds (G13 delete 保护) ---
-
-    [Fact]
-    public void CanDelete_BuiltInCogVideoX_False()
-    {
-        var cfg = new TemplateConfig { Kind = "CogVideoX", SourceKind = TemplateSourceKind.GitHub, GitHubRepoUrl = "https://x" };
-        Assert.False(cfg.CanDelete);
-    }
+    // --- v1.0.0.x (2026-08-29): built-in video/image-gen kinds (G13 delete 保护) ---
+    // v1.0.0.x (2026-12-11): CogVideoX 下线,其 CanDelete 用例删除。
 
     [Fact]
     public void CanDelete_BuiltInHivisionIDPhotos_False()
@@ -269,12 +263,13 @@ public class TemplateConfigTests
     }
 
     [Theory]
-    [InlineData("CogVideoX")]
+    [InlineData("ACE-Step-1.5")]
+    [InlineData("SongGeneration")]
     public void NotDeveloped_TrueForBuiltInUnverified(string kind)
     {
-        // v1.0.0.x (2026-12-11): 仅剩 CogVideoX 未实测 → NotDeveloped=true。
-        // OpenVoice / HivisionIDPhotos / GifAnimate / MusicVoiceSplit 已实测
-        // 通过(Verified=true),不再属于此列。
+        // v1.0.0.x (2026-12-11): 仍在内置白名单且未实测的模板 → NotDeveloped=true。
+        // (CogVideoX / ACE-Step v1 已下线;OpenVoice / HivisionIDPhotos /
+        //  GifAnimate / MusicVoiceSplit 已实测通过。)
         var cfg = new TemplateConfig { Kind = kind, Verified = false };
         Assert.True(cfg.NotDeveloped);
     }

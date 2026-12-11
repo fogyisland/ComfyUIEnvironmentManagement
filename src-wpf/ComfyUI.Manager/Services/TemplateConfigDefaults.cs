@@ -139,44 +139,9 @@ public static class TemplateConfigDefaults
         },
     };
 
-    /// <summary>
-    /// v1.0.0.x: CogVideoX WebUI (THUDM/CogVideo)。
-    /// 智谱 CogVideoX 模型的官方 Gradio WebUI。GitHub-clone source。
-    /// Entry: <c>inference/gradio_web_demo.py</c>(在 inference/ 子目录)。
-    /// 通过 <c>--server_port {port}</c> 设端口(Gradio demo 标准 CLI)。
-    /// 注意 entry script 含子目录 — env-create 复制源码后,env 根目录下
-    /// 有 <c>inference/gradio_web_demo.py</c>,ProcessLauncher 应支持路径相对解析。
-    /// </summary>
-    public static TemplateConfig CogVideoX(string projectRoot) => new()
-    {
-        Name = "CogVideoX",
-        Kind = "CogVideoX",
-        LocalSourceDir = "CogVideoX",
-        SourceKind = TemplateSourceKind.GitHub,
-        GitHubRepoUrl = "https://github.com/THUDM/CogVideo.git",
-        EntryScript = "inference/gradio_web_demo.py",
-        EntryArgs = "--server_port {port}",
-        ModelsSubdir = "models",
-        ExtraJunctionTargets = new(),
-        UserExtraArgs = "",
-        // v1.0.0.x (2026-09-01): CogVideoX 仓库有 requirements.txt + pyproject.toml,
-        // pyproject.toml 要求 torch ≥2.5.1。
-        // BaseEnv 按钮 → BaseEnvProfilePickerDialog 让用户选 ≥2.5.1 live defaults;
-        // 依赖按钮 → pip install requirements.txt
-        RequirementsFile = "requirements.txt",
-        // v1.0.0.x (2026-12-10): 环境要求。
-        Meta = new()
-        {
-            ["category"] = "视频生成",
-            ["description"] = "CogVideoX — 智谱清言开源视频生成(官方 Gradio demo)",
-            ["author"] = "THUDM (智谱)",
-            ["repo"] = "https://github.com/THUDM/CogVideo",
-            ["python"] = "3.10",
-            ["vram"] = "CogVideoX-2B 约 8GB / 5B 约 16GB+(官方推荐)",
-            ["webui"] = "Gradio(--server_port {port})",
-            ["deploy"] = "requirements.txt 含依赖;torch 需 ≥2.5.1;权重按官方 README 下载到 models/。",
-        },
-    };
+    // v1.0.0.x (2026-12-11): CogVideoX 模板已下线(用户要求),
+    // 工厂方法 CogVideoX() 整段删除 —— 老配置由 PruneDeprecatedBuiltInKinds 清理。
+
     /// <summary>
     /// AI 身份证 / 护照照片生成 —— v1.0.0.x (2026-12-11) 换源为 Node.js 移植版
     /// (fogyisland/hivisionphotowithNODEJS,项目方自研)。
@@ -282,34 +247,9 @@ public static class TemplateConfigDefaults
     // 模板管理页 Edit 后可启用);SourceKind=GitHub(可 Clone/Update)。
     // =====================================================================
 
-    /// <summary>ACE-Step v1 (ace-step/ACE-Step) — 音乐生成基础模型,Gradio UI(app.py)。
-    /// Python 3.10+,默认端口 7865,需 CUDA + ffmpeg;Windows 开 torch.compile 要
-    /// pip install triton-windows。Verified=false(未实测)。</summary>
-    public static TemplateConfig AceStep(string projectRoot) => new()
-    {
-        Name = "ACE-Step",
-        Kind = "ACE-Step",
-        LocalSourceDir = "ACE-Step",
-        SourceKind = TemplateSourceKind.GitHub,
-        GitHubRepoUrl = "https://github.com/ace-step/ACE-Step.git",
-        EntryScript = "app.py",
-        EntryArgs = "--port {port} --device_id 0",
-        ModelsSubdir = "models",
-        ExtraJunctionTargets = new(),
-        UserExtraArgs = "",
-        RequirementsFile = "requirements.txt",
-        Meta = new()
-        {
-            ["category"] = "音乐生成",
-            ["description"] = "ACE-Step v1 — ACE Studio × StepFun 音乐生成基础模型(Gradio WebUI,首启自动下权重)",
-            ["author"] = "ace-step (ACE Studio / StepFun)",
-            ["repo"] = "https://github.com/ace-step/ACE-Step",
-            ["deploy"] = "Python 3.10+;pip install -e .(Windows CUDA 先装 torch cu126);需 ffmpeg;8GB 显存加 --cpu_offload --chunked;官方也提供 console 脚本 acestep --port 7865",
-            ["vram"] = "8GB+(cpu_offload), 推荐 16GB",
-            ["python"] = "3.10",
-            ["webui"] = "app.py (Gradio, 7865)",
-        },
-    };
+    // =====================================================================
+    // v1.0.0.x (2026-12-11): ACE-Step v1 已下线(用户要求,保留 ACE-Step-1.5),
+    // 工厂方法 AceStep() 整段删除 —— 老配置由 PruneDeprecatedBuiltInKinds 清理。
 
     /// <summary>ACE-Step 1.5 (ACE-Step/ACE-Step-1.5) — v1.5 强版,uv + Python 3.11-3.12。
     /// 官方 console 入口 `uv run acestep`(app.py 也在),默认 7860。</summary>

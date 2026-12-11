@@ -218,12 +218,11 @@ public class TemplateConfig
     {
         "ComfyUI" or "Forge"
             or "OpenVoice"
-            // v1.0.0.x (2026-12-11): HunyuanVideo 下线,剩 CogVideoX。
-            or "CogVideoX"
+            // v1.0.0.x (2026-12-11): CogVideoX 下线(用户要求)。
             or "HivisionIDPhotos"
             // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板受同款 G13 删除保护。
-            // v1.0.0.x (2026-12-11): YuE 下线,剩 5 个。
-            or "ACE-Step" or "ACE-Step-1.5" or "SongGeneration"
+            // v1.0.0.x (2026-12-11): YuE 下线;ACE-Step v1 下线(保留 1.5)→ 剩 4 个。
+            or "ACE-Step-1.5" or "SongGeneration"
             or "DiffRhythm" or "DiffRhythm-2"
             // v1.0.0.x (2026-12-10): MusicVoiceSplit 同款删除保护。
             or "MusicVoiceSplit"

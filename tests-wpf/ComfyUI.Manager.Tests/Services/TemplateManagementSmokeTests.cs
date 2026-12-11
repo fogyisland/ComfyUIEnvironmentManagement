@@ -65,7 +65,7 @@ public sealed class TemplateManagementSmokeTests
     private static readonly string[] ClonedBuiltinKinds =
     {
         "ComfyUI", "Forge", "OpenVoice",
-        "CogVideoX",
+        // v1.0.0.x (2026-12-11): CogVideoX 已下线,从 clone 清单移除。
         "HivisionIDPhotos",
         // v1.0.0.x (2026-12-10): MusicVoiceSplit 已 clone 到 ENVTemplate/(本地音乐分离)。
         "MusicVoiceSplit",
@@ -83,7 +83,8 @@ public sealed class TemplateManagementSmokeTests
     /// </summary>
     private static readonly string[] PendingBuiltinKinds =
     {
-        "ACE-Step", "ACE-Step-1.5", "SongGeneration",
+        // v1.0.0.x (2026-12-11): ACE-Step v1 下线(保留 1.5),从 pending 列表移除。
+        "ACE-Step-1.5", "SongGeneration",
         "DiffRhythm", "DiffRhythm-2",
     };
 
@@ -101,10 +102,10 @@ public sealed class TemplateManagementSmokeTests
         yield return ("Forge",            TemplateConfigDefaults.Forge(""));
         yield return ("OpenVoice",        TemplateConfigDefaults.OpenVoice(""));
         // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 纯 CLI 已下线,从 AllBuiltins 移除。
-        yield return ("CogVideoX",        TemplateConfigDefaults.CogVideoX(""));
+        // v1.0.0.x (2026-12-11): CogVideoX 已下线,从 AllBuiltins 移除。
         yield return ("HivisionIDPhotos", TemplateConfigDefaults.HivisionIdPhotos(""));
-        // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板(Verified=false,用户自下载源码)。
-        yield return ("ACE-Step",         TemplateConfigDefaults.AceStep(""));
+        // v1.0.0.x (2026-11-28): AI 音乐模板(Verified=false,用户自下载源码)。
+        // v1.0.0.x (2026-12-11): ACE-Step v1 下线,剩 ACE-Step-1.5。
         yield return ("ACE-Step-1.5",     TemplateConfigDefaults.AceStep15(""));
         yield return ("SongGeneration",   TemplateConfigDefaults.SongGeneration(""));
         yield return ("DiffRhythm",       TemplateConfigDefaults.DiffRhythm(""));
@@ -192,8 +193,9 @@ public sealed class TemplateManagementSmokeTests
             actual.Add(kind);
         // v1.0.0.x (2026-11-28): 6 原 built-in + 6 AI 音乐 = 12。
         // v1.0.0.x (2026-12-10): +MusicVoiceSplit = 13。
-        // v1.0.0.x (2026-12-11): -HunyuanVideo -YuE = 11;+GifAnimate = 12。
-        Assert.Equal(12, actual.Count);
+        // v1.0.0.x (2026-12-11): -HunyuanVideo -YuE = 11;+GifAnimate = 12;
+        // -CogVideoX -ACE-Step = 10。
+        Assert.Equal(10, actual.Count);
         foreach (var kind in ClonedBuiltinKinds)
             Assert.Contains(kind, actual);
         foreach (var kind in PendingBuiltinKinds)
@@ -237,10 +239,10 @@ public sealed class TemplateManagementSmokeTests
                     Assert.Equal(TemplateSourceKind.Local, cfg.SourceKind);
                     break;
                 case "OpenVoice":
-                case "CogVideoX":
+                // v1.0.0.x (2026-12-11): CogVideoX 已下线,case 删除。
                 case "HivisionIDPhotos":
-                // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板同样走 GitHub clone。
-                case "ACE-Step":
+                // v1.0.0.x (2026-11-28): AI 音乐模板同样走 GitHub clone。
+                // v1.0.0.x (2026-12-11): ACE-Step v1 下线,case 删除。
                 case "ACE-Step-1.5":
                 case "SongGeneration":
                 case "DiffRhythm":
@@ -260,9 +262,8 @@ public sealed class TemplateManagementSmokeTests
         "Forge"            => TemplateConfigDefaults.Forge(""),
         "OpenVoice"        => TemplateConfigDefaults.OpenVoice(""),
         // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 已下线,factory 删,switch case 删。
-        "CogVideoX"        => TemplateConfigDefaults.CogVideoX(""),
+        // v1.0.0.x (2026-12-11): CogVideoX + ACE-Step v1 下线,factory 删,case 删。
         "HivisionIDPhotos" => TemplateConfigDefaults.HivisionIdPhotos(""),
-        "ACE-Step"         => TemplateConfigDefaults.AceStep(""),
         "ACE-Step-1.5"     => TemplateConfigDefaults.AceStep15(""),
         "SongGeneration"   => TemplateConfigDefaults.SongGeneration(""),
         "DiffRhythm"       => TemplateConfigDefaults.DiffRhythm(""),

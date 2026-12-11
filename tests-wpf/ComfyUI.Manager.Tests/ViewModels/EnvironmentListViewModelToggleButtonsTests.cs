@@ -178,7 +178,7 @@ public class EnvironmentListViewModelToggleButtonsTests : IDisposable
     [InlineData("ComfyUI", true)]
     [InlineData("Forge", false)]
     [InlineData("OpenVoice", true)]
-    [InlineData("CogVideoX", true)]
+    [InlineData("ACE-Step-1.5", true)]
     [InlineData("HivisionIDPhotos", true)]
     public void Model_RequirementsButtonVisible_FalseOnlyForForgeKind(string kind, bool expected)
     {

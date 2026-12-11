@@ -331,18 +331,17 @@ public class TemplateManagementViewModel : ViewModelBase
         // v1.0.0.x (2026-08-29): SwarmUI 模板已下线 — ProcessLauncher Python 假设对
         // SwarmUI functional break,这里不再返回 StableSwarmUI repo URL。
         "Forge" => "https://github.com/lllyasviel/stable-diffusion-webui-forge.git",
-        // v1.0.0.x (2026-08-29): GitHub-clone 视频/图像生成模板 seed —
-        // CogVideoX (智谱)。HunyuanVideo 已于 2026-12-11 下线。
+        // v1.0.0.x (2026-08-29): GitHub-clone 视频/图像生成模板 seed。
+        // v1.0.0.x (2026-12-11): HunyuanVideo + CogVideoX 均已下线,switch 删 2 case。
         // 用户改 URL 后不会回退到这里的 default(参考 TemplateConfigDefaults 的 seed-only 语义)。
         // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 纯 CLI 模板已下线,GetDefaultRepoUrl
         // switch 删 2 case。Whisper 之前无 case (走 _ => ""),LTXVideo 有 case 已删。
-        "CogVideoX" => "https://github.com/THUDM/CogVideo.git",
         // v1.0.0.x (2026-12-11): HivisionIDPhotos 换源为项目方自研的 Node.js 移植版
         // (纯 ONNX 推理 + 自带 Web 界面,替代上游 Python/Gradio 版)。
         "HivisionIDPhotos" => "https://github.com/fogyisland/hivisionphotowithNODEJS.git",
-        // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板默认值(用户改 URL 后不回退,seed-only 语义)。
+        // v1.0.0.x (2026-11-28): AI 音乐模板默认值(用户改 URL 后不回退,seed-only 语义)。
         // SongGeneration 用保留镜像 fork —— 官方 tencent-ailab/SongGeneration 已 404。
-        "ACE-Step" => "https://github.com/ace-step/ACE-Step.git",
+        // v1.0.0.x (2026-12-11): ACE-Step v1 下线,case 删除(保留 1.5)。
         "ACE-Step-1.5" => "https://github.com/ACE-Step/ACE-Step-1.5.git",
         "SongGeneration" => "https://github.com/6Morpheus6/songgeneration-tencent.git",
         "DiffRhythm" => "https://github.com/ASLP-lab/DiffRhythm.git",
