@@ -105,6 +105,7 @@ public sealed class NodelistViewModel : ViewModelBase
             _selectedEntry = value;
             RaisePropertyChanged();
             RaisePropertyChanged(nameof(SelectedEntryHeader));
+            RaisePropertyChanged(nameof(HasSelectedEntry));
             RefreshSelectedDetails();
             // v1.0.0.x (2026-09-15) T43g+user:Action Bar 按钮依赖选中项 ——
             // 选中变化时刷新 4 个 command 的 CanExecute(无选中时禁用)。
@@ -281,9 +282,32 @@ public sealed class NodelistViewModel : ViewModelBase
             if (_searchText == v) return;
             _searchText = v;
             RaisePropertyChanged();
+            RaisePropertyChanged(nameof(HasSearchText));
+            ClearSearchCommand.RaiseCanExecuteChanged();
             ApplyFilter();
         }
     }
+
+    public bool HasSearchText => !string.IsNullOrWhiteSpace(_searchText);
+
+    private NodelistSortMode _sortMode = NodelistSortMode.Default;
+    public NodelistSortMode SortMode
+    {
+        get => _sortMode;
+        set
+        {
+            if (_sortMode == value) return;
+            _sortMode = value;
+            RaisePropertyChanged();
+            ApplyFilter();
+        }
+    }
+
+    public IReadOnlyList<NodelistSortMode> SortOptions { get; } =
+        new[] { NodelistSortMode.Default, NodelistSortMode.Name, NodelistSortMode.Author };
+
+    public bool IsFilteredEmpty => CurrentPageItems.Count == 0;
+    public bool HasSelectedEntry => SelectedEntry is not null;
 
     private bool _isBusy;
     public bool IsBusy
@@ -296,9 +320,7 @@ public sealed class NodelistViewModel : ViewModelBase
             RaisePropertyChanged(nameof(IsNotBusy));
             DownloadAndIngestCommand.RaiseCanExecuteChanged();
             IngestCommand.RaiseCanExecuteChanged();
-            // v1.0.0.x (2026-09-16) T43i.5+user:DownloadToLocalCommand CanExecute 联动 IsNotBusy
-            // (防 git clone 并发),这里跟 InstallCommand 同样需要刷新 CanExecute。
-            // 注:InstallCommand 同款联动但此处未显式刷新(T43g 既有行为,跟本任务无关不擅自改)。
+            InstallCommand.RaiseCanExecuteChanged();
             DownloadToLocalCommand.RaiseCanExecuteChanged();
         }
     }
@@ -338,6 +360,7 @@ public sealed class NodelistViewModel : ViewModelBase
     // v1.0.0.x (2026-09-15) T43h+user:debug panel 「📄 查看完整 GitHub API 响应」按钮
     // — 弹 RawJsonDialog 显示 SelectedDetails[0].RawJson(整段 JSON 给调试 / 验证用)。
     public RelayCommand ShowRawJsonCommand { get; }
+    public RelayCommand ClearSearchCommand { get; }
 
     /// <summary>
     /// ctor ——
@@ -439,6 +462,7 @@ public sealed class NodelistViewModel : ViewModelBase
         ShowRawJsonCommand = new RelayCommand(
             _ => ShowRawJsonDialog(),
             _ => SelectedDetails.FirstOrDefault()?.RawJson is { Length: > 0 });
+        ClearSearchCommand = new RelayCommand(_ => SearchText = "", _ => HasSearchText);
 
         // v1.0.0.x (2026-09-18):VM ctor 自动 fire ReloadAsync —— SQLite nodelist_entries
         // → Entries + CurrentPageItems。用户切到节点 view 立即看到已有数据(不需手动点刷新)。
@@ -787,15 +811,35 @@ public sealed class NodelistViewModel : ViewModelBase
             foreach (var e in Entries)
             {
                 if (e.Author.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                    e.RepoName.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    e.RepoName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    (e.Description?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (e.Category?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (e.TagsJson?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false))
                 {
                     _allFiltered.Add(e);
                 }
             }
         }
+        if (_sortMode == NodelistSortMode.Name)
+        {
+            _allFiltered.Sort((a, b) =>
+            {
+                var c = StringComparer.OrdinalIgnoreCase.Compare(a.RepoName, b.RepoName);
+                return c != 0 ? c : StringComparer.OrdinalIgnoreCase.Compare(a.Author, b.Author);
+            });
+        }
+        else if (_sortMode == NodelistSortMode.Author)
+        {
+            _allFiltered.Sort((a, b) =>
+            {
+                var c = StringComparer.OrdinalIgnoreCase.Compare(a.Author, b.Author);
+                return c != 0 ? c : StringComparer.OrdinalIgnoreCase.Compare(a.RepoName, b.RepoName);
+            });
+        }
         // search 改变总数,留住当前页可能越界 → 重置第 1 页 + 重新切 CurrentPageItems。
         _currentPage = 1;
         LoadCurrentPage();
+        RaisePropertyChanged(nameof(IsFilteredEmpty));
         // 过滤后若原选中项被过滤掉,清空选中(让 XAML 右侧 detail 也清空)。
         if (prevSelected is not null && !_allFiltered.Contains(prevSelected))
         {
@@ -1503,4 +1547,11 @@ public sealed class NodelistViewModel : ViewModelBase
             IsBusy = false;
         }
     }
+}
+
+public enum NodelistSortMode
+{
+    Default,
+    Name,
+    Author,
 }

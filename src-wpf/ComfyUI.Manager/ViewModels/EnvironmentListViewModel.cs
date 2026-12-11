@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Data;
 using ComfyUI.Manager.Data;
 using ComfyUI.Manager.Infrastructure;
 using ComfyUI.Manager.Models;
@@ -201,6 +202,58 @@ public class EnvironmentListViewModel : ViewModelBase
     }
 
     public ObservableCollection<Environment> Environments { get; } = new();
+
+    private string _searchFilter = "";
+    public string SearchFilter
+    {
+        get => _searchFilter;
+        set
+        {
+            var v = value ?? "";
+            if (_searchFilter == v) return;
+            _searchFilter = v;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(HasActiveFilter));
+            ClearFilterCommand.RaiseCanExecuteChanged();
+            ApplyEnvironmentFilter();
+        }
+    }
+
+    private bool _onlyRunningFilter;
+    public bool OnlyRunningFilter
+    {
+        get => _onlyRunningFilter;
+        set
+        {
+            if (_onlyRunningFilter == value) return;
+            _onlyRunningFilter = value;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(HasActiveFilter));
+            ClearFilterCommand.RaiseCanExecuteChanged();
+            ApplyEnvironmentFilter();
+        }
+    }
+
+    public bool HasActiveFilter => !string.IsNullOrWhiteSpace(_searchFilter) || _onlyRunningFilter;
+    public RelayCommand ClearFilterCommand { get; }
+
+    private void ApplyEnvironmentFilter()
+    {
+        var view = CollectionViewSource.GetDefaultView(Environments);
+        if (view is null) return;
+        view.Filter = obj =>
+        {
+            if (obj is not Environment env) return false;
+            if (_onlyRunningFilter && !string.Equals(env.Status, "running", StringComparison.OrdinalIgnoreCase))
+                return false;
+            var q = _searchFilter.Trim();
+            if (q.Length == 0) return true;
+            return (env.Name?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (env.TemplateKind?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+                || env.Port.ToString().Contains(q, StringComparison.OrdinalIgnoreCase);
+        };
+        view.Refresh();
+    }
 
     // v0.6.15.8 T5:per-env VM cache — 切换 env 不重建,保留 selected row / scroll /
     // 弹窗状态。Cache hit 不会触发 ScanAsync/LoadAsync(那些走 ctor 一次性初始化)。
@@ -657,6 +710,16 @@ public class EnvironmentListViewModel : ViewModelBase
                 return true;
             });
         CloseNodeManagementCommand = new RelayCommand(_ => NodeManagement = null);
+        ClearFilterCommand = new RelayCommand(_ =>
+        {
+            _searchFilter = "";
+            _onlyRunningFilter = false;
+            RaisePropertyChanged(nameof(SearchFilter));
+            RaisePropertyChanged(nameof(OnlyRunningFilter));
+            RaisePropertyChanged(nameof(HasActiveFilter));
+            ClearFilterCommand.RaiseCanExecuteChanged();
+            ApplyEnvironmentFilter();
+        }, _ => HasActiveFilter);
         // v0.6.17:env 行 "再次打开" 启动日志按钮 — 取出缓存的 VM 设回 StartStatus。
         // v0.6.17.1:CanExecute 只看 env 参数是否非 null(常驻按钮 — 即使 env 从未
         // 启动过也允许点,Execute 内部检查 dict,没有条目就静默 no-op)。env 行
@@ -829,10 +892,10 @@ public class EnvironmentListViewModel : ViewModelBase
         // 已填好(用户手动设 / 老 wave 已迁移过)→ no-op
         if (!string.IsNullOrWhiteSpace(env.TemplateConfigSnapshot?.RequirementsFile)) return;
 
-        // 2 个 image/video kind 才需要回填 — 其它 kind 不在本 wave 范围
+        // 该 wave 范围内的 kind 才需要回填 —— 其它 kind 不在本 wave 范围。
+        // v1.0.0.x (2026-12-11): HunyuanVideo 模板已下线,只剩 CogVideoX。
         TemplateConfig? factoryDefault = env.TemplateKind switch
         {
-            "HunyuanVideo" => TemplateConfigDefaults.HunyuanVideo(_projectRoot),
             "CogVideoX" => TemplateConfigDefaults.CogVideoX(_projectRoot),
             _ => null,
         };

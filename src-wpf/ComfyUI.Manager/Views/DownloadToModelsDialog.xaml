@@ -5,7 +5,7 @@
         xmlns:models="clr-namespace:ComfyUI.Manager.Models"
         Title="下载到 Models"
         Height="Auto" Width="520"
-        Background="{StaticResource BackgroundBrush}"
+        Background="{DynamicResource BackgroundBrush}"
         WindowStartupLocation="CenterOwner"
         SizeToContent="Height"
         Icon="pack://siteoforigin:,,,/assets/comfyuiLogo.png">
@@ -47,8 +47,8 @@
     <!-- 模型信息 -->
     <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="6" Padding="12" Margin="0,0,0,12">
       <StackPanel>
-        <TextBlock Text="{Binding ModelTitle, Mode=OneWay}" FontWeight="Bold" FontSize="14" />
-        <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}">
+        <TextBlock Text="{Binding ModelTitle, Mode=OneWay}" FontWeight="Bold" FontSize="{StaticResource FontSizeBody}" />
+        <TextBlock Margin="0,4,0,0" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource OnSurfaceVariantBrush}">
           <Run Text="{Binding ModelKindDisplay, Mode=OneWay}" />
           <Run Text=" · 来源: " />
           <Run Text="{Binding ModelSource, Mode=OneWay}" />
@@ -59,14 +59,14 @@
     </Border>
 
     <!-- 目标目录 -->
-    <TextBlock Text="目标目录" FontWeight="Bold" FontSize="11"
+    <TextBlock Text="目标目录" FontWeight="Bold" FontSize="{StaticResource FontSizeCaption}"
                Foreground="{DynamicResource OnSurfaceVariantBrush}" />
-    <TextBlock Text="{Binding TargetDirectory, Mode=OneWay}" FontFamily="Consolas" FontSize="11"
+    <TextBlock Text="{Binding TargetDirectory, Mode=OneWay}" FontFamily="Consolas" FontSize="{StaticResource FontSizeCaption}"
                TextTrimming="CharacterEllipsis" ToolTip="{Binding TargetDirectory, Mode=OneWay}"
                Margin="0,2,0,12" />
 
     <!-- Kind 选择 RadioButton 组(Ruling 8 fix) -->
-    <TextBlock Text="下载到子目录" FontWeight="Bold" FontSize="11"
+    <TextBlock Text="下载到子目录" FontWeight="Bold" FontSize="{StaticResource FontSizeCaption}"
                Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,0,0,4" />
     <ItemsControl ItemsSource="{Binding KindOptions}">
       <ItemsControl.ItemTemplate>
@@ -83,30 +83,30 @@
     <!-- v1.0.0.x (2026-09-22) T52 v5 task 4:用户可手动覆盖子目录(默认按 Kind 自动)。
          BorderBrush 绑 IsSubfolderValid,valid=true → OkBrush (无红框),false → ErrorBrush (红框提醒)。
          inverse=true 翻转:IsSubfolderValid=true (valid) → OkBrush。 -->
-    <TextBlock Text="子目录" FontWeight="Bold" FontSize="11"
+    <TextBlock Text="子目录" FontWeight="Bold" FontSize="{StaticResource FontSizeCaption}"
                Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,12,0,4" />
     <DockPanel>
       <TextBlock DockPanel.Dock="Right" Text="💡 Kind 决定默认值,可改"
-                 FontSize="10" Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                 FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                  VerticalAlignment="Center" Margin="8,4,0,0" />
       <TextBox Text="{Binding Subfolder, UpdateSourceTrigger=PropertyChanged}"
-               FontFamily="Consolas" FontSize="11"
+               FontFamily="Consolas" FontSize="{StaticResource FontSizeCaption}"
                ToolTip="子目录名(可改,默认按 Kind 自动;Other 类型请自定义)"
                BorderBrush="{Binding IsSubfolderValid, Converter={StaticResource BoolToErrorBrush}, ConverterParameter=inverse}" />
     </DockPanel>
 
     <!-- v1.0.0.x (2026-09-22) T52 v5 task 4:用户可改文件名(默认 Title-VersionName.safetensors)。 -->
-    <TextBlock Text="文件名" FontWeight="Bold" FontSize="11"
+    <TextBlock Text="文件名" FontWeight="Bold" FontSize="{StaticResource FontSizeCaption}"
                Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,12,0,4" />
     <TextBox Text="{Binding CustomFileName, UpdateSourceTrigger=PropertyChanged}"
-             FontFamily="Consolas" FontSize="11"
+             FontFamily="Consolas" FontSize="{StaticResource FontSizeCaption}"
              ToolTip="落盘文件名(含扩展名,默认 Title-VersionName.safetensors)"
              BorderBrush="{Binding IsFileNameValid, Converter={StaticResource BoolToErrorBrush}, ConverterParameter=inverse}" />
 
     <!-- 最终路径预览 -->
-    <TextBlock Text="将下载到" FontWeight="Bold" FontSize="11"
+    <TextBlock Text="将下载到" FontWeight="Bold" FontSize="{StaticResource FontSizeCaption}"
                Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,12,0,4" />
-    <TextBlock Text="{Binding FinalPathPreview, Mode=OneWay}" FontFamily="Consolas" FontSize="10"
+    <TextBlock Text="{Binding FinalPathPreview, Mode=OneWay}" FontFamily="Consolas" FontSize="{StaticResource FontSizeCaption}"
                TextTrimming="CharacterEllipsis" ToolTip="{Binding FinalPathPreview, Mode=OneWay}"
                Foreground="{DynamicResource PrimaryBrush}" />
 
@@ -115,7 +115,7 @@
                 Margin="0,12,0,0">
       <ProgressBar Value="{Binding ProgressPercent, Mode=OneWay}" Minimum="0" Maximum="100"
                    Height="6" Margin="0,0,0,4" />
-      <TextBlock Text="{Binding ProgressText, Mode=OneWay}" FontSize="11"
+      <TextBlock Text="{Binding ProgressText, Mode=OneWay}" FontSize="{StaticResource FontSizeCaption}"
                  Foreground="{DynamicResource OnSurfaceVariantBrush}" />
     </StackPanel>
 
@@ -124,8 +124,8 @@
             Background="{DynamicResource PrimaryBrush}"
             CornerRadius="4" Padding="12" Margin="0,12,0,0">
       <StackPanel>
-        <TextBlock Text="✅ 下载完成" FontWeight="Bold" Foreground="White" />
-        <TextBlock Text="{Binding CompletedFilePath, Mode=OneWay}" FontSize="11" Foreground="White"
+        <TextBlock Text="✅ 下载完成" FontWeight="Bold" Foreground="{DynamicResource OnPrimaryBrush}" />
+        <TextBlock Text="{Binding CompletedFilePath, Mode=OneWay}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource OnPrimaryBrush}"
                    TextTrimming="CharacterEllipsis" ToolTip="{Binding CompletedFilePath, Mode=OneWay}"
                    Margin="0,4,0,0" />
       </StackPanel>
@@ -133,11 +133,11 @@
 
     <!-- 错误区 -->
     <Border Visibility="{Binding ErrorMessage, Converter={StaticResource NullToVisibility}}"
-            Background="#FF6B6B" CornerRadius="4" Padding="12" Margin="0,12,0,0">
+            Background="{DynamicResource ErrorBrush}" CornerRadius="4" Padding="12" Margin="0,12,0,0">
       <StackPanel>
-        <TextBlock Text="❌ 下载失败" FontWeight="Bold" Foreground="White" />
-        <TextBlock Text="{Binding ErrorMessage, Mode=OneWay}" Foreground="White"
-                   TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0" />
+        <TextBlock Text="❌ 下载失败" FontWeight="Bold" Foreground="{DynamicResource OnPrimaryBrush}" />
+        <TextBlock Text="{Binding ErrorMessage, Mode=OneWay}" Foreground="{DynamicResource OnPrimaryBrush}"
+                   TextWrapping="Wrap" FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0" />
       </StackPanel>
     </Border>
 

@@ -22,14 +22,36 @@
 
         <!-- Header -->
         <DockPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="模板管理" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
-            <Button Content="+ 添加模板" DockPanel.Dock="Right"
+            <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                <TextBlock Text="{x:Static models:CoreViewsLocalizable.AppMgmtTitle}" FontSize="{StaticResource FontSizePageTitle}" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding Templates.Count, StringFormat='共 {0} 个应用模板'}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                           Margin="0,2,0,0"/>
+            </StackPanel>
+            <Button Content="{x:Static models:CoreViewsLocalizable.AppMgmtAdd}" DockPanel.Dock="Right"
                     Command="{Binding AddCommand}"
-                    HorizontalAlignment="Right"/>
+                    Style="{StaticResource AccentButton}"
+                    HorizontalAlignment="Right" VerticalAlignment="Center"/>
         </DockPanel>
 
         <!-- Card list -->
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+        <Grid Grid.Row="1">
+            <Border Visibility="{Binding Templates.Count, Converter={StaticResource ZeroCountToVisibility}, FallbackValue=Collapsed}"
+                    Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1"
+                    CornerRadius="8" Padding="32"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock Text="{x:Static models:CoreViewsLocalizable.AppMgmtEmptyTitle}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" Foreground="{DynamicResource OnSurfaceBrush}"/>
+                    <TextBlock Text="{x:Static models:CoreViewsLocalizable.AppMgmtEmptyHint}"
+                               FontSize="{StaticResource FontSizeSmall}" Margin="0,6,0,0"
+                               HorizontalAlignment="Center" Foreground="{DynamicResource OnSurfaceVariantBrush}"/>
+                </StackPanel>
+            </Border>
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          Visibility="{Binding Templates.Count, Converter={StaticResource InverseZeroCountToVisibility}, FallbackValue=Visible}">
             <ItemsControl ItemsSource="{Binding Templates}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
@@ -39,6 +61,7 @@
                                 Background="{DynamicResource SurfaceBrush}">
                             <Grid>
                                 <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
@@ -64,7 +87,7 @@
                                             Background="{DynamicResource SuccessBrush}"
                                             Visibility="{Binding Verified, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}"
                                             ToolTip="项目方已验证此模板可正常运行(env-create + 启动 + 接口可达)">
-                                        <TextBlock Text="已验证可运行" Foreground="White" FontSize="11" FontWeight="SemiBold"/>
+                                        <TextBlock Text="已验证可运行" Foreground="{DynamicResource OnPrimaryBrush}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold"/>
                                     </Border>
                                     <!-- v1.0.0.x (2026-12-02) UI 重塑:「未开发」改用中性灰 badge ——
                                          之前跟 ✓ 已验证 共用 SuccessBrush 绿色(2026-09-02 的历史决策),
@@ -76,7 +99,7 @@
                                             Background="{DynamicResource SurfaceVariantBrush}"
                                             Visibility="{Binding NotDeveloped, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}"
                                             ToolTip="项目方暂未 dev build 验证,启动可能不稳定。建议先用 dev 环境试跑确认。">
-                                        <TextBlock Text="未验证" FontSize="11" FontWeight="SemiBold"
+                                        <TextBlock Text="未验证" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                     </Border>
                                     <!-- v1.0.0.x (2026-12-03) 用户决定:去掉「源码未下载」徽标 ——
@@ -84,9 +107,9 @@
                                          所以"未下载"是常态而非待办提示,常驻琥珀色徽标只会制造噪音。
                                          保留「下载与更新」按钮作为入口。 -->
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding SourceKindBadge}" Margin="8,0,0,0"
-                                               FontSize="12" Foreground="{DynamicResource OnSurfaceVariantBrush}"
+                                               FontSize="{StaticResource FontSizeSmall}" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                                VerticalAlignment="Center"/>
-                                    <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="SemiBold"
+                                    <TextBlock Text="{Binding Name}" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis"/>
                                 </DockPanel>
 
@@ -107,35 +130,57 @@
                                     <Run Text="Models: "/><Run Text="{Binding ModelsSubdir}"/>
                                 </TextBlock>
 
+                                <!-- v1.0.0.x (2026-12-10) 用户反馈「不知道是否合适」:
+                                     模板卡片补一行「环境要求」,从 Meta 读 python / vram / node / extra。
+                                     没填的项自动省略(Converter 返回空串);全空则整行隐藏。 -->
+                                <Border Grid.Row="5" Grid.Column="0" Margin="0,8,0,0" Padding="10,6"
+                                        Background="{DynamicResource SurfaceVariantBrush}"
+                                        CornerRadius="{StaticResource RadiusSmall}"
+                                        Visibility="{Binding RequirementsSummary, Converter={StaticResource StringNotEmptyToVisibility}}">
+                                    <StackPanel>
+                                        <TextBlock Text="环境要求" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,0,0,4" />
+                                        <TextBlock Text="{Binding RequirementsSummary}"
+                                                   FontSize="{StaticResource FontSizeSmall}"
+                                                   Foreground="{DynamicResource OnSurfaceBrush}"
+                                                   TextWrapping="Wrap" LineHeight="18" />
+                                    </StackPanel>
+                                </Border>
+
                                 <!-- v1.0.0.x hotfix: 改 Row 5 分隔 + 4 按钮一行,避免横向溢出导致
                                      buttons 渲染在 1300px 窗口右外侧(UIA 仍能 report 但视觉 + 鼠标点击拿不到)。
                                      用 WrapPanel 横排,4 个按钮总宽 ≈ 313px 完全容得下,Window 改大也不会溢出。
                                      Margin 12,8,0,8 让按钮组跟上方文本分隔但贴左边,UI 更紧凑 -->
-                                <StackPanel Grid.Row="5" Grid.Column="0" Orientation="Horizontal" Margin="0,8,0,0">
-                                    <Button Content="下载与更新" Margin="0,0,4,0" Padding="8,4"
+                                <WrapPanel Grid.Row="6" Grid.Column="0" Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Button Content="{x:Static models:CoreViewsLocalizable.AppMgmtDownloadOrUpdate}" Margin="0,0,6,4" Padding="10,4"
+                                            Style="{StaticResource MaterialButton}"
                                             ToolTip="目标目录不存在则 git clone,存在则 wipe + clone (相当于 git pull)。只动源码,不涉及 env/node。"
                                             Visibility="{Binding CanUpdateSource, Converter={StaticResource BoolToVisibility}}"
                                             Command="{Binding DataContext.DownloadOrUpdateCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding}"/>
-                                    <Button Content="更新源码" Margin="0,0,4,0" Padding="8,4"
+                                    <Button Content="{x:Static models:CoreViewsLocalizable.AppMgmtUpdateSource}" Margin="0,0,6,4" Padding="10,4"
+                                            Style="{StaticResource MaterialButton}"
                                             ToolTip="仅 wipe + clone (相当于 git pull)。如果目标目录不存在,会报错 — 用「下载与更新」替代。"
                                             Visibility="{Binding CanUpdateSource, Converter={StaticResource BoolToVisibility}}"
                                             Command="{Binding DataContext.UpdateSourceCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding}"/>
-                                    <Button Content="编辑" Margin="0,0,4,0" Padding="8,4"
+                                    <Button Content="{x:Static models:CoreViewsLocalizable.AppMgmtEdit}" Margin="0,0,6,4" Padding="10,4"
+                                            Style="{StaticResource MaterialButton}"
                                             Command="{Binding DataContext.EditCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding}"/>
-                                    <Button Content="删除" Margin="0" Padding="8,4"
+                                    <Button Content="{x:Static models:CoreViewsLocalizable.AppMgmtDelete}" Margin="0,0,0,4" Padding="10,4"
+                                            Style="{StaticResource DangerButton}"
                                             Visibility="{Binding CanDelete, Converter={StaticResource BoolToVisibility}}"
                                             Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding}"/>
-                                </StackPanel>
+                                </WrapPanel>
                             </Grid>
                         </Border>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </ScrollViewer>
+        </Grid>
 
         <!-- v1.0.0.x #590: Console 面板抽取到 Controls/ConsolePanel.xaml — terminal 深灰底浅字风格。
              IsConsoleVisible 绑 VM 三态:!_userHiddenConsole && ConsoleLog.Count > 0。

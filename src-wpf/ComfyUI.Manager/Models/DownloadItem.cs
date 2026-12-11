@@ -30,7 +30,12 @@ public partial class DownloadItem : INotifyPropertyChanged
         get => _totalBytes;
         set { if (_totalBytes != value) { _totalBytes = value; OnPropertyChanged(); OnPropertyChanged(nameof(ProgressPercent)); OnPropertyChanged(nameof(ProgressText)); OnPropertyChanged(nameof(SizeDisplay)); OnPropertyChanged(nameof(Eta)); OnPropertyChanged(nameof(EtaDisplay)); } }
     }
-    public string TargetPath { get; init; } = "";
+    private string _targetPath = "";
+    public string TargetPath
+    {
+        get => _targetPath;
+        set { if (_targetPath != value) { _targetPath = value; OnPropertyChanged(); } }
+    }
     public ModelKind Kind { get; init; }
     public string? BaseModel { get; init; }                              // v1.0.0.x (2026-09-22):per-version baseModel;null 时 DisplayTitle 用 "(?)" 占位
     public DateTime CreatedAtUtc { get; init; } = DateTime.UtcNow;

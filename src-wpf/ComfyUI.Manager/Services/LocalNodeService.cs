@@ -176,21 +176,11 @@ public class LocalNodeService
 
     private static void TryDelete(string dir)
     {
-        for (var attempt = 0; attempt < 3; attempt++)
+        // 尽力删除:失败保持原有的静默语义,重试逻辑统一走 RobustDirectoryDelete。
+        try { Infrastructure.RobustDirectoryDelete.Delete(dir); }
+        catch (Exception ex)
         {
-            try
-            {
-                foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
-                {
-                    try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
-                }
-                Directory.Delete(dir, recursive: true);
-                return;
-            }
-            catch
-            {
-                Thread.Sleep(50);
-            }
+            System.Diagnostics.Trace.TraceWarning($"LocalNodeService 删除目录失败 '{dir}': {ex.Message}");
         }
     }
 }

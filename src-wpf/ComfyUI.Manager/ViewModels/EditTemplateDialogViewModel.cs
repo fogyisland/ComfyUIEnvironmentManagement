@@ -279,9 +279,18 @@ public class EditTemplateDialogViewModel : ViewModelBase
                 AppliedToSettings = false;
                 return;
             }
-            var result = await _cloneFunc(cfg.GitHubRepoUrl, cfg.LocalSourceDir, CancellationToken.None);
-            if (!result.Success)
+            try
             {
+                var result = await _cloneFunc(cfg.GitHubRepoUrl, cfg.LocalSourceDir, _cts.Token);
+                if (!result.Success)
+                {
+                    AppliedToSettings = false;
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+                // async void:未处理异常会直接崩溃应用,这里降级为保存失败。
                 AppliedToSettings = false;
                 return;
             }
@@ -295,8 +304,11 @@ public class EditTemplateDialogViewModel : ViewModelBase
         AppliedToSettings = true;
     }
 
+    private readonly CancellationTokenSource _cts = new();
+
     private void Cancel()
     {
+        _cts.Cancel();
         AppliedToSettings = false;
     }
 

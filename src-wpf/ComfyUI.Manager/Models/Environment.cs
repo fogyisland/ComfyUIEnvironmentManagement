@@ -162,18 +162,17 @@ public class Environment : INotifyPropertyChanged
 
     /// <summary>
     /// v1.0.0.x (2026-09-01): BaseEnv 按钮显示条件 ——
-    /// TemplateKind 在 {HunyuanVideo, CogVideoX} 时显示(正向列举,
-    /// 比 negative enumeration 易读且不易漏)。
-    /// HunyuanVideo / CogVideoX → BaseEnvProfilePickerDialog 选 live defaults ≥2.5.1。
-    /// OpenVoice / Whisper / HivisionIDPhotos 是 CLI / CPU / TF,
+    /// TemplateKind 在 {CogVideoX} 时显示(正向列举)。
+    /// CogVideoX → BaseEnvProfilePickerDialog 选 live defaults ≥2.5.1。
+    /// OpenVoice / HivisionIDPhotos 是 CLI / CPU / TF,
     /// 也不在列举里(env-create 时 pip install -e . 已搞定依赖)。ComfyUI / Forge
     /// 各自 Actions Grid 有自己的 BaseEnv 按钮。
     /// v1.0.0.x (2026-09-01) T30: CoquiTTS + Bark 已下线,不再列举。
     /// v1.0.0.x (2026-09-02) T31: LTXVideo (uv sync) 已下线,无需排除注释。
+    /// v1.0.0.x (2026-12-11): HunyuanVideo 模板已下线,从列举中移除。
     /// </summary>
     [JsonIgnore]
-    public bool BaseEnvButtonVisible => TemplateKind == "HunyuanVideo"
-        || TemplateKind == "CogVideoX";
+    public bool BaseEnvButtonVisible => TemplateKind == "CogVideoX";
 
     /// <summary>
     /// v1.0.0.x (2026-09-01): Requirements 按钮显示条件 ——

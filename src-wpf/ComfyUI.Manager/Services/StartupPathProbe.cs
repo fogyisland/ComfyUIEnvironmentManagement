@@ -60,9 +60,10 @@ public static class StartupPathProbe
         // OpenVoice/Whisper 一样的源模式,LocalSourceDir 默认 = kind 名。
         // v1.0.0.x (2026-09-02) T31: Whisper (CLI only,无 Web UI) + LTXVideo (CLI only,
         // 无 Web UI) 已下线 — 用户决策"删除所有不带 Web UI 的"。
-        new("HunyuanVideo", "HunyuanVideo"),
         new("CogVideoX", "CogVideoX"),
-        new("HivisionIDPhotos", "HivisionIDPhotos"),
+        // v1.0.0.x (2026-12-11): HivisionIDPhotos 换源为 Node.js 移植版,
+        // LocalSourceDir 不再是 kind 名(目录叫 hivisionphotowithNODEJS)。
+        new("HivisionIDPhotos", "hivisionphotowithNODEJS"),
         // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板 — 加入 probe 让启动期
         // 路径错位检测覆盖它们(sourceKind=GitHub,LocalSourceDir=Kind)。
         new("ACE-Step", "ACE-Step"),
@@ -70,7 +71,10 @@ public static class StartupPathProbe
         new("SongGeneration", "SongGeneration"),
         new("DiffRhythm", "DiffRhythm"),
         new("DiffRhythm-2", "DiffRhythm-2"),
-        new("YuE", "YuE"),
+        // v1.0.0.x (2026-12-10): MusicVoiceSplit(本地音乐分离,Node 网关入口)。
+        new("MusicVoiceSplit", "MusicVoiceSplit"),
+        // v1.0.0.x (2026-12-11): GifAnimate(原色 GIF 工坊,Node 服务 + Vite 构建)。
+        new("GifAnimate", "gifanimatePlatform"),
     };
 
     public static IReadOnlyList<PathMigrationItem> Detect(Settings s, string projectRoot)

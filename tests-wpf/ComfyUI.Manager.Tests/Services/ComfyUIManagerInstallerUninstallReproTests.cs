@@ -176,7 +176,10 @@ public sealed class ComfyUIManagerInstallerUninstallReproTests : IDisposable
         };
         psi.ArgumentList.Add("clone");
         psi.ArgumentList.Add("--depth=1");
-        psi.ArgumentList.Add("file:///" + bareDir.Replace('\\', '/'));
+        // 🔴 v1.0.0.x (2026-12-03):同上 —— 不要用 "file:///" + path。
+        // Windows 原生 git 会把 `file:///C:/x` 解析成 `/C:/x`(多前导斜杠)⇒ clone 必失败。
+        // 传文件系统路径即可,本地 clone 语义等价。
+        psi.ArgumentList.Add(bareDir.Replace('\\', '/'));
         psi.ArgumentList.Add(ComfyUIManagerInstaller.DirName);
         using (var clone = System.Diagnostics.Process.Start(psi))
         {

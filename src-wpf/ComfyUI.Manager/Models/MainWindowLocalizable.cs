@@ -54,7 +54,9 @@ public static class MainWindowLocalizable
     public static string NavNodelist => Get("Main_Nav_Nodelist", "节点市场");
     public static string NavWorkflows => Get("Main_Nav_Workflows", "工作流库");
     public static string NavModels => Get("Main_Nav_Models", "模型市场");
-    public static string NavTemplates => Get("Main_Nav_Templates", "应用管理");
+    // v1.0.0.x (2026-12-10): 用户习惯叫「环境模板库」—— 之前叫「应用管理」,
+    // 跟页面标题「模板管理」也对不上,用户找不到入口。
+    public static string NavTemplates => Get("Main_Nav_Templates", "环境模板库");
     public static string NavDownloads => Get("Main_Nav_Downloads", "模型下载");
     public static string NavLocalNodes => Get("Main_Nav_LocalNodes", "本地节点");
     public static string NavBulkUpdate => Get("Main_Nav_BulkUpdate", "批量更新");

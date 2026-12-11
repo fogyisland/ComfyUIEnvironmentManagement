@@ -5,6 +5,7 @@
              Width="32" Height="32">
     <Button Command="{Binding Command, RelativeSource={RelativeSource AncestorType=UserControl}}"
             ToolTip="{Binding ToolTip, RelativeSource={RelativeSource AncestorType=UserControl}}"
+            AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource AncestorType=UserControl}}"
             Style="{StaticResource GearIconButtonStyle}">
         <!-- v1.0.0.x (2026-12-03):原 Path 是个六角星形(齿轮齿画法太抽象,
              截图上看着像星标)。改成标准齿轮:外圈 + 8 齿 + 中心孔。 -->

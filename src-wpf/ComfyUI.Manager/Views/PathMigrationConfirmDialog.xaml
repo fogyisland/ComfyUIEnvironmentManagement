@@ -1,9 +1,9 @@
-<Window x:Class="ComfyUI.Manager.Views.PathMigrationConfirmDialog"
+﻿<Window x:Class="ComfyUI.Manager.Views.PathMigrationConfirmDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
         Title="路径错位确认" Height="500" Width="760"
-        Background="{StaticResource BackgroundBrush}"
+        Background="{DynamicResource BackgroundBrush}"
         WindowStartupLocation="CenterScreen"
         ResizeMode="CanResize"
         ShowInTaskbar="True"
@@ -49,17 +49,17 @@
                     <CheckBox Grid.Column="0" IsChecked="{Binding Selected}"
                               VerticalAlignment="Center" Margin="0,0,12,0" />
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock FontSize="13" FontWeight="SemiBold"
+                        <TextBlock FontSize="{StaticResource FontSizeSmall}" FontWeight="SemiBold"
                                    Foreground="{DynamicResource OnSurfaceBrush}">
                             <Run Text="{Binding Label, Mode=OneWay}" />
                         </TextBlock>
-                        <TextBlock FontSize="11"
+                        <TextBlock FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                    TextWrapping="Wrap" Margin="0,2,0,0">
                             <Run Text="当前:" />
                             <Run Text="{Binding CurrentValue, Mode=OneWay}" FontFamily="Consolas, Cascadia Mono, monospace" />
                         </TextBlock>
-                        <TextBlock FontSize="11"
+                        <TextBlock FontSize="{StaticResource FontSizeCaption}"
                                    Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                    TextWrapping="Wrap" Margin="0,2,0,0">
                             <Run Text="推荐:" />
@@ -81,12 +81,12 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-            <TextBlock Text="程序文件夹被移动?" FontSize="16" FontWeight="Bold"
+            <TextBlock Text="程序文件夹被移动?" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold"
                        Foreground="{DynamicResource OnSurfaceBrush}" Margin="0,0,0,8" />
-            <TextBlock Text="{Binding HeaderText}" FontSize="13"
+            <TextBlock Text="{Binding HeaderText}" FontSize="{StaticResource FontSizeSmall}"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}"
                        TextWrapping="Wrap" Margin="0,0,0,4" />
-            <TextBlock TextWrapping="Wrap" FontSize="12"
+            <TextBlock TextWrapping="Wrap" FontSize="{StaticResource FontSizeSmall}"
                        Foreground="{DynamicResource OnSurfaceVariantBrush}">
                 <Run Text="以下路径在当前 projectRoot 下不存在,可能是程序文件夹被移动/重命名后未更新。" />
                 <Run Text="勾选" FontWeight="SemiBold" />

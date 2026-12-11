@@ -89,24 +89,15 @@ public sealed class EnvDeleterService
     /// </summary>
     private static void TryDeleteRecursive(string dir)
     {
-        if (!Directory.Exists(dir)) return;
-        for (var attempt = 0; attempt < 3; attempt++)
+        try
         {
-            try
-            {
-                foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
-                {
-                    try { File.SetAttributes(f, FileAttributes.Normal); } catch { /* ignore */ }
-                }
-                Directory.Delete(dir, recursive: true);
-                return;
-            }
-            catch
-            {
-                Thread.Sleep(50);
-            }
+            // 复用统一实现:清 file/subdir 只读属性 + 长路径 + 3 次递增退避重试。
+            Infrastructure.RobustDirectoryDelete.Delete(dir);
         }
-        throw new DeleteException("DELETE_DIR_FAILED",
-            $"目录删除失败 (3 次重试用尽):{dir}");
+        catch (Exception ex)
+        {
+            throw new DeleteException("DELETE_DIR_FAILED",
+                $"目录删除失败 (3 次重试用尽):{dir} ({ex.InnerException?.Message ?? ex.Message})");
+        }
     }
 }

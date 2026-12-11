@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using ComfyUI.Manager.Infrastructure;
 using ComfyUI.Manager.Models;
 using Xunit;
@@ -33,18 +33,24 @@ public class SettingsDefaultsTemplateSeedTests
         Assert.False(s.Templates.ContainsKey("Whisper"));
         Assert.False(s.Templates.ContainsKey("CoquiTTS"));
         Assert.False(s.Templates.ContainsKey("Bark"));
-        Assert.True(s.Templates.ContainsKey("HunyuanVideo"));
+        Assert.False(s.Templates.ContainsKey("HunyuanVideo"));
         Assert.False(s.Templates.ContainsKey("LTXVideo"));
         Assert.True(s.Templates.ContainsKey("CogVideoX"));
         Assert.True(s.Templates.ContainsKey("HivisionIDPhotos"));
+        // v1.0.0.x (2026-12-11): HunyuanVideo + YuE 已下线。
+        Assert.False(s.Templates.ContainsKey("HunyuanVideo"));
+        Assert.False(s.Templates.ContainsKey("YuE"));
 
-        // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板也要 seed。
+        // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板也要 seed(2026-12-11 YuE 下线后剩 5 个)。
         Assert.True(s.Templates.ContainsKey("ACE-Step"));
         Assert.True(s.Templates.ContainsKey("ACE-Step-1.5"));
         Assert.True(s.Templates.ContainsKey("SongGeneration"));
         Assert.True(s.Templates.ContainsKey("DiffRhythm"));
         Assert.True(s.Templates.ContainsKey("DiffRhythm-2"));
-        Assert.True(s.Templates.ContainsKey("YuE"));
+        // v1.0.0.x (2026-12-10): MusicVoiceSplit。
+        Assert.True(s.Templates.ContainsKey("MusicVoiceSplit"));
+        // v1.0.0.x (2026-12-11): GifAnimate(原色 GIF 工坊,Node 服务 + Vite 构建)。
+        Assert.True(s.Templates.ContainsKey("GifAnimate"));
     }
 
     [Fact]
@@ -130,7 +136,6 @@ public class SettingsDefaultsTemplateSeedTests
     [InlineData("SongGeneration", "3.8.12+", "tools/gradio/app.py (需先备权重)")]
     [InlineData("DiffRhythm", "3.10", "无官方 WebUI(CLI 推理)")]
     [InlineData("DiffRhythm-2", "3.8+", "无官方 WebUI(CLI 推理)")]
-    [InlineData("YuE", "3.12 + uv", "无官方 WebUI(Python API / yue2 CLI)")]
     public void Apply_MusicTemplates_HaveVerifiedFalse_AndDeployMeta(
         string kind, string expectedPython, string expectedWebUi)
     {
@@ -164,7 +169,6 @@ public class SettingsDefaultsTemplateSeedTests
     }
 
     [Theory]
-    [InlineData("HunyuanVideo")]
     [InlineData("CogVideoX")]
     [InlineData("HivisionIDPhotos")]
     public void Apply_EmptySettings_NonImageBuiltInTemplate_VerifiedDefaultsToFalse(string kind)
@@ -416,9 +420,11 @@ public class SettingsDefaultsTemplateSeedTests
         Assert.Equal("Forge", s.Templates["Forge"].LocalSourceDir);
         Assert.Equal("OpenVoice", s.Templates["OpenVoice"].LocalSourceDir);
         // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 模板已下线,无 seed entry。
-        Assert.Equal("HunyuanVideo", s.Templates["HunyuanVideo"].LocalSourceDir);
+        // v1.0.0.x (2026-12-11): HunyuanVideo + YuE 已下线,无 seed entry。
         Assert.Equal("CogVideoX", s.Templates["CogVideoX"].LocalSourceDir);
-        Assert.Equal("HivisionIDPhotos", s.Templates["HivisionIDPhotos"].LocalSourceDir);
+        // v1.0.0.x (2026-12-11): HivisionIDPhotos 换源为 Node.js 移植版,
+        // 源码目录跟随新仓库名(不再是 kind 名)。
+        Assert.Equal("hivisionphotowithNODEJS", s.Templates["HivisionIDPhotos"].LocalSourceDir);
     }
 
     [Fact]

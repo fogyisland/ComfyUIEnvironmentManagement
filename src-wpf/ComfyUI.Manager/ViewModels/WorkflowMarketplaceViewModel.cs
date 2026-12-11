@@ -29,6 +29,7 @@ public class WorkflowMarketplaceViewModel : ViewModelBase
     private bool _isBusy;
     private string? _errorMessage;
     private string? _infoMessage;
+    private CancellationTokenSource? _refreshCts;
 
     public WorkflowMarketplaceViewModel(
         Settings settings, WorkflowMarketplaceService marketplace,
@@ -280,16 +281,29 @@ public class WorkflowMarketplaceViewModel : ViewModelBase
 
     public async Task RefreshAsync(CancellationToken ct = default)
     {
-        if (IsBusy) return;
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var prev = Interlocked.Exchange(ref _refreshCts, linked);
+        try { prev?.Cancel(); } catch { }
+        try { prev?.Dispose(); } catch { }
+
         IsBusy = true;
         ErrorMessage = null;
         try
         {
-            var results = await _marketplace.LoadAllAsync(SearchText, maxResultsPerSource: 50, ct);
+            var results = await _marketplace.LoadAllAsync(SearchText, maxResultsPerSource: 50, linked.Token);
+            if (linked.IsCancellationRequested) return;
             _allEntries.Clear();
             _allEntries.AddRange(results);
+            if (results.Count == 0 && !string.IsNullOrWhiteSpace(_marketplace.LastError))
+            {
+                ErrorMessage = _marketplace.LastError;
+            }
             ApplyFilter();
             ScanDownloaded();
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        {
+            // 已被新一次刷新取消,静默退出
         }
         catch (Exception ex)
         {
@@ -298,7 +312,10 @@ public class WorkflowMarketplaceViewModel : ViewModelBase
         }
         finally
         {
-            IsBusy = false;
+            if (ReferenceEquals(_refreshCts, linked))
+            {
+                IsBusy = false;
+            }
         }
     }
 

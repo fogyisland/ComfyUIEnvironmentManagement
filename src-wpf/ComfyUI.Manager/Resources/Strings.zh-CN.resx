@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -66,31 +66,7 @@
   <data name="CreateEnvDialog_创建" xml:space="preserve">
     <value>创建</value>
   </data>
-  <data name="EnvironmentDetailPanel_运行中" xml:space="preserve">
-    <value>运行中</value>
-  </data>
-  <data name="EnvironmentDetailPanel_已停止" xml:space="preserve">
-    <value>已停止</value>
-  </data>
-  <data name="EnvironmentDetailPanel_端口_1" xml:space="preserve">
-    <value>端口: %1</value>
-  </data>
-  <data name="EnvironmentDetailPanel_Python_1" xml:space="preserve">
-    <value>Python: %1</value>
-  </data>
-  <data name="EnvironmentDetailPanel_启动" xml:space="preserve">
-    <value>启动</value>
-  </data>
-  <data name="EnvironmentDetailPanel_停止" xml:space="preserve">
-    <value>停止</value>
-  </data>
-  <data name="EnvironmentDetailPanel_删除" xml:space="preserve">
-    <value>删除</value>
-  </data>
-  <data name="EnvironmentDetailPanel_实时日志" xml:space="preserve">
-    <value>实时日志</value>
-  </data>
-  <data name="EnvironmentPage_搜索环境" xml:space="preserve">
+<data name="EnvironmentPage_搜索环境" xml:space="preserve">
     <value>搜索环境...</value>
   </data>
   <data name="EnvironmentPage_端口_1" xml:space="preserve">
@@ -169,7 +145,7 @@
     <value>关于</value>
   </data>
   <data name="About_Title" xml:space="preserve">
-    <value>ComfyUI 多环境管理系统</value>
+    <value>ComfyUI Multiplatform Manager</value>
   </data>
   <data name="About_Description" xml:space="preserve">
     <value>一站式 ComfyUI 环境管理工具</value>

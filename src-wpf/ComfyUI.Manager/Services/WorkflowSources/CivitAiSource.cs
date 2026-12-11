@@ -21,6 +21,7 @@ public class CivitAiSource : IWorkflowSource
     private readonly HttpClient _http;
     private readonly string _baseUrl;
     private readonly AppLogger? _logger;
+    internal string? LastFetchError { get; private set; }
 
     public CivitAiSource(HttpClient http, AppLogger? logger = null, string? baseUrl = null)
     {
@@ -32,16 +33,18 @@ public class CivitAiSource : IWorkflowSource
     public virtual async Task<IReadOnlyList<WorkflowEntry>> SearchAsync(
         string query, int maxResults, CancellationToken ct = default)
     {
-        // v0.6.22: model-centric endpoint — returns proper workflow entries with
-        // modelVersions[].files[].json.downloadUrl. Replaces v0.6.19 image-source
-        // endpoint which silently dropped entries missing meta.workflow.workflowJson.
-        var url = $"{_baseUrl}/api/v1/models?types=WORKFLOW&sort=models.donated&limit={Math.Min(maxResults, 100)}";
+        LastFetchError = null;
+        // CivitAI /api/v1/models 合法参数: types=Workflows, sort=Newest|Most Downloaded|Highest Rated
+        var url = $"{_baseUrl}/api/v1/models?types=Workflows&sort=Newest&limit={Math.Min(maxResults, 100)}";
+        if (!string.IsNullOrWhiteSpace(query))
+            url += $"&query={Uri.EscapeDataString(query.Trim())}";
         _logger?.Info("workflow-civitai", $"fetch url={url} query='{query}'");
         try
         {
             using var resp = await _http.GetAsync(url, ct).ConfigureAwait(false);
             if (resp.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
             {
+                LastFetchError = "CivitAI 请求过于频繁 (429)，请稍后再试";
                 _logger?.Warn("workflow-civitai", "rate limited (429)");
                 return Array.Empty<WorkflowEntry>();
             }
@@ -89,6 +92,8 @@ public class CivitAiSource : IWorkflowSource
                     Title = item.Name,
                     Author = item.Creator?.Username ?? "",
                     Tags = tags.ToArray(),
+                    DownloadCount = item.Stats?.DownloadCount,
+                    PublishedAt = item.ModelVersions.Count > 0 ? item.ModelVersions[0].PublishedAt : null,
                 });
                 if (entries.Count >= maxResults) break;
             }
@@ -96,8 +101,13 @@ public class CivitAiSource : IWorkflowSource
             _logger?.Info("workflow-civitai", $"fetched {entries.Count} entries");
             return entries;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return Array.Empty<WorkflowEntry>();
+        }
         catch (Exception ex)
         {
+            LastFetchError = $"CivitAI 拉取失败: {ex.Message}";
             _logger?.Error("workflow-civitai", "fetch failed", ex);
             return Array.Empty<WorkflowEntry>();
         }
@@ -127,7 +137,13 @@ internal sealed class CivitAiModelItem
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("creator")] public CivitAiCreator Creator { get; set; } = new();
     [JsonPropertyName("tags")] public List<string> Tags { get; set; } = new();
+    [JsonPropertyName("stats")] public CivitAiModelStats? Stats { get; set; }
     [JsonPropertyName("modelVersions")] public List<CivitAiModelVersion> ModelVersions { get; set; } = new();
+}
+
+internal sealed class CivitAiModelStats
+{
+    [JsonPropertyName("downloadCount")] public int DownloadCount { get; set; }
 }
 
 internal sealed class CivitAiCreator
@@ -138,6 +154,7 @@ internal sealed class CivitAiCreator
 internal sealed class CivitAiModelVersion
 {
     [JsonPropertyName("id")] public long Id { get; set; }
+    [JsonPropertyName("publishedAt")] public DateTimeOffset? PublishedAt { get; set; }
     [JsonPropertyName("files")] public List<CivitAiModelFile> Files { get; set; } = new();
     [JsonPropertyName("images")] public List<CivitAiModelImage> Images { get; set; } = new();
 }

@@ -1,4 +1,4 @@
-using ComfyUI.Manager.Services;
+﻿using ComfyUI.Manager.Services;
 using Xunit;
 
 namespace ComfyUI.Manager.Tests.Services;
@@ -43,7 +43,6 @@ public sealed class TemplateConfigDefaultsVerifiedTests
     }
 
     [Theory]
-    [InlineData("HunyuanVideo")]
     [InlineData("CogVideoX")]
     [InlineData("HivisionIdPhotos")]
     public void NonImageBuiltIn_Verified_DefaultsToFalse(string factoryName)

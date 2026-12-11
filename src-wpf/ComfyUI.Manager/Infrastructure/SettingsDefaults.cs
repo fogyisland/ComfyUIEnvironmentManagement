@@ -366,7 +366,19 @@ public static class SettingsDefaults
         // 由各自 wave ship 时再加迁移(本轮不动 — 等 Whisper dev verify 后再 ship 一波)。
         // 幂等:已 Verified=true 的 entry 跳过。
         MarkVerifiedBuiltIns(s);
-
+        // v1.0.0.x (2026-12-11): HivisionIDPhotos 换源迁移 —— 老 settings.inf 里
+        // 存的是上游 Python/Gradio 版 URL + app.py 入口,seed 不覆盖已有条目
+        // ⇒ 不迁移的话用户点「启动」会去跑已经不存在的 app.py。
+        // ⚠️ 顺序要求:必须排在 BackfillTemplateRequirementMeta **之前** ——
+        // 后者「用户已填就不动」,而老 Meta 里 python=3.10+ 是非空旧值,
+        // 先补 Meta 会让新的 python="不需要(纯 Node + ONNX)" 永远补不进去。
+        MigrateHivisionToNodeTemplate(s);
+        // v1.0.0.x (2026-12-11): 撤回早期版本的「模型隔离」覆盖(MODELS_DIR),
+        // 让模型遵从 env 默认 models(junction → 默认模型库)。
+        ClearHivisionModelDirOverride(s);
+        // v1.0.0.x (2026-12-10): 老 settings.inf 里的 built-in 模板补齐
+        // 「环境要求」Meta(python / vram / webui / deploy / node),只补缺失键。
+        BackfillTemplateRequirementMeta(s);
         // v1.0.0 Phase 1:dev build 解锁所有 hidden feature flag — 用户原话
         // "开发阶段没有限制,所以在开发就不要限制了模型市场和工作流库了,
         // 只有在 release 时候才限制"。release build 跳过此分支,保留 release 默认
@@ -499,10 +511,6 @@ public static class SettingsDefaults
         // 走 GitHub-clone 模式 — 仓库都 ~GB 级不 ship,TemplateSourceUpdater.UpdateAsync
         // 首次创建 env 时 git clone。Built-in count 6 → 9;+HivisionIDPhotos → 10。
         // v1.0.0.x (2026-09-01) T29: Fooocus 移除 → 10; T30: CoquiTTS + Bark 移除 → 8。
-        if (!s.Templates.ContainsKey("HunyuanVideo"))
-        {
-            s.Templates["HunyuanVideo"] = TemplateConfigDefaults.HunyuanVideo(projectRoot);
-        }
         if (!s.Templates.ContainsKey("CogVideoX"))
         {
             s.Templates["CogVideoX"] = TemplateConfigDefaults.CogVideoX(projectRoot);
@@ -539,9 +547,22 @@ public static class SettingsDefaults
         {
             s.Templates["DiffRhythm-2"] = TemplateConfigDefaults.DiffRhythm2(projectRoot);
         }
-        if (!s.Templates.ContainsKey("YuE"))
+        // v1.0.0.x (2026-12-11): YuE 已下线(需 Python 3.12 + uv / 官方 24GB) —
+        // 从 seed 移除,老配置由 PruneDeprecatedBuiltInKinds 清理。
+
+        // v1.0.0.x (2026-12-10): MusicVoiceSplit —— 本地音乐人声/伴奏分离。
+        // 入口是 Node 网关(自带 Web 控制台),网关自动拉起 Python 引擎,
+        // 引擎复用本 env 的 venv(MUSICSPLIT_PYTHON={python})。
+        if (!s.Templates.ContainsKey("MusicVoiceSplit"))
         {
-            s.Templates["YuE"] = TemplateConfigDefaults.YuE(projectRoot);
+            s.Templates["MusicVoiceSplit"] = TemplateConfigDefaults.MusicVoiceSplit(projectRoot);
+        }
+
+        // v1.0.0.x (2026-12-11): GifAnimate —— 原色 GIF 工坊(Node 服务 + Vite 构建产物)。
+        // 入口是零依赖 Node 静态服务,dist/ 由 SetupCommands(npm ci + npm run build)生成。
+        if (!s.Templates.ContainsKey("GifAnimate"))
+        {
+            s.Templates["GifAnimate"] = TemplateConfigDefaults.GifAnimate(projectRoot);
         }
     }
 
@@ -560,13 +581,18 @@ public static class SettingsDefaults
     {
         "ComfyUI", "Forge",
         "OpenVoice",
-        "HunyuanVideo", "CogVideoX",
+        "CogVideoX",
         "HivisionIDPhotos",
         // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板 — 加入 BuiltInKinds 让
         // NotDeveloped 徽标生效(Verified=false ⇒ CreateEnvDialog 默认过滤),
         // 且 NormalizeBuiltInTemplatePaths 会归一化它们的 LocalSourceDir。
+        // v1.0.0.x (2026-12-11): YuE 下线,剩 5 个。
         "ACE-Step", "ACE-Step-1.5", "SongGeneration",
-        "DiffRhythm", "DiffRhythm-2", "YuE",
+        "DiffRhythm", "DiffRhythm-2",
+        // v1.0.0.x (2026-12-10): MusicVoiceSplit(本地音乐分离,Node 网关入口)。
+        "MusicVoiceSplit",
+        // v1.0.0.x (2026-12-11): GifAnimate(原色 GIF 工坊,Node 服务 + Vite 构建)。
+        "GifAnimate",
     };
 
     /// <summary>
@@ -592,6 +618,10 @@ public static class SettingsDefaults
         "CoquiTTS", "Bark",
         // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 纯 CLI,无 Web UI,已下线。
         "Whisper", "LTXVideo",
+        // v1.0.0.x (2026-12-11): 用户要求下线的两个音频/视频模板 —
+        // HunyuanVideo(显存需求 45GB+,消费级显卡跑不动) + YuE(需 Python 3.12 + uv,
+        // 官方 24GB,本机 8GB 仅实验性)。
+        "HunyuanVideo", "YuE",
     };
 
     /// <summary>
@@ -635,6 +665,155 @@ public static class SettingsDefaults
                 cfg.Verified = true;
             }
         }
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-10): 给**已存在**的 built-in 模板补齐「环境要求」Meta 键
+    /// (python / vram / webui / deploy)。
+    ///
+    /// 背景:模板卡片新增了「环境要求」区块,但老用户的 settings.inf 里存的是旧 Meta
+    /// (只有 category/description/author/repo),seed 逻辑 <c>if (!ContainsKey)</c>
+    /// 不会覆盖已有条目 ⇒ 老用户看不到任何环境要求。
+    ///
+    /// 策略:**只补缺失的键**,已有值(包括用户自己改过的)一律不动 —— 跟
+    /// <see cref="MarkVerifiedBuiltIns"/> 的 strict upgrade 语义一致但更保守,
+    /// 因为 Meta 是用户可编辑的。
+    /// </summary>
+    private static void BackfillTemplateRequirementMeta(Settings s)
+    {
+        string[] requirementKeys = { "python", "vram", "webui", "deploy" };
+
+        foreach (var (kind, factory) in RequirementMetaFactories())
+        {
+            if (!s.Templates.TryGetValue(kind, out var existing)) continue;
+
+            var defaults = factory.Meta;
+            foreach (var key in requirementKeys)
+            {
+                if (!defaults.TryGetValue(key, out var value)) continue;
+                if (string.IsNullOrWhiteSpace(value)) continue;
+                // 用户已填就不动
+                if (existing.Meta.TryGetValue(key, out var current)
+                    && !string.IsNullOrWhiteSpace(current)) continue;
+                existing.Meta[key] = value;
+            }
+
+            // 顺便补 node(只有 node 运行时模板有)
+            if (defaults.TryGetValue("node", out var node) && !string.IsNullOrWhiteSpace(node)
+                && (!existing.Meta.TryGetValue("node", out var currentNode)
+                    || string.IsNullOrWhiteSpace(currentNode)))
+            {
+                existing.Meta["node"] = node;
+            }
+        }
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-11): HivisionIDPhotos 从上游 Python/Gradio 版迁移到
+    /// 项目方自研的 Node.js/ONNX 版(fogyisland/hivisionphotowithNODEJS)。
+    ///
+    /// <para><b>为什么需要迁移</b>:seed 逻辑是 <c>if (!ContainsKey)</c> —— 只给
+    /// 全新用户写默认值,老用户 settings.inf 里已有的条目**不会**被覆盖。所以
+    /// 老用户升级后,模板还指向 <c>Zeyi-Lin/HivisionIDPhotos</c> + <c>app.py</c>
+    /// + <c>entry_runtime=python</c>,点「启动」直接失败(新源码目录里没有 app.py)。</para>
+    ///
+    /// <para><b>判定条件(严格)</b>:仅当 4 个执行字段**同时**仍是旧 Python 版形态时
+    /// 才整体替换 ——
+    /// <list type="bullet">
+    ///   <item><c>GitHubRepoUrl</c> 指向上游 <c>Zeyi-Lin/HivisionIDPhotos</c></item>
+    ///   <item><c>EntryRuntime</c> 不是 node</item>
+    ///   <item><c>EntryScript</c> 是 <c>app.py</c></item>
+    ///   <item><c>LocalSourceDir</c> 是旧目录名 <c>HivisionIDPhotos</c></item>
+    /// </list>
+    /// 任意一条已被用户改成别样(比如自己 fork 了别的仓库、或手改了入口),
+    /// 就整体跳过 —— 不覆盖用户的自定义配置。幂等:迁移后条件不再成立。</para>
+    /// </summary>
+    private static void MigrateHivisionToNodeTemplate(Settings s)
+    {
+        if (!s.Templates.TryGetValue("HivisionIDPhotos", out var existing) || existing is null)
+            return;
+
+        var looksLikeLegacyPython =
+            existing.GitHubRepoUrl.Contains("Zeyi-Lin/HivisionIDPhotos", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(existing.EntryRuntime, "node", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(existing.EntryScript, "app.py", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(existing.LocalSourceDir, "HivisionIDPhotos", StringComparison.OrdinalIgnoreCase);
+
+        if (!looksLikeLegacyPython) return;
+
+        // 用工厂产出整块替换执行字段 —— 只动「怎么跑」,不动 Name/Verified/Meta 里
+        // 用户可能自己改过的东西(Meta 由 BackfillTemplateRequirementMeta 单独补)。
+        var defaults = TemplateConfigDefaults.HivisionIdPhotos("");
+        existing.LocalSourceDir = defaults.LocalSourceDir;
+        existing.GitHubRepoUrl = defaults.GitHubRepoUrl;
+        existing.EntryRuntime = defaults.EntryRuntime;
+        existing.EntryScript = defaults.EntryScript;
+        existing.EntryArgs = defaults.EntryArgs;
+        existing.EntryWorkingDir = defaults.EntryWorkingDir;
+        existing.EntryModule = defaults.EntryModule;
+        existing.ModelsSubdir = defaults.ModelsSubdir;
+        existing.RequirementsFile = defaults.RequirementsFile;
+        // 字典/列表要深拷贝,免跟工厂返回值共享引用
+        existing.EntryEnvVars = new Dictionary<string, string>(defaults.EntryEnvVars);
+        existing.SetupCommands = new List<string>(defaults.SetupCommands);
+
+        // Meta 里跟「运行方式」强相关的几项必须跟着换新 —— 否则卡片上仍显示
+        // 「Python:3.10+ / 界面:Gradio(...)」,跟实际 Node 版对不上。
+        // 只覆盖这几个语义已变键;category/description/author/repo 里用户可能
+        // 自己改过,交给 BackfillTemplateRequirementMeta 按「缺失才补」处理。
+        foreach (var key in new[] { "python", "webui", "deploy", "node", "vram", "extra" })
+        {
+            if (defaults.Meta.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value))
+                existing.Meta[key] = value;
+            else
+                existing.Meta.Remove(key);   // 新版没有这个键(如旧版没有 node)→ 清掉
+        }
+        // repo 指向变了也必须换(卡片上会显示仓库地址,指向旧上游会误导)
+        if (defaults.Meta.TryGetValue("repo", out var repo) && !string.IsNullOrWhiteSpace(repo))
+            existing.Meta["repo"] = repo;
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-11): 清掉 HivisionIDPhotos 上「模型隔离」时代的残留配置。
+    ///
+    /// <para>背景:本轮的早期版本把 <c>MODELS_DIR</c> 注入成 <c>{env}/idphoto-models</c>,
+    /// 以避免模型写进共享模型库。后续决策改为「遵从 env 默认 models」,所以这个
+    /// 覆盖必须撤回 —— 否则早期已迁移过的用户永远停在隔离路径,
+    /// 与其它模板的「模型集中在默认模型库」行为不一致。</para>
+    ///
+    /// <para>只在值确实是我们注入的那个占位符形态时才删(用户自己指到别处的不动)。
+    /// 幂等:删掉后再跑无副作用。</para>
+    /// </summary>
+    private static void ClearHivisionModelDirOverride(Settings s)
+    {
+        if (!s.Templates.TryGetValue("HivisionIDPhotos", out var existing) || existing is null)
+            return;
+        if (existing.EntryEnvVars is null) return;
+
+        var value = existing.EntryEnvVars.TryGetValue("MODELS_DIR", out var v) ? v : null;
+        if (value is null) return;
+
+        // 只有「指向 env 内 idphoto-models」这一种(我们曾注入的形态)才移除;
+        // 用户改成绝对路径(比如指向自己整理好的权重目录)则保留其意图。
+        if (value.Contains("idphoto-models", StringComparison.OrdinalIgnoreCase))
+            existing.EntryEnvVars.Remove("MODELS_DIR");
+    }
+
+    /// <summary>built-in 模板 → 工厂产出(只用于取默认 Meta)。</summary>
+    private static IEnumerable<(string Kind, ComfyUI.Manager.Models.TemplateConfig Cfg)> RequirementMetaFactories()
+    {
+        yield return ("ComfyUI", TemplateConfigDefaults.ComfyUi(""));
+        yield return ("Forge", TemplateConfigDefaults.Forge(""));
+        yield return ("OpenVoice", TemplateConfigDefaults.OpenVoice(""));
+        yield return ("CogVideoX", TemplateConfigDefaults.CogVideoX(""));
+        yield return ("HivisionIDPhotos", TemplateConfigDefaults.HivisionIdPhotos(""));
+        yield return ("ACE-Step", TemplateConfigDefaults.AceStep(""));
+        yield return ("ACE-Step-1.5", TemplateConfigDefaults.AceStep15(""));
+        yield return ("SongGeneration", TemplateConfigDefaults.SongGeneration(""));
+        yield return ("DiffRhythm", TemplateConfigDefaults.DiffRhythm(""));
+        yield return ("DiffRhythm-2", TemplateConfigDefaults.DiffRhythm2(""));
+        yield return ("MusicVoiceSplit", TemplateConfigDefaults.MusicVoiceSplit(""));
+        yield return ("GifAnimate", TemplateConfigDefaults.GifAnimate(""));
     }
 
     /// <summary>

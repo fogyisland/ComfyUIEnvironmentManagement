@@ -1,4 +1,4 @@
-<UserControl x:Class="ComfyUI.Manager.Controls.SpotlightSearchBox"
+﻿<UserControl x:Class="ComfyUI.Manager.Controls.SpotlightSearchBox"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
@@ -10,16 +10,16 @@
          纯浮层(overlay):放在 MainWindow 最顶层跨满全窗口,仅在 Spotlight.IsOpen=true 时
          显示,自带半透明遮罩 + 居中搜索面板。Ctrl+K 打开、Esc 或点遮罩关闭。
          这样既不占侧栏空间,搜索能力又完整保留。 -->
-    <Grid Background="#66000000"
+    <Grid Background="{DynamicResource ScrimBrush}"
           Visibility="{Binding IsOpen, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
         <!-- 点遮罩空白处关闭 -->
         <Grid.InputBindings>
             <MouseBinding MouseAction="LeftClick" Command="{Binding CloseCommand}" />
         </Grid.InputBindings>
 
-        <Border Width="620" MaxHeight="460"
-                HorizontalAlignment="Center" VerticalAlignment="Top"
-                Margin="0,120,0,0"
+        <Border MaxWidth="620" MinWidth="320" MaxHeight="460"
+                HorizontalAlignment="Stretch" VerticalAlignment="Top"
+                Margin="24,120,24,0"
                 Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1"
                 CornerRadius="{StaticResource RadiusLarge}"
@@ -52,15 +52,15 @@
                     </Viewbox>
                     <Grid Grid.Column="1">
                         <TextBox x:Name="QueryBox" BorderThickness="0" Background="Transparent"
-                                 FontSize="15" VerticalContentAlignment="Center" Padding="0,4"
+                                 FontSize="{StaticResource FontSizeSubtitle}" VerticalContentAlignment="Center" Padding="0,4"
                                  Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
                                  KeyDown="OnKeyDown" />
                         <TextBlock Text="搜索环境、节点、工作流、模板…" IsHitTestVisible="False"
-                                   VerticalAlignment="Center" FontSize="15"
+                                   VerticalAlignment="Center" FontSize="{StaticResource FontSizeSubtitle}"
                                    Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                    Visibility="{Binding IsSearchEmpty, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}" />
                     </Grid>
-                    <TextBlock Grid.Column="2" Text="Esc" FontSize="10" VerticalAlignment="Center"
+                    <TextBlock Grid.Column="2" Text="Esc" FontSize="{StaticResource FontSizeCaption}" VerticalAlignment="Center"
                                Margin="8,0,2,0"
                                Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                 </Grid>
@@ -122,9 +122,9 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Grid.Column="0" Text="{Binding Entry.DisplayName}"
-                                               FontSize="13" TextTrimming="CharacterEllipsis" />
+                                               FontSize="{StaticResource FontSizeSmall}" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Grid.Column="1" Text="{Binding Entry.Kind}"
-                                               FontSize="11" Margin="12,0,0,0"
+                                               FontSize="{StaticResource FontSizeCaption}" Margin="12,0,0,0"
                                                Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                 </Grid>
                             </DataTemplate>
@@ -133,7 +133,7 @@
                 </Grid>
 
                 <!-- 底部快捷键提示 -->
-                <TextBlock Grid.Row="3" Margin="0,8,0,0" FontSize="10"
+                <TextBlock Grid.Row="3" Margin="0,8,0,0" FontSize="{StaticResource FontSizeCaption}"
                            Foreground="{DynamicResource OnSurfaceVariantBrush}"
                            Text="↑↓ 选择    Enter 打开    Esc 关闭" />
             </Grid>

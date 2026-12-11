@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -178,7 +178,6 @@ public class EnvironmentListViewModelToggleButtonsTests : IDisposable
     [InlineData("ComfyUI", true)]
     [InlineData("Forge", false)]
     [InlineData("OpenVoice", true)]
-    [InlineData("HunyuanVideo", true)]
     [InlineData("CogVideoX", true)]
     [InlineData("HivisionIDPhotos", true)]
     public void Model_RequirementsButtonVisible_FalseOnlyForForgeKind(string kind, bool expected)

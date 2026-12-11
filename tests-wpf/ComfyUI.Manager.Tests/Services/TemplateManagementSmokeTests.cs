@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -65,8 +65,12 @@ public sealed class TemplateManagementSmokeTests
     private static readonly string[] ClonedBuiltinKinds =
     {
         "ComfyUI", "Forge", "OpenVoice",
-        "HunyuanVideo", "CogVideoX",
+        "CogVideoX",
         "HivisionIDPhotos",
+        // v1.0.0.x (2026-12-10): MusicVoiceSplit 已 clone 到 ENVTemplate/(本地音乐分离)。
+        "MusicVoiceSplit",
+        // v1.0.0.x (2026-12-11): GifAnimate 已 clone 到 ENVTemplate/gifanimatePlatform/。
+        "GifAnimate",
     };
 
     /// <summary>
@@ -80,7 +84,7 @@ public sealed class TemplateManagementSmokeTests
     private static readonly string[] PendingBuiltinKinds =
     {
         "ACE-Step", "ACE-Step-1.5", "SongGeneration",
-        "DiffRhythm", "DiffRhythm-2", "YuE",
+        "DiffRhythm", "DiffRhythm-2",
     };
 
     /// <summary>
@@ -97,7 +101,6 @@ public sealed class TemplateManagementSmokeTests
         yield return ("Forge",            TemplateConfigDefaults.Forge(""));
         yield return ("OpenVoice",        TemplateConfigDefaults.OpenVoice(""));
         // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 纯 CLI 已下线,从 AllBuiltins 移除。
-        yield return ("HunyuanVideo",     TemplateConfigDefaults.HunyuanVideo(""));
         yield return ("CogVideoX",        TemplateConfigDefaults.CogVideoX(""));
         yield return ("HivisionIDPhotos", TemplateConfigDefaults.HivisionIdPhotos(""));
         // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板(Verified=false,用户自下载源码)。
@@ -106,7 +109,10 @@ public sealed class TemplateManagementSmokeTests
         yield return ("SongGeneration",   TemplateConfigDefaults.SongGeneration(""));
         yield return ("DiffRhythm",       TemplateConfigDefaults.DiffRhythm(""));
         yield return ("DiffRhythm-2",     TemplateConfigDefaults.DiffRhythm2(""));
-        yield return ("YuE",              TemplateConfigDefaults.YuE(""));
+        // v1.0.0.x (2026-12-10): MusicVoiceSplit(本地音乐分离,Node 网关入口)。
+        yield return ("MusicVoiceSplit",  TemplateConfigDefaults.MusicVoiceSplit(""));
+        // v1.0.0.x (2026-12-11): GifAnimate(原色 GIF 工坊,Node 服务 + Vite 构建)。
+        yield return ("GifAnimate",       TemplateConfigDefaults.GifAnimate(""));
     }
 
     /// <summary>
@@ -185,6 +191,8 @@ public sealed class TemplateManagementSmokeTests
         foreach (var (kind, _) in AllBuiltins())
             actual.Add(kind);
         // v1.0.0.x (2026-11-28): 6 原 built-in + 6 AI 音乐 = 12。
+        // v1.0.0.x (2026-12-10): +MusicVoiceSplit = 13。
+        // v1.0.0.x (2026-12-11): -HunyuanVideo -YuE = 11;+GifAnimate = 12。
         Assert.Equal(12, actual.Count);
         foreach (var kind in ClonedBuiltinKinds)
             Assert.Contains(kind, actual);
@@ -229,7 +237,6 @@ public sealed class TemplateManagementSmokeTests
                     Assert.Equal(TemplateSourceKind.Local, cfg.SourceKind);
                     break;
                 case "OpenVoice":
-                case "HunyuanVideo":
                 case "CogVideoX":
                 case "HivisionIDPhotos":
                 // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板同样走 GitHub clone。
@@ -238,7 +245,6 @@ public sealed class TemplateManagementSmokeTests
                 case "SongGeneration":
                 case "DiffRhythm":
                 case "DiffRhythm-2":
-                case "YuE":
                     Assert.Equal(TemplateSourceKind.GitHub, cfg.SourceKind);
                     Assert.False(string.IsNullOrWhiteSpace(cfg.GitHubRepoUrl),
                         $"{kind}: GitHub source 必须有 repo URL");
@@ -254,7 +260,6 @@ public sealed class TemplateManagementSmokeTests
         "Forge"            => TemplateConfigDefaults.Forge(""),
         "OpenVoice"        => TemplateConfigDefaults.OpenVoice(""),
         // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 已下线,factory 删,switch case 删。
-        "HunyuanVideo"     => TemplateConfigDefaults.HunyuanVideo(""),
         "CogVideoX"        => TemplateConfigDefaults.CogVideoX(""),
         "HivisionIDPhotos" => TemplateConfigDefaults.HivisionIdPhotos(""),
         "ACE-Step"         => TemplateConfigDefaults.AceStep(""),
@@ -262,7 +267,10 @@ public sealed class TemplateManagementSmokeTests
         "SongGeneration"   => TemplateConfigDefaults.SongGeneration(""),
         "DiffRhythm"       => TemplateConfigDefaults.DiffRhythm(""),
         "DiffRhythm-2"     => TemplateConfigDefaults.DiffRhythm2(""),
-        "YuE"              => TemplateConfigDefaults.YuE(""),
+        // v1.0.0.x (2026-12-10): MusicVoiceSplit(本地音乐分离,Node 网关入口)。
+        "MusicVoiceSplit"  => TemplateConfigDefaults.MusicVoiceSplit(""),
+        // v1.0.0.x (2026-12-11): GifAnimate(原色 GIF 工坊,Node 服务 + Vite 构建)。
+        "GifAnimate"       => TemplateConfigDefaults.GifAnimate(""),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 

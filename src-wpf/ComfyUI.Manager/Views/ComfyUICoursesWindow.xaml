@@ -1,4 +1,4 @@
-<Window x:Class="ComfyUI.Manager.Views.ComfyUICoursesWindow"
+﻿<Window x:Class="ComfyUI.Manager.Views.ComfyUICoursesWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="{Binding Title}" Width="380" Height="380"
@@ -17,12 +17,12 @@
 
         <!-- 标题 -->
         <TextBlock Grid.Row="0" Text="{Binding Title}"
-                   FontSize="20" FontWeight="Bold"
+                   FontSize="{StaticResource FontSizePageTitle}" FontWeight="Bold"
                    HorizontalAlignment="Center" Margin="0,0,0,8" />
 
         <!-- 提示 -->
         <TextBlock Grid.Row="1" Text="{Binding Hint}"
-                   FontSize="12" Foreground="Gray" TextWrapping="Wrap"
+                   FontSize="{StaticResource FontSizeSmall}" Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap"
                    HorizontalAlignment="Center" Margin="0,0,0,16" />
 
         <!-- 课程列表(v0.6.15.5 决定:先纯文字展示,后续再加 Hyperlink)。
@@ -38,11 +38,11 @@
                     <Run Text=":" />
                 </TextBlock>
                 <TextBlock Text="{Binding Course51CTO, Mode=OneWay}"
-                           Margin="8,4,0,4" FontSize="13" />
+                           Margin="8,4,0,4" FontSize="{StaticResource FontSizeSmall}" />
                 <TextBlock Text="{Binding CourseShenYeCG, Mode=OneWay}"
-                           Margin="8,4,0,4" FontSize="13" />
+                           Margin="8,4,0,4" FontSize="{StaticResource FontSizeSmall}" />
                 <TextBlock Text="{Binding CourseYihuu, Mode=OneWay}"
-                           Margin="8,4,0,0" FontSize="13" />
+                           Margin="8,4,0,0" FontSize="{StaticResource FontSizeSmall}" />
             </StackPanel>
         </Border>
 

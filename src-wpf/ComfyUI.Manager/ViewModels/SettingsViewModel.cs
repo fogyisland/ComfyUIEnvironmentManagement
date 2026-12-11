@@ -327,6 +327,7 @@ public class SettingsViewModel : ViewModelBase, IDisposable
                 // → 手动 Save 持久化
                 _settings.CommonNodes = new List<CommonNodeEntry>(CommonNodes);
                 _repo.Save(_settings);
+                LocalizationService.Apply(_settings.Language);
             }
         });
         // v1.0.0.x:把 enabled=true 的常用节点批量下到 Settings.LocalNodesDirectory
@@ -379,6 +380,7 @@ public class SettingsViewModel : ViewModelBase, IDisposable
                 {
                     _settings.ActivePythonInterpreterName = PythonInterpreters.FirstOrDefault()?.Name ?? "";
                     _repo.Save(_settings);
+                LocalizationService.Apply(_settings.Language);
                     RaisePropertyChanged(nameof(ActivePythonInterpreter));
                 }
             }
@@ -502,6 +504,7 @@ public class SettingsViewModel : ViewModelBase, IDisposable
                     || Dirty[nameof(ControlnetDir)]
                     || Dirty[nameof(DefaultModelsDirectory)];
                 _repo.Save(_settings);
+                LocalizationService.Apply(_settings.Language);
                 // v1.0.0.x (2026-09-15) feat/nodelist-source-config:镜像写 SQLite
                 // nodelist_source_config 表(host/token/refresh 字段)。失败仅 warn 不
                 // throw(.inf 已落盘,SQLite 镜像失败下次启动 Get() 返默认值 host/token

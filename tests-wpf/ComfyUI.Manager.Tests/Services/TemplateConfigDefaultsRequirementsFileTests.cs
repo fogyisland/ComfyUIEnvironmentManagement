@@ -1,4 +1,4 @@
-using ComfyUI.Manager.Models;
+﻿using ComfyUI.Manager.Models;
 using ComfyUI.Manager.Services;
 using Xunit;
 
@@ -11,7 +11,8 @@ namespace ComfyUI.Manager.Tests.Services;
 ///   <item>HunyuanVideo / CogVideoX = "requirements.txt"</item>
 ///   <item>删 LTXVideo(2026-09-02 T31: uv sync 已下线)</item>
 ///   <item>ComfyUI / Forge / OpenVoice / HivisionIDPhotos = ""
-///   (走自己 Actions Grid 或 env-create 自动 pip install)</item>
+///   (走自己 Actions Grid,或 env-create 自动处理依赖;
+///   HivisionIDPhotos 2026-12-11 起是 Node/ONNX 版,依赖走 SetupCommands 的 npm)</item>
 /// </list>
 /// T29 (2026-09-01): Fooocus 已下线,requirements_versions.txt 配置随之删除。
 /// T30 (2026-09-01): CoquiTTS + Bark 已下线,RequirementsFile 配置随之删除。
@@ -23,13 +24,6 @@ namespace ComfyUI.Manager.Tests.Services;
 public sealed class TemplateConfigDefaultsRequirementsFileTests
 {
     private const string ProjectRoot = "D:/proj";
-
-    [Fact]
-    public void HunyuanVideo_RequirementsFile_IsRequirementsTxt()
-    {
-        var cfg = TemplateConfigDefaults.HunyuanVideo(ProjectRoot);
-        Assert.Equal("requirements.txt", cfg.RequirementsFile);
-    }
 
     [Fact]
     public void CogVideoX_RequirementsFile_IsRequirementsTxt()

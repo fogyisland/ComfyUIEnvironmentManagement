@@ -38,6 +38,9 @@ jobs:
 
   test-wpf:
     runs-on: windows-latest
+    # 🔴 v1.0.0.x (2026-12-03):显式上限。测试套件曾出现「跑完 128 个后永久死锁」,
+    # 没有 job 级超时时会干等到 GitHub 的 6 小时默认上限,日志也看不出卡在哪。
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -50,7 +53,27 @@ jobs:
       - name: Run dotnet test
         # 默认套件不含联网用例(真 GitHub clone / CivitAI / OpenArt 已标 Skip),
         # 所以 CI 不需要网络凭证。
-        run: dotnet test tests-wpf/ --no-build -c Release --verbosity normal
+        #
+        # 🔴 v1.0.0.x (2026-12-03):加 --blame-hang 护栏。
+        # 背景:测试曾出现「152 通过 / 0 失败,但 testhost 不退出」的死锁,
+        # 普通 dotnet test 只会一直挂着,拿不到任何定位信息。
+        # 现在超时会强制 dump 并打印「哪个用例卡住 + 完整执行序列」,
+        # 产物上传后可直接看 Sequence_*.xml。
+        #
+        # 并行已在 tests-wpf/ComfyUI.Manager.Tests/AssemblyInfo.cs 里关闭
+        # (CollectionBehavior(DisableTestParallelization = true)) —— 4 个测试类
+        # 并行即死锁,所以这里不再传并行参数。
+        run: >
+          dotnet test tests-wpf/ --no-build -c Release --verbosity normal
+          --blame-hang --blame-hang-timeout 10m
+          --results-directory TestResults
+      - name: Upload hang dump (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-hang-diagnostics
+          path: TestResults/
+          if-no-files-found: ignore
       - name: Publish smoke (single-file, win-x64)
         # 校验发布形态本身能构建:单文件 bundle + native DLL 落盘。
         run: |

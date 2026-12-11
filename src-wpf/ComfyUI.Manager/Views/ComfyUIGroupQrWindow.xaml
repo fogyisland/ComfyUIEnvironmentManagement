@@ -1,4 +1,4 @@
-<Window x:Class="ComfyUI.Manager.Views.ComfyUIGroupQrWindow"
+﻿<Window x:Class="ComfyUI.Manager.Views.ComfyUIGroupQrWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="{Binding Title}" Width="460" Height="560"
@@ -17,12 +17,12 @@
 
         <!-- 标题 -->
         <TextBlock Grid.Row="0" Text="{Binding Title}"
-                   FontSize="18" FontWeight="Bold"
+                   FontSize="{StaticResource FontSizeTitle}" FontWeight="Bold"
                    HorizontalAlignment="Center" Margin="0,0,0,8" />
 
         <!-- 提示 -->
         <TextBlock Grid.Row="1" Text="{Binding Hint}"
-                   FontSize="12" Foreground="Gray" TextWrapping="Wrap"
+                   FontSize="{StaticResource FontSizeSmall}" Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap"
                    HorizontalAlignment="Center" Margin="0,0,0,12" />
 
         <!-- 二维码大图(原图比例显示,不裁剪 — 用户反馈 v1.0.0.x 原 280×280
@@ -36,7 +36,7 @@
                        MaxWidth="420" MaxHeight="500"
                        Visibility="{Binding HasGroupImage, Converter={StaticResource BoolToVisibility}}" />
                 <TextBlock Text="{Binding PlaceholderText}" TextWrapping="Wrap"
-                           FontSize="13" Foreground="Gray"
+                           FontSize="{StaticResource FontSizeSmall}" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                            HorizontalAlignment="Center" VerticalAlignment="Center"
                            MaxWidth="260"
                            Visibility="{Binding HasGroupImage, Converter={StaticResource InverseBoolToVisibility}}" />

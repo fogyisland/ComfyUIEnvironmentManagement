@@ -79,7 +79,7 @@ public class WorkflowSymlinker
                 if (Directory.Exists(link))
                 {
                     // check if it's already correct
-                    var existingTarget = _linker.GetTargetAsync(link, ct).GetAwaiter().GetResult();
+                    var existingTarget = await _linker.GetTargetAsync(link, ct).ConfigureAwait(false);
                     if (string.Equals(existingTarget, Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
                     {
                         skipped++;

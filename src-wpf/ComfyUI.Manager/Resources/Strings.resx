@@ -570,7 +570,7 @@
   <data name="Main_Nav_Nodelist" xml:space="preserve"><value>节点市场</value></data>
   <data name="Main_Nav_Workflows" xml:space="preserve"><value>工作流库</value></data>
   <data name="Main_Nav_Models" xml:space="preserve"><value>模型市场</value></data>
-  <data name="Main_Nav_Templates" xml:space="preserve"><value>应用管理</value></data>
+  <data name="Main_Nav_Templates" xml:space="preserve"><value>环境模板库</value></data>
   <data name="Main_Nav_Downloads" xml:space="preserve"><value>模型下载</value></data>
   <data name="Main_Nav_LocalNodes" xml:space="preserve"><value>本地节点</value></data>
   <data name="Main_Nav_BulkUpdate" xml:space="preserve"><value>批量更新</value></data>
@@ -588,7 +588,7 @@
   <data name="SysStatus_CudaRecommend" xml:space="preserve"><value>建议安装的基础环境</value></data>
   <data name="SysStatus_Recommended" xml:space="preserve"><value>推荐</value></data>
   <data name="SysStatus_Alternative" xml:space="preserve"><value>备选</value></data>
-  <data name="AppMgmt_Title" xml:space="preserve"><value>应用管理</value></data>
+  <data name="AppMgmt_Title" xml:space="preserve"><value>环境模板库</value></data>
   <data name="AppMgmt_Add" xml:space="preserve"><value>+ 添加模板</value></data>
   <data name="AppMgmt_EmptyTitle" xml:space="preserve"><value>还没有任何应用模板</value></data>
   <data name="AppMgmt_EmptyHint" xml:space="preserve"><value>点击右上角「+ 添加模板」添加本地或 GitHub 模板</value></data>

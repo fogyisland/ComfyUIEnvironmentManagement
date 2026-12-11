@@ -465,34 +465,49 @@ public class SettingsDefaultsTests
     // 显式锁 true(防用户手动关后 dev 跳不出页面)。Release build 走 const fold,
     // override 分支 no-op,字段保持 release 默认值。
     //
-    // 测试策略:测试程序集默认编译为 DEBUG,所以 IsEnabled=true,验证字段值。
-    // Release-mode 行为无法在此验证(需另编译 release 跑),但代码路径可读
-    // 保证 const fold 后 override 分支是 dead code。
+    // 测试策略:override 由 SettingsDefaults.ApplyDevOverridesIfEnabled 里的
+    // `#if DEBUG` 决定,跟被测程序集同一配置编译 —— 所以断言必须跟着构建配置走。
+    // 早先版本只写 DEBUG 期望值,而 CI 正是 `dotnet test -c Release`
+    // (.github/workflows/m4.yml),于是这 4 个用例在 CI 里恒红。
+    // 现在两套配置各有真实断言:DEBUG 验 override 生效,Release 验 override 被
+    // const fold 掉、release 默认值与用户选择被保留(不是把断言删成永真)。
 
     [Fact]
-    public void Apply_DevMode_EnablesHuggingFaceSource()
+    public void Apply_HuggingFaceSource_FollowsBuildConfiguration()
     {
         var s = new Settings();
 
         SettingsDefaults.Apply(s, ProjectRoot);
 
+#if DEBUG
+        // dev:override 强制开
         Assert.True(s.ModelSourceHuggingFaceEnabled);
+#else
+        // release:保持默认 disabled(保护没配 token 的新装用户,避免空结果)
+        Assert.False(s.ModelSourceHuggingFaceEnabled);
+#endif
     }
 
     [Fact]
-    public void Apply_DevMode_EnablesModelScopeSource()
+    public void Apply_ModelScopeSource_FollowsBuildConfiguration()
     {
         var s = new Settings();
 
         SettingsDefaults.Apply(s, ProjectRoot);
 
+#if DEBUG
         Assert.True(s.ModelSourceModelScopeEnabled);
+#else
+        // release:同 HuggingFace,默认 disabled
+        Assert.False(s.ModelSourceModelScopeEnabled);
+#endif
     }
 
     [Fact]
-    public void Apply_DevMode_LocksWorkflowSourcesEnabled()
+    public void Apply_WorkflowSources_FollowBuildConfiguration()
     {
-        // 用户在 dev 关掉某个 workflow source → Apply 强制改回 true
+        // 用户在 dev 关掉某个 workflow source → Apply 强制改回 true;
+        // release 尊重用户的选择,不改回。
         var s = new Settings
         {
             WorkflowSourceCommunityJsonEnabled = false,
@@ -502,9 +517,15 @@ public class SettingsDefaultsTests
 
         SettingsDefaults.Apply(s, ProjectRoot);
 
+#if DEBUG
         Assert.True(s.WorkflowSourceCommunityJsonEnabled);
         Assert.True(s.WorkflowSourceCivitAiEnabled);
         Assert.True(s.WorkflowSourceOpenArtEnabled);
+#else
+        Assert.False(s.WorkflowSourceCommunityJsonEnabled);
+        Assert.False(s.WorkflowSourceCivitAiEnabled);
+        Assert.False(s.WorkflowSourceOpenArtEnabled);
+#endif
     }
 
     [Fact]
@@ -519,11 +540,15 @@ public class SettingsDefaultsTests
     }
 
     [Fact]
-    public void DevMode_IsEnabled_MatchesDebugConfiguration()
+    public void DevMode_IsEnabled_MatchesBuildConfiguration()
     {
-        // 测试程序集编译为 DEBUG → IsEnabled 必须 true;若编译 release 此测试会失败
-        // (作为 sanity check 提醒开发者切换配置后跑 full suite)
+        // DevMode.IsEnabled 用 #if DEBUG 固化成编译期常量(见 Infrastructure/DevMode.cs):
+        // 断言必须跟构建配置一致,否则 Release 下这条恒红。
+#if DEBUG
         Assert.True(DevMode.IsEnabled);
+#else
+        Assert.False(DevMode.IsEnabled);
+#endif
     }
 
     // —— v1.0.0.x #569 phase 2: SystemTemplateLibraryDir 默认值 ——

@@ -63,7 +63,7 @@
                     <TextBlock Text="GitHub 仓库 URL (http/https/git@)" Style="{StaticResource LabelStyle}"/>
                     <TextBox Text="{Binding GitHubRepoUrl, UpdateSourceTrigger=PropertyChanged}"/>
                     <TextBlock Text="本地目录 (自动从 URL 派生,只读)" Margin="0,8,0,4" FontStyle="Italic"/>
-                    <TextBox Text="{Binding LocalSourceDir, Mode=OneWay}" IsReadOnly="True" Background="#F0F0F0"/>
+                    <TextBox Text="{Binding LocalSourceDir, Mode=OneWay}" IsReadOnly="True" Background="{DynamicResource SurfaceVariantBrush}"/>
                 </StackPanel>
 
                 <!-- v1.0.0.x: Meta 元数据手动编辑 — 每行 key=value,空 value 允许,
@@ -72,7 +72,7 @@
                 <TextBlock Text="Meta 元数据 (每行 key=value,空行忽略)" Style="{StaticResource LabelStyle}"/>
                 <TextBox Text="{Binding MetaRaw, UpdateSourceTrigger=PropertyChanged}"
                          AcceptsReturn="True" TextWrapping="NoWrap"
-                         FontFamily="Consolas" FontSize="12"
+                         FontFamily="Consolas" FontSize="{StaticResource FontSizeSmall}"
                          MinHeight="100" MaxHeight="160"
                          VerticalScrollBarVisibility="Auto"
                          HorizontalScrollBarVisibility="Auto"

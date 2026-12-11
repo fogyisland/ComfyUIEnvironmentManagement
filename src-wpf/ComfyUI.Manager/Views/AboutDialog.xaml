@@ -1,7 +1,7 @@
-<Window x:Class="ComfyUI.Manager.Views.AboutDialog"
+﻿<Window x:Class="ComfyUI.Manager.Views.AboutDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="关于系统 - ComfyUI 多环境管理系统" Width="460"
+        Title="关于系统 - ComfyUI Multiplatform Manager" Width="460"
         SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize" ShowInTaskbar="True"
@@ -36,14 +36,14 @@
         <!-- 标题 + 版本(v1.0.0.x:加高字号行高,中文不再被裁) -->
         <DockPanel Grid.Row="0" Margin="0,0,0,12">
             <TextBlock DockPanel.Dock="Right" Text="{Binding Version}"
-                       FontSize="14" Foreground="Gray" VerticalAlignment="Bottom" />
+                       FontSize="{StaticResource FontSizeBody}" Foreground="{DynamicResource OnSurfaceVariantBrush}" VerticalAlignment="Bottom" />
             <TextBlock Text="{Binding Title}"
-                       FontSize="22" FontWeight="Bold" />
+                       FontSize="{StaticResource FontSizePageTitle}" FontWeight="Bold" />
         </DockPanel>
 
         <!-- 描述 -->
         <TextBlock Grid.Row="1" Text="{Binding Description}"
-                   FontSize="12" Foreground="Gray" TextWrapping="Wrap"
+                   FontSize="{StaticResource FontSizeSmall}" Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap"
                    Margin="0,0,0,16" />
 
         <!-- 信息区:统一 2 列栅格(label 72px + value *)。

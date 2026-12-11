@@ -25,7 +25,7 @@
             </Grid.RowDefinitions>
             <DockPanel Grid.Row="0" Margin="12,8,8,4"
                        Background="{DynamicResource ConsoleHeaderBrush}">
-                <Button DockPanel.Dock="Right" Content="✕"
+                <Button DockPanel.Dock="Right" Content="✕" AutomationProperties.Name="关闭 Console"
                         Style="{StaticResource GearIconButtonStyle}"
                         Foreground="{DynamicResource ConsoleForegroundBrush}"
                         Click="OnCloseClicked"
@@ -36,14 +36,14 @@
                         Click="OnCopyClicked"
                         Margin="0,0,4,0"
                         ToolTip="复制选中行到剪贴板(无选中则复制全部日志;Ctrl+C 在 ListBox 焦点下也可用)" />
-                <TextBlock VerticalAlignment="Center" FontWeight="Bold" FontSize="13"
+                <TextBlock VerticalAlignment="Center" FontWeight="Bold" FontSize="{StaticResource FontSizeSmall}"
                            Foreground="{DynamicResource ConsoleForegroundBrush}"
                            FontFamily="Consolas, Cascadia Mono, monospace">
                     <Run Text="{Binding Title, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=OneWay}" />
                     <Run Text="  " />
-                    <Run Text="{Binding Lines.Count, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=OneWay, FallbackValue=0}" FontSize="11"
+                    <Run Text="{Binding Lines.Count, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=OneWay, FallbackValue=0}" FontSize="{StaticResource FontSizeCaption}"
                          Foreground="{DynamicResource ConsoleAccentBrush}" />
-                    <Run Text=" 行" FontSize="11" Foreground="{DynamicResource ConsoleAccentBrush}" />
+                    <Run Text=" 行" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource ConsoleAccentBrush}" />
                 </TextBlock>
             </DockPanel>
             <ScrollViewer x:Name="ConsoleScrollViewer" Grid.Row="1"
@@ -93,7 +93,7 @@
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <TextBlock Text="{Binding}" FontFamily="Consolas, Cascadia Mono, monospace"
-                                       FontSize="11" TextWrapping="NoWrap"
+                                       FontSize="{StaticResource FontSizeCaption}" TextWrapping="NoWrap"
                                        Foreground="{DynamicResource ConsoleForegroundBrush}" />
                         </DataTemplate>
                     </ListBox.ItemTemplate>

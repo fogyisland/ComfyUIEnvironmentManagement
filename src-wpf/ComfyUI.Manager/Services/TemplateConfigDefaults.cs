@@ -60,6 +60,11 @@ public static class TemplateConfigDefaults
             ["description"] = "ComfyUI:节点式 Stable Diffusion 工作流引擎",
             ["author"] = "comfyanonymous",
             ["repo"] = "https://github.com/comfyanonymous/ComfyUI",
+            // v1.0.0.x (2026-12-10): 环境要求(卡片上展示,让用户先判断本机是否合适)。
+            ["python"] = "3.10-3.12",
+            ["vram"] = "4GB+(SD1.5 低配) / 8GB+(SDXL) / 16GB+(视频模型)",
+            ["webui"] = "自带 Web 界面(--port {port})",
+            ["deploy"] = "装完源码后点「装基础环境」选 PyTorch CUDA 档位,再点「装依赖」;安装节点可从节点市场一键装到本环境。",
         },
     };
 
@@ -87,6 +92,11 @@ public static class TemplateConfigDefaults
             ["description"] = "Stable Diffusion WebUI Forge — A1111 优化 fork",
             ["author"] = "lllyasviel",
             ["repo"] = "https://github.com/lllyasviel/stable-diffusion-webui-forge",
+            // v1.0.0.x (2026-12-10): 环境要求。
+            ["python"] = "3.10",
+            ["vram"] = "4GB+(SD1.5) / 8GB+(SDXL)",
+            ["webui"] = "自带 Web 界面(--port {port} --api)",
+            ["deploy"] = "「装依赖」走 Forge pre-flight(torch 2.4.0 + 各内置扩展 + clone 三个仓库);模型目录可在设置里配。",
         },
     };
 
@@ -115,30 +125,18 @@ public static class TemplateConfigDefaults
         ModelsSubdir = "outputs",
         ExtraJunctionTargets = new(),
         UserExtraArgs = "",
-    };
-
-    /// <summary>
-    /// v1.0.0.x: HunyuanVideo Native Gradio WebUI (Tencent-Hunyuan/HunyuanVideo)。
-    /// 腾讯混元视频生成模型的官方 Gradio WebUI。GitHub-clone source。
-    /// Entry: <c>gradio_webui.py</c>(仓库根目录),通过 <c>--port {port} --listen 0.0.0.0</c>
-    /// 监听所有接口,默认 Gradio 端口 7860(用户可在 Settings 改)。
-    /// </summary>
-    public static TemplateConfig HunyuanVideo(string projectRoot) => new()
-    {
-        Name = "HunyuanVideo",
-        Kind = "HunyuanVideo",
-        LocalSourceDir = "HunyuanVideo",
-        SourceKind = TemplateSourceKind.GitHub,
-        GitHubRepoUrl = "https://github.com/Tencent-Hunyuan/HunyuanVideo.git",
-        EntryScript = "gradio_webui.py",
-        EntryArgs = "--port {port} --listen 0.0.0.0",
-        ModelsSubdir = "models",
-        ExtraJunctionTargets = new(),
-        UserExtraArgs = "",
-        // v1.0.0.x (2026-09-01): HunyuanVideo 仓库有 requirements.txt,pyproject.toml 要求 torch ≥2.5.1。
-        // BaseEnv 按钮 → BaseEnvProfilePickerDialog 让用户选 ≥2.5.1 live defaults;
-        // 依赖按钮 → pip install requirements.txt
-        RequirementsFile = "requirements.txt",
+        // v1.0.0.x (2026-12-10): 环境要求(实测部署结论)。
+        Meta = new()
+        {
+            ["category"] = "语音合成",
+            ["description"] = "OpenVoice — MyShell 零样本声音克隆 TTS",
+            ["author"] = "MyShell (myshell-ai)",
+            ["repo"] = "https://github.com/myshell-ai/OpenVoice",
+            ["python"] = "3.10",
+            ["vram"] = "4GB+(CPU 也可跑,较慢)",
+            ["webui"] = "Gradio(http://127.0.0.1:{port}/)",
+            ["deploy"] = "源码 clone 后需额外下载 431MB checkpoints + wavmark 水印模型;脚本 scripts/deploy_openvoice.ps1 可一键完成(torch cu121 + 依赖 + 权重 + 启动验证)。",
+        },
     };
 
     /// <summary>
@@ -166,28 +164,95 @@ public static class TemplateConfigDefaults
         // BaseEnv 按钮 → BaseEnvProfilePickerDialog 让用户选 ≥2.5.1 live defaults;
         // 依赖按钮 → pip install requirements.txt
         RequirementsFile = "requirements.txt",
+        // v1.0.0.x (2026-12-10): 环境要求。
+        Meta = new()
+        {
+            ["category"] = "视频生成",
+            ["description"] = "CogVideoX — 智谱清言开源视频生成(官方 Gradio demo)",
+            ["author"] = "THUDM (智谱)",
+            ["repo"] = "https://github.com/THUDM/CogVideo",
+            ["python"] = "3.10",
+            ["vram"] = "CogVideoX-2B 约 8GB / 5B 约 16GB+(官方推荐)",
+            ["webui"] = "Gradio(--server_port {port})",
+            ["deploy"] = "requirements.txt 含依赖;torch 需 ≥2.5.1;权重按官方 README 下载到 models/。",
+        },
     };
-
     /// <summary>
-    /// v1.0.0.x: HivisionIDPhotos (Zeyi-Lin/HivisionIDPhotos)。
-    /// AI 身份证 / 护照照片生成 Gradio app ——
-    /// 用 CNN 检测人像 + 生成符合规格的标准证件照(支持自定义背景色 / 尺寸 / 美颜)。
-    /// GitHub-clone source。Entry: <c>app.py</c>(仓库根目录的 Gradio app 启动脚本),
-    /// 通过 <c>--port {port}</c> 设端口(Gradio 标准 CLI);默认 Gradio 端口 7860
-    /// (用户可在 Settings 改 {port} 占位)。
+    /// AI 身份证 / 护照照片生成 —— v1.0.0.x (2026-12-11) 换源为 Node.js 移植版
+    /// (fogyisland/hivisionphotowithNODEJS,项目方自研)。
+    ///
+    /// 相对上游 Python 版(Zeyi-Lin/HivisionIDPhotos)的差异:
+    /// <list type="number">
+    ///   <item><b>纯 Node + ONNX,不需要 Python</b> —— 推理走 onnxruntime-node,
+    ///     图像处理用 OpenCV.js(WASM)+ sharp。env 里的 venv 只是 env-create 固定产物;</item>
+    ///   <item><b>自带 Web 界面</b>(<c>public/</c> 静态托管,<c>/</c> 就是证件照工坊页面),
+    ///     不需要前端构建 —— <c>public/</c> 是源码,直接由 Fastify 读取;</item>
+    ///   <item><b>需要编译 TS</b> —— <c>dist/</c> 被 gitignore 掉,必须
+    ///     <c>npm ci</c> + <c>npm run build</c>,否则 <c>node dist/server/main.js</c> 不存在;</item>
+    ///   <item><b>模型权重约 155MB</b>(MODNet ×2 + RetinaFace),由
+    ///     <c>npm run download-models</c> 拉取(幂等,已存在自动跳过)。</item>
+    /// </list>
+    ///
+    /// 端口:服务读 <c>PORT</c> 环境变量(默认 8080),这里注入模板端口。
+    ///
+    /// <para>模型权重约 155MB(MODNet ×2 + RetinaFace),由
+    /// <c>npm run download-models</c> 拉取(幂等,已存在自动跳过)。
+    /// 落点遵从 env 的默认 models 目录:应用默认读 <c>ROOT_DIR/models</c>,
+    /// 而 env-create 已把 <c>&lt;env&gt;/models</c> 链接到用户的默认模型库
+    /// (<c>default_models_directory</c>),因此这里**不覆盖** <c>MODELS_DIR</c> ——
+    /// 保持与其它模板一致的「模型集中在默认模型库」行为。</para>
+    /// </summary>
     /// </summary>
     public static TemplateConfig HivisionIdPhotos(string projectRoot) => new()
     {
         Name = "HivisionIDPhotos",
         Kind = "HivisionIDPhotos",
-        LocalSourceDir = "HivisionIDPhotos",
+        // 保持 Kind 不变(内置模板白名单/删除保护/已有 env 的 TemplateKind 都依赖它);
+        // 只有源码目录和仓库 URL 指向新项目。
+        LocalSourceDir = "hivisionphotowithNODEJS",
         SourceKind = TemplateSourceKind.GitHub,
-        GitHubRepoUrl = "https://github.com/Zeyi-Lin/HivisionIDPhotos.git",
-        EntryScript = "app.py",
-        EntryArgs = "--port {port}",
-        ModelsSubdir = "models",
+        GitHubRepoUrl = "https://github.com/fogyisland/hivisionphotowithNODEJS.git",
+        EntryRuntime = "node",
+        EntryScript = "dist/server/main.js",
+        // 服务端自己 resolve(ROOT_DIR)找 public/ 与 models/,不依赖 cwd
+        EntryWorkingDir = "",
+        EntryArgs = "",
+        EntryEnvVars = new()
+        {
+            // 服务监听端口(不注入则默认 8080,与模板端口不一致)
+            ["PORT"] = "{port}",
+            // v1.0.0.x (2026-12-11): 不覆盖 MODELS_DIR —— 应用默认读 ROOT_DIR/models,
+            // 而 env-create 已把 <env>/models 链接到用户的默认模型库。
+            // 模型因此集中在 default_models_directory(matting/ + face/ 子目录),
+            // 跟其它模板的「共享模型」语义一致。
+        },
+        // 模型落到默认模型库,不单独建产物目录
+        ModelsSubdir = "",
         ExtraJunctionTargets = new(),
         UserExtraArgs = "",
+        // 缺 dist/ 服务起不来;模型缺失则接口 500 —— 三步都在创建期一次跑完。
+        // 顺序:装依赖 → 编译 TS → 拉模型权重(权重写入 <env>/models = 默认模型库)。
+        SetupCommands = new()
+        {
+            "npm ci --no-audit --no-fund",
+            "npm run build",
+            "npm run download-models",
+        },
+        // 不是 pip 项目(全程 Node + ONNX)
+        RequirementsFile = "",
+        Meta = new()
+        {
+            ["category"] = "图像处理",
+            ["description"] = "HivisionIDPhotos(Node.js 移植版)— AI 证件照生成(抠图 / 换背景 / 排版 / 美颜瘦脸),纯 ONNX 推理",
+            ["author"] = "fogyisland(移植自 Zeyi-Lin/HivisionIDPhotos)",
+            ["repo"] = "https://github.com/fogyisland/hivisionphotowithNODEJS",
+            ["python"] = "不需要(纯 Node + ONNX)",
+            ["vram"] = "不需要独立显卡(CPU 推理;birefnet 模型需 6GB 以上内存)",
+            ["webui"] = "有 —— 浏览器打开 http://127.0.0.1:{port}/(自带证件照工坊页面)",
+            ["node"] = "≥20.11",
+            ["deploy"] = "入口是 Node 服务(dist/server/main.js),需本机 Node.js ≥20.11;创建环境时自动跑 npm ci + npm run build + download-models(约 1 分钟,装 235 个包 + 拉 155MB 模型权重),之后点「启动」即用。模型落在 env 的默认模型目录(junction 到你的默认模型库),与其它模板共享。",
+            ["extra"] = "创建时自动 npm ci + build + download-models;需 npm 在 PATH",
+        },
     };
 
     // =====================================================================
@@ -354,31 +419,126 @@ public static class TemplateConfigDefaults
         },
     };
 
-    /// <summary>YuE (YuE2, multimodal-art-projection/YuE) — 香港科技大学 × M-A-P。
-    /// 当前 main 是 YuE2(API 式 Python / yue2 CLI),原 YuE 在 YuE-v1 分支;
-    /// 无官方 Gradio(第三方 UI 在别的仓库);Python 3.12 + 24GB(BF16)。</summary>
-    public static TemplateConfig YuE(string projectRoot) => new()
+    /// <summary>
+    /// v1.0.0.x (2026-12-10): MusicVoiceSplit (fogyisland/MusicVoiceSplit) ——
+    /// 音乐人声 / 伴奏分离(Demucs)。三端方案里本模板只跑 **Node 网关**
+    /// (nodejs/server/index.mjs,自带 Web 控制台),网关会自动拉起 Python 分离引擎
+    /// (server/musicsplit_server,`python -u -m musicsplit_server`),引擎复用本 env 的 venv。
+    ///
+    /// 三个新机制在这里同时用上:
+    /// 1. <c>EntryRuntime="node"</c> —— 入口是 Node 应用,不是 Python 脚本;
+    /// 2. <c>EntryWorkingDir="nodejs"</c> —— node 运行时的工作目录;
+    /// 3. <c>EntryEnvVars</c> —— 把 <c>MUSICSPLIT_PYTHON</c> 指到本 env 的 venv python,
+    ///    网关拉引擎时用的就是模板装好的依赖(demucs / torch)。
+    ///
+    /// 端口:网关 = {port}(模板端口),引擎 = 默认 8710(网关可在 /gw/ 管理接口改)。
+    /// </summary>
+    public static TemplateConfig MusicVoiceSplit(string projectRoot) => new()
     {
-        Name = "YuE",
-        Kind = "YuE",
-        LocalSourceDir = "YuE",
+        Name = "MusicVoiceSplit",
+        Kind = "MusicVoiceSplit",
+        LocalSourceDir = "MusicVoiceSplit",
         SourceKind = TemplateSourceKind.GitHub,
-        GitHubRepoUrl = "https://github.com/multimodal-art-projection/YuE.git",
-        EntryScript = "",
+        GitHubRepoUrl = "https://github.com/fogyisland/MusicVoiceSplit.git",
+        EntryRuntime = "node",
+        EntryScript = "nodejs/server/index.mjs",
+        EntryWorkingDir = "nodejs",
         EntryArgs = "",
-        ModelsSubdir = "models",
+        EntryEnvVars = new()
+        {
+            // 网关端口 = 模板端口;引擎端口保持仓库默认 8710。
+            ["MUSICSPLIT_GATEWAY_PORT"] = "{port}",
+            // 让网关用本 env 的 venv python 拉起分离引擎(否则会 fallback 到系统 python,
+            // 那里没有 demucs)。
+            ["MUSICSPLIT_PYTHON"] = "{python}",
+        },
+        ModelsSubdir = "data",
         ExtraJunctionTargets = new(),
         UserExtraArgs = "",
+        // 引擎的 Python 依赖在 server/requirements.txt(fastapi / uvicorn / demucs / soundfile …);
+        // torch 按显卡在「装基础环境」里单独装。
+        RequirementsFile = "server/requirements.txt",
         Meta = new()
         {
-            ["category"] = "音乐生成",
-            ["description"] = "YuE (乐 / YuE2) — 香港科技大学 × M-A-P 团队歌曲生成;当前 main=YuE2(原版在 YuE-v1 分支)",
-            ["author"] = "M-A-P / HKUST (multimodal-art-projection)",
-            ["repo"] = "https://github.com/multimodal-art-projection/YuE",
-            ["deploy"] = "⚠ 需 Python 3.12 + uv(随包 venv 是 3.10,需自备);官方 console:yue2 generate --request examples/song.json(无官方 Gradio,第三方 UI 在别的仓库);权重 m-a-p/YuE2-3B + YuE2-Vae 首用下 HF。本机 8GB 仅实验性 --low-vram",
-            ["vram"] = "官方 24GB(BF16);8GB 仅 low_vram 实验性",
-            ["python"] = "3.12 + uv",
-            ["webui"] = "无官方 WebUI(Python API / yue2 CLI)",
+            ["category"] = "音频处理",
+            ["description"] = "MusicVoiceSplit — 音乐人声/伴奏分离(Demucs);Node 网关自带 Web 控制台,网关自动拉起 Python 引擎",
+            ["author"] = "fogyisland",
+            ["repo"] = "https://github.com/fogyisland/MusicVoiceSplit",
+            ["deploy"] = "入口是 Node 网关(nodejs/server/index.mjs),需本机装 Node.js ≥20;浏览器打开 http://127.0.0.1:{port}/ 即 Web 控制台。依赖:「装依赖」装 server/requirements.txt(demucs 等),「装基础环境」装 torch;引擎由网关自动拉起并复用本 env 的 venv。需 ffmpeg 在 PATH。",
+            ["vram"] = "CPU 可跑(慢);GPU 推荐 4GB+",
+            ["python"] = "3.10+",
+            ["webui"] = "有 —— 网关自带浏览器控制台(分离/试听/下载)",
+            ["node"] = "≥20",
+            ["extra"] = "ffmpeg 需在 PATH;安卓端可用局域网地址访问",
+        },
+    };
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-11): GifAnimate (fogyisland/gifanimatePlatform) ——
+    /// 「原色 GIF 工坊」:浏览器里搭 GIF 动画、按平台规范导出,用 gifski 跨帧调色板
+    /// + CIEDE2000 回读解决 GIF 256 色的掉色/色带问题。
+    ///
+    /// 跟 MusicVoiceSplit 一样是 Node 入口,但**多一步构建**:
+    /// <list type="number">
+    ///   <item><c>server/index.mjs</c> 是零依赖 Node HTTP 服务,同时托管 <c>dist/</c>
+    ///     静态产物 + 注入 COOP/COEP 跨源隔离头;</item>
+    ///   <item><c>dist/</c> 是 Vite 构建输出,**不在 git 里**(.gitignore 掉),
+    ///     缺失时服务启动即 <c>process.exit(1)</c> 并提示 <c>npm run build</c>;</item>
+    ///   <item>所以 <see cref="SetupCommands"/> 必须在 env-create 里跑
+    ///     <c>npm ci</c>(有 package-lock.json,比 <c>npm install</c> 可重现)
+    ///     + <c>npm run build</c>。</item>
+    /// </list>
+    ///
+    /// 端口:服务端读 <c>PORT</c> 环境变量(部署平台通用约定,如 Railway/Render),
+    /// 未设时默认 3000 —— 这里用 <see cref="EntryEnvVars"/> 注入模板端口,
+    /// 保证「启动」按钮分配到的端口就是它监听的端口。
+    ///
+    /// 计算全在浏览器里做(gifski-wasm),素材不上传,所以**不需要 Python / 显存**;
+    /// 也不需要 venv 里的任何东西 —— env 的 venv 只是 env-create 流程的固定产物。
+    /// </summary>
+    public static TemplateConfig GifAnimate(string projectRoot) => new()
+    {
+        Name = "GifAnimate",
+        Kind = "GifAnimate",
+        LocalSourceDir = "gifanimatePlatform",
+        SourceKind = TemplateSourceKind.GitHub,
+        GitHubRepoUrl = "https://github.com/fogyisland/gifanimatePlatform.git",
+        EntryRuntime = "node",
+        EntryScript = "server/index.mjs",
+        // 服务端自己 resolve(import.meta.url, '..') 得到仓库根,不依赖 cwd;
+        // 留空 = 用 env 根本身作为 cwd,跟 npm build 产物 dist/ 同级。
+        EntryWorkingDir = "",
+        EntryArgs = "",
+        EntryEnvVars = new()
+        {
+            // server/index.mjs 读 process.env.PORT(默认 3000)
+            ["PORT"] = "{port}",
+        },
+        // 产物在 repo 根(dist/),所以 ModelsSubdir 用不到 —— 但字段不空会尝试
+        // 建 junction,这里留空避免在 env 里凭空造 models 目录。
+        ModelsSubdir = "",
+        ExtraJunctionTargets = new(),
+        UserExtraArgs = "",
+        // npm 构建是 env-create 的一部分(缺 dist/ 服务起不来),见 SetupCommands 注释。
+        SetupCommands = new()
+        {
+            "npm ci --no-audit --no-fund",
+            "npm run build",
+        },
+        // 不是 pip 项目(全程 Node + 浏览器 wasm),没有 requirements.txt。
+        RequirementsFile = "",
+        Meta = new()
+        {
+            ["category"] = "图像工具",
+            ["description"] = "GifAnimate(原色 GIF 工坊)— 浏览器里搭 GIF 动画并导出,用 gifski 跨帧调色板 + CIEDE2000 实测回读抑制 GIF 256 色掉色",
+            ["author"] = "fogyisland",
+            ["repo"] = "https://github.com/fogyisland/gifanimatePlatform",
+            ["deploy"] = "入口是零依赖 Node 服务(server/index.mjs),需本机 Node.js ^20.19 或 ≥22.12;创建环境时自动跑 npm ci + npm run build 生成 dist/(约 30s,占 ~200MB node_modules),之后点「启动」即用。浏览器打开 http://127.0.0.1:{port}/ 。图像编解码全在浏览器 gifski-wasm 里完成,素材不上传,无需 Python / 显卡。",
+            ["vram"] = "不需要(纯浏览器 CPU/wasm 计算)",
+            ["python"] = "不需要",
+            ["webui"] = "有 —— 浏览器打开 http://127.0.0.1:{port}/(构建产物由 Node 托管)",
+            ["node"] = "^20.19 或 ≥22.12",
+            ["extra"] = "创建时自动 npm ci + build;需 npm 在 PATH",
         },
     };
 }

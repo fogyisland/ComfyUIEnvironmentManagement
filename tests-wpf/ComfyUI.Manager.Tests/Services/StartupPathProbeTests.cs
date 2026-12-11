@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Linq;
 using ComfyUI.Manager.Infrastructure;
 using ComfyUI.Manager.Models;
@@ -45,7 +45,7 @@ public class StartupPathProbeTests
         var all = new[] {
             "ComfyUI", "Forge",
             "OpenVoice",
-            "HunyuanVideo", "CogVideoX",
+            "CogVideoX",
             "HivisionIDPhotos",
         };
         foreach (var k in kinds.Length == 0 ? all : kinds)

@@ -103,6 +103,53 @@ public sealed class RobustDirectoryDeleteTests : IDisposable
     }
 
     [Fact]
+    public void Delete_DirectoryContainingJunction_RemovesJunctionWithoutTouchingTarget()
+    {
+        // v1.0.0.x (2026-12-11) 真实故障:env 里的 models 是指向共享模型库的 junction,
+        // .NET Directory.Delete(recursive) 撞 junction 直接抛 "Access to the path 'models'
+        // is denied." → env 根目录永远删不掉(env_delete 报 DELETE_DIR_FAILED)。
+        var target = Path.Combine(_tempRoot, "shared-models");
+        Directory.CreateDirectory(target);
+        var keep = Path.Combine(target, "keepme.safetensors");
+        File.WriteAllText(keep, "precious");
+
+        var env = Path.Combine(_tempRoot, "env");
+        Directory.CreateDirectory(env);
+        File.WriteAllText(Path.Combine(env, "main.py"), "# env");
+        var link = Path.Combine(env, "models");
+        Directory.CreateSymbolicLink(link, target);
+
+        RobustDirectoryDelete.Delete(env);
+
+        // env 删掉了
+        Assert.False(Directory.Exists(env));
+        // 关键安全属性:链接目标的内容一个都不能少
+        Assert.True(Directory.Exists(target));
+        Assert.True(File.Exists(keep));
+        Assert.Equal("precious", File.ReadAllText(keep));
+    }
+
+    [Fact]
+    public void Delete_NestedJunctionInsideSubdirectory_RemovesAndKeepsTarget()
+    {
+        // 链接可能不在根层(比如 <env>/models/checkpoints → 外部),同样要摘干净。
+        var target = Path.Combine(_tempRoot, "external-ckpt");
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "model.bin"), "data");
+
+        var env = Path.Combine(_tempRoot, "env");
+        var modelsDir = Path.Combine(env, "models");
+        Directory.CreateDirectory(modelsDir);
+        var link = Path.Combine(modelsDir, "checkpoints");
+        Directory.CreateSymbolicLink(link, target);
+
+        RobustDirectoryDelete.Delete(env);
+
+        Assert.False(Directory.Exists(env));
+        Assert.True(File.Exists(Path.Combine(target, "model.bin")));
+    }
+
+    [Fact]
     public void Delete_DirectoryLockedByHandle_RetriesAndThrows()
     {
         // 独占 handle 锁住目录里某个文件 → 重试 3 次后 throw IOException

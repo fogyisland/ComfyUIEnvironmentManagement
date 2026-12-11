@@ -50,7 +50,7 @@ public class WorkflowDownloader
             // pretty-print if valid JSON, else write raw
             try
             {
-                var doc = JsonDocument.Parse(jsonBytes);
+                using var doc = JsonDocument.Parse(jsonBytes);
                 using var fs = File.Create(Path.Combine(subfolderPath, "workflow.json"));
                 await JsonSerializer.SerializeAsync(fs, doc.RootElement,
                     new JsonSerializerOptions { WriteIndented = true }, ct).ConfigureAwait(false);

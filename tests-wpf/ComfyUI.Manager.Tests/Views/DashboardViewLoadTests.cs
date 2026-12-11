@@ -38,7 +38,7 @@ public class DashboardViewLoadTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        StaJoin.Bounded(thread);
 
         if (caught is not null)
         {
@@ -82,7 +82,7 @@ public class DashboardViewLoadTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        StaJoin.Bounded(thread);
 
         Assert.Null(caught);
         Assert.NotEqual("0x0", size);
@@ -124,7 +124,7 @@ public class DashboardViewLoadTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        StaJoin.Bounded(thread);
 
         if (caught is not null)
         {

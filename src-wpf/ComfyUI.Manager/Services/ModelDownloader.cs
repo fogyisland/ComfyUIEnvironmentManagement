@@ -91,24 +91,38 @@ public class ModelDownloader
         // v1.0.0 T51:Dialog 允许用户覆盖 kind — null = 走 version.Parent.Kind(原行为)。
         // Dialog 拿 SelectedKindOption.Kind 喂进来; marketplace 用 null(走 entry.Kind)。
         ModelKind? kindOverride = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? targetFilePath = null)
     {
         // v1.0.0 T51:override 优先,fallback 到 version.Parent.Kind(向后兼容)
         var kind = kindOverride ?? version.Parent.Kind;
-        var kindSubfolder = kind.ToComfyUiSubfolder();
-        var modelSlugId = ModelKindExtensions.ToSlugId(version.Parent.Title, version.Parent.SourceId);
-        var versionSlugId = ModelKindExtensions.ToSlugId(version.Name, version.SourceVersionId);
-
-        var baseDir = Path.Combine(modelsDir, kindSubfolder, modelSlugId);
-        var targetDir = ResolveCollisionFree(baseDir, versionSlugId);
-        Directory.CreateDirectory(targetDir);
-
         var primary = version.Files.FirstOrDefault(f => f.IsPrimary) ?? version.Files.FirstOrDefault();
         if (primary is null || string.IsNullOrEmpty(primary.DownloadUrl))
             return new ModelDownloadResult { Success = false, FailureReason = "no primary file" };
 
-        var fileName = string.IsNullOrEmpty(primary.Name) ? "model.safetensors" : primary.Name;
-        var finalPath = Path.Combine(targetDir, fileName);
+        string targetDir;
+        string fileName;
+        string finalPath;
+        if (!string.IsNullOrWhiteSpace(targetFilePath))
+        {
+            finalPath = Path.GetFullPath(targetFilePath);
+            targetDir = Path.GetDirectoryName(finalPath) ?? modelsDir;
+            fileName = Path.GetFileName(finalPath);
+            Directory.CreateDirectory(targetDir);
+        }
+        else
+        {
+            var kindSubfolder = kind.ToComfyUiSubfolder();
+            var modelSlugId = ModelKindExtensions.ToSlugId(version.Parent.Title, version.Parent.SourceId);
+            var versionSlugId = ModelKindExtensions.ToSlugId(version.Name, version.SourceVersionId);
+
+            var baseDir = Path.Combine(modelsDir, kindSubfolder, modelSlugId);
+            targetDir = ResolveCollisionFree(baseDir, versionSlugId);
+            Directory.CreateDirectory(targetDir);
+
+            fileName = string.IsNullOrEmpty(primary.Name) ? "model.safetensors" : primary.Name;
+            finalPath = Path.Combine(targetDir, fileName);
+        }
         var partialPath = finalPath + ".partial";
 
         // v1.0.0.x (2026-09-23) T58:Start boundary event — fail-state users see "下载的过程究竟如何避免出现问题" 但磁盘 log 没记录。
@@ -248,7 +262,7 @@ public class ModelDownloader
         if (!string.IsNullOrEmpty(_civitaiToken)
             && downloadUrl.StartsWith("https://civitai.com/", StringComparison.OrdinalIgnoreCase))
         {
-            var req = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+            using var req = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
             req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _civitaiToken);
             return await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         }

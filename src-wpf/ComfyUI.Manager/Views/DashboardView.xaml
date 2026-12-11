@@ -25,24 +25,24 @@
                                 VerticalAlignment="Top"
                                 MinWidth="80" />
                         <StackPanel>
-                            <TextBlock Text="ComfyUI 多环境管理系统"
+                            <TextBlock Text="ComfyUI Multiplatform Manager"
                                        FontSize="{DynamicResource FontSizeHero}" FontWeight="SemiBold"
                                        TextWrapping="Wrap" />
                             <TextBlock Text="智能管理 ComfyUI 环境、节点、依赖"
-                                       Foreground="Gray" FontSize="12"
+                                       Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeSmall}"
                                        Margin="0,4,0,0" TextWrapping="Wrap" />
                             <TextBlock Text="{Binding LastSnapshot.LatestRelease, Mode=OneWay, TargetNullValue='—'}"
-                                       FontSize="14" FontWeight="Bold"
+                                       FontSize="{StaticResource FontSizeBody}" FontWeight="Bold"
                                        Foreground="{DynamicResource PrimaryBrush}"
                                        Margin="0,8,0,0" />
-                            <TextBlock Foreground="Gray" FontSize="11" Margin="0,4,0,0">
+                            <TextBlock Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0">
                                 <Run Text="⭐ " />
                                 <Run Text="{Binding GitHubStars, Mode=OneWay, TargetNullValue='—'}" />
                                 <Run Text=" stars · 📦 " />
                                 <Run Text="{Binding GitHubReleaseCount, Mode=OneWay, TargetNullValue='—'}" />
                                 <Run Text=" releases" />
                             </TextBlock>
-                            <TextBlock Foreground="Gray" FontSize="11" Margin="0,2,0,0"
+                            <TextBlock Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0"
                                        Text="{Binding LastSnapshot.SnapshotAt, Mode=OneWay, StringFormat='更新于 {0:yyyy-MM-dd HH:mm:ss}'}" />
                         </StackPanel>
                     </DockPanel>
@@ -50,7 +50,7 @@
 
             <!-- Loading indicator -->
             <TextBlock Text="{x:Static models:DashboardPageLocalizable.Loading}"
-                       Foreground="Gray" Margin="0,0,0,8"
+                       Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,0,0,8"
                        Visibility="{Binding IsRefreshing, Converter={StaticResource BoolToVisibility}}" />
 
             <!-- ============ 4 卡片(2x2)============ -->
@@ -78,7 +78,7 @@
                     </Border.RenderTransform>
                     <StackPanel>
                         <TextBlock Text="{x:Static models:DashboardPageLocalizable.EnvironmentStats}"
-                                   FontSize="14" FontWeight="Bold" Margin="0,0,0,12" />
+                                   FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" Margin="0,0,0,12" />
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -88,35 +88,35 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="{Binding LastSnapshot.EnvironmentCounts.Running, Mode=OneWay}"
-                                           FontSize="28" FontWeight="Bold"
+                                           FontSize="{StaticResource FontSizeKpi}" FontWeight="Bold"
                                            HorizontalAlignment="Center" />
                                 <TextBlock Text="{x:Static models:DashboardPageLocalizable.Running}"
-                                           Foreground="Gray" FontSize="11"
+                                           Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}"
                                            HorizontalAlignment="Center" />
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="{Binding LastSnapshot.EnvironmentCounts.Stopped, Mode=OneWay}"
-                                           FontSize="28" FontWeight="Bold"
+                                           FontSize="{StaticResource FontSizeKpi}" FontWeight="Bold"
                                            HorizontalAlignment="Center" />
                                 <TextBlock Text="{x:Static models:DashboardPageLocalizable.Stopped}"
-                                           Foreground="Gray" FontSize="11"
+                                           Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}"
                                            HorizontalAlignment="Center" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <TextBlock Text="{Binding LastSnapshot.EnvironmentCounts.Undeployed, Mode=OneWay}"
-                                           FontSize="28" FontWeight="Bold"
+                                           FontSize="{StaticResource FontSizeKpi}" FontWeight="Bold"
                                            HorizontalAlignment="Center" />
                                 <TextBlock Text="{x:Static models:DashboardPageLocalizable.Undeployed}"
-                                           Foreground="Gray" FontSize="11"
+                                           Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}"
                                            HorizontalAlignment="Center" />
                             </StackPanel>
                             <StackPanel Grid.Column="3">
                                 <TextBlock Text="{Binding LastSnapshot.TotalEnvironments, Mode=OneWay}"
-                                           FontSize="28" FontWeight="Bold"
+                                           FontSize="{StaticResource FontSizeKpi}" FontWeight="Bold"
                                            HorizontalAlignment="Center"
                                            Foreground="{DynamicResource PrimaryBrush}" />
                                 <TextBlock Text="{x:Static models:DashboardPageLocalizable.Total}"
-                                           Foreground="Gray" FontSize="11"
+                                           Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}"
                                            HorizontalAlignment="Center" />
                             </StackPanel>
                         </Grid>
@@ -133,7 +133,7 @@
                     </Border.RenderTransform>
                     <StackPanel>
                         <TextBlock Text="{x:Static models:DashboardPageLocalizable.NodeCount}"
-                                   FontSize="14" FontWeight="Bold" Margin="0,0,0,12" />
+                                   FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" Margin="0,0,0,12" />
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -142,26 +142,26 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="{Binding LastSnapshot.LocalNodeCount, Mode=OneWay}"
-                                           FontSize="28" FontWeight="Bold"
+                                           FontSize="{StaticResource FontSizeKpi}" FontWeight="Bold"
                                            HorizontalAlignment="Center" />
                                 <TextBlock Text="{x:Static models:DashboardPageLocalizable.LocalNodes}"
-                                           Foreground="Gray" FontSize="11"
+                                           Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}"
                                            HorizontalAlignment="Center" />
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="{Binding LastSnapshot.ModelMarketplaceCount, Mode=OneWay}"
-                                           FontSize="28" FontWeight="Bold"
+                                           FontSize="{StaticResource FontSizeKpi}" FontWeight="Bold"
                                            HorizontalAlignment="Center" />
                                 <TextBlock Text="{x:Static models:DashboardPageLocalizable.ModelMarketplace}"
-                                           Foreground="Gray" FontSize="11"
+                                           Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}"
                                            HorizontalAlignment="Center" />
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <TextBlock Text="{Binding LastSnapshot.WorkflowMarketplaceCount, Mode=OneWay}"
-                                           FontSize="28" FontWeight="Bold"
+                                           FontSize="{StaticResource FontSizeKpi}" FontWeight="Bold"
                                            HorizontalAlignment="Center" />
                                 <TextBlock Text="{x:Static models:DashboardPageLocalizable.Workflows}"
-                                           Foreground="Gray" FontSize="11"
+                                           Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}"
                                            HorizontalAlignment="Center" />
                             </StackPanel>
                         </Grid>
@@ -178,7 +178,7 @@
                     </Border.RenderTransform>
                     <StackPanel>
                         <TextBlock Text="{x:Static models:DashboardPageLocalizable.RecentOps}"
-                                   FontSize="14" FontWeight="Bold" Margin="0,0,0,12" />
+                                   FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" Margin="0,0,0,12" />
                         <ItemsControl ItemsSource="{Binding LastSnapshot.RecentOperations, Mode=OneWay}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
@@ -188,7 +188,7 @@
                                             <ColumnDefinition Width="100" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{Binding ParsedTime, Mode=OneWay, StringFormat='[{0:HH:mm:ss}]'}" Foreground="Gray" />
+                                        <TextBlock Grid.Column="0" Text="{Binding ParsedTime, Mode=OneWay, StringFormat='[{0:HH:mm:ss}]'}" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                                         <TextBlock Grid.Column="1" Text="{Binding Subsystem, Mode=OneWay}" Foreground="{DynamicResource PrimaryBrush}" />
                                         <TextBlock Grid.Column="2" Text="{Binding Message, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
                                     </Grid>
@@ -208,14 +208,14 @@
                     </Border.RenderTransform>
                     <StackPanel>
                         <TextBlock Text="{x:Static models:DashboardPageLocalizable.LatestVersion}"
-                                   FontSize="14" FontWeight="Bold" Margin="0,0,0,12"
+                                   FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" Margin="0,0,0,12"
                                    HorizontalAlignment="Center" />
                         <TextBlock Text="{Binding LastSnapshot.LatestRelease, Mode=OneWay, TargetNullValue='—'}"
-                                   FontSize="28" FontWeight="Bold"
+                                   FontSize="{StaticResource FontSizeKpi}" FontWeight="Bold"
                                    HorizontalAlignment="Center"
                                    Foreground="{DynamicResource PrimaryBrush}" />
                         <TextBlock Text="{x:Static models:DashboardPageLocalizable.GitHubFailed}"
-                                   Foreground="#FF6B6B"
+                                   Foreground="{DynamicResource ErrorBrush}"
                                    Visibility="{Binding LastSnapshot.GitHubFailed, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                                    HorizontalAlignment="Center" Margin="0,4,0,0" />
                         <!-- v0.6.11+ T3 fix:spec §A.4 — GitHub 不可达 **且** 有 stale 缓存时
@@ -224,13 +224,13 @@
                              GitHubFailed=true 但完全没缓存(LastChangelogSync=null)时只显
                              「❌ Failed」,避免同一卡片同时显示「离线」+「Failed」互相矛盾。 -->
                         <TextBlock Text="ⓘ 离线模式,使用缓存数据"
-                                   Foreground="Gray" FontSize="11"
+                                   Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}"
                                    Visibility="{Binding IsOfflineMode, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                                    HorizontalAlignment="Center" Margin="0,2,0,0" />
 
                         <Separator Margin="0,12,0,8" />
 
-                        <TextBlock Text="📋 最近更新" FontSize="12" FontWeight="Bold" Margin="0,0,0,4" />
+                        <TextBlock Text="📋 最近更新" FontSize="{StaticResource FontSizeSmall}" FontWeight="Bold" Margin="0,0,0,4" />
                         <ItemsControl ItemsSource="{Binding VisibleChangelog, Mode=OneWay}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
@@ -240,15 +240,15 @@
                                             CornerRadius="4">
                                         <StackPanel>
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding Version, Mode=OneWay}" FontWeight="Bold" FontSize="12" />
+                                                <TextBlock Text="{Binding Version, Mode=OneWay}" FontWeight="Bold" FontSize="{StaticResource FontSizeSmall}" />
                                                 <TextBlock Text="{Binding Date, Mode=OneWay, StringFormat=' ({0:yyyy-MM-dd})'}"
-                                                           Foreground="Gray" FontSize="11" />
+                                                           Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" />
                                             </StackPanel>
                                             <ItemsControl ItemsSource="{Binding BulletPoints, Mode=OneWay}" Margin="0,2,0,0">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
                                                         <TextBlock Text="{Binding Mode=OneWay, StringFormat='• {0}'}"
-                                                                   FontSize="11" Margin="0,1"
+                                                                   FontSize="{StaticResource FontSizeCaption}" Margin="0,1"
                                                                    TextWrapping="Wrap" />
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
@@ -271,11 +271,11 @@
             <Border Margin="0,16,0,0" Padding="20"
                     Background="{DynamicResource SurfaceBrush}" CornerRadius="8">
                 <StackPanel>
-                    <TextBlock Text="📥 下载地址" FontSize="14" FontWeight="Bold" Margin="0,0,0,12" />
+                    <TextBlock Text="📥 下载地址" FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" Margin="0,0,0,12" />
 
-                    <TextBlock Text="本地 staging:" FontSize="11" Foreground="Gray" Margin="0,0,0,4" />
+                    <TextBlock Text="本地 staging:" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,0,0,4" />
                     <TextBlock Text="{Binding StagingPath, Mode=OneWay}"
-                               FontFamily="Consolas" FontSize="11"
+                               FontFamily="Consolas" FontSize="{StaticResource FontSizeCaption}"
                                TextWrapping="Wrap" Margin="0,0,0,8" />
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                         <Button Content="📋 复制路径" Command="{Binding CopyStagingPathCommand}"
@@ -286,9 +286,9 @@
 
                     <Separator Margin="0,0,0,12" />
 
-                    <TextBlock Text="GitHub Release:" FontSize="11" Foreground="Gray" Margin="0,0,0,4" />
+                    <TextBlock Text="GitHub Release:" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="0,0,0,4" />
                     <TextBlock Text="{Binding ReleaseUrl, Mode=OneWay}"
-                               FontFamily="Consolas" FontSize="11"
+                               FontFamily="Consolas" FontSize="{StaticResource FontSizeCaption}"
                                TextTrimming="CharacterEllipsis" Margin="0,0,0,8" />
                     <Button Content="🌐 浏览器打开" Command="{Binding OpenReleaseUrlCommand}"
                             Style="{StaticResource MaterialButton}" MinWidth="120"

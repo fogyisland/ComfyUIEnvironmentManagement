@@ -1,4 +1,4 @@
-<UserControl x:Class="ComfyUI.Manager.Views.BaseEnvProfilePickerView"
+﻿<UserControl x:Class="ComfyUI.Manager.Views.BaseEnvProfilePickerView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
@@ -26,7 +26,7 @@
         <!-- 中段:当前选中 profile 的 description(单选模式有用) -->
         <TextBlock DockPanel.Dock="Top" Margin="0,0,0,8"
                    Text="{Binding ElementName=Root, Path=ViewModel.SelectedProfiles[0].Description}"
-                   Foreground="#888" TextWrapping="Wrap"
+                   Foreground="{DynamicResource OnSurfaceVariantBrush}" TextWrapping="Wrap"
                    Visibility="{Binding ElementName=Root, Path=ViewModel.SelectedProfiles.Count, Converter={StaticResource ZeroCountToVisibility}}" />
 
         <!-- 底部 label -->
@@ -42,13 +42,13 @@
                     <StackPanel Margin="6">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                            <Border Background="#1E88E5" CornerRadius="4"
+                            <Border Background="{DynamicResource InfoBrush}" CornerRadius="4"
                                     Padding="6,2" Margin="8,0,0,0"
                                     VerticalAlignment="Center">
-                                <TextBlock Text="{Binding CudaVersion}" Foreground="White" FontSize="11" />
+                                <TextBlock Text="{Binding CudaVersion}" Foreground="{DynamicResource OnPrimaryBrush}" FontSize="{StaticResource FontSizeCaption}" />
                             </Border>
                         </StackPanel>
-                        <TextBlock Text="{Binding Description}" Foreground="#888"
+                        <TextBlock Text="{Binding Description}" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                    TextWrapping="Wrap" Margin="0,2,0,0" />
                     </StackPanel>
                 </DataTemplate>

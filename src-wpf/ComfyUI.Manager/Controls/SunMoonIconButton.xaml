@@ -8,6 +8,7 @@
     <ToggleButton x:Name="Toggle"
                   IsChecked="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=TwoWay}"
                   ToolTip="{Binding ToolTip, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                  AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource AncestorType=UserControl}}"
                   Style="{StaticResource SunMoonIconButtonStyle}">
         <Viewbox Width="20" Height="20">
             <Grid Width="24" Height="24">

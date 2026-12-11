@@ -48,6 +48,55 @@ public class TemplateConfig
     [JsonPropertyName("entry_args")]
     public string EntryArgs { get; set; } = "";
 
+    /// <summary>
+    /// v1.0.0.x (2026-12-10): Python **模块模式**入口 ——
+    /// 非空时启动命令变成 <c>python -m &lt;EntryModule&gt;</c>(而不是
+    /// <c>python &lt;EntryScript&gt;</c>)。
+    ///
+    /// 为什么需要:不少 Python 项目的入口是包内的 <c>__main__.py</c>,用相对 import
+    /// (如 <c>from .config import X</c>),直接跑文件会 ImportError,必须以包方式运行
+    /// <c>python -m pkg</c> —— 此时 sys.path[0] 是**当前工作目录**,所以包所在目录
+    /// 必须是工作目录(见 <see cref="EntryWorkingDir"/>)。
+    ///
+    /// 例:MusicVoiceSplit 引擎 = <c>python -m musicsplit_server</c>,工作目录 <c>server/</c>。
+    /// 空 = 传统脚本模式(走 <see cref="EntryScript"/>)。
+    /// </summary>
+    [JsonPropertyName("entry_module")]
+    public string EntryModule { get; set; } = "";
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-10): 模块模式下的**工作目录**(相对 env 根)。
+    /// 例:<c>server</c> → 工作目录 <c>&lt;env&gt;/server</c>,包 <c>musicsplit_server</c>
+    /// 在其下,<c>python -m musicsplit_server</c> 才 import 得到。
+    /// 空 = 用 env 根。脚本模式下此字段忽略。
+    /// </summary>
+    [JsonPropertyName("entry_workdir")]
+    public string EntryWorkingDir { get; set; } = "";
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-10): 入口运行时 ——
+    /// <c>python</c>(默认,用 env 的 venv python 跑 EntryScript)或
+    /// <c>node</c>(用 PATH 上的 node 跑 EntryScript,Node 生态的工具)。
+    ///
+    /// 例:MusicVoiceSplit 的 Web 网关是 Node.js 应用(<c>nodejs/server/index.mjs</c>),
+    /// 用 node 跑;它内部再拉起 Python 分离引擎(见 EntryEnvVars)。
+    /// </summary>
+    [JsonPropertyName("entry_runtime")]
+    public string EntryRuntime { get; set; } = "python";
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-10): 启动时注入的环境变量(键 → 值)。
+    ///
+    /// 值支持占位符:
+    /// <c>{port}</c> = env 端口;<c>{env}</c> = env 根绝对路径;<c>{python}</c> = venv python 绝对路径。
+    ///
+    /// 例:让 Node 网关用本模板 venv 的 python 拉起分离引擎 ——
+    /// <c>MUSICSPLIT_PYTHON = "{python}"</c>。
+    /// 空 = 不注入额外变量。
+    /// </summary>
+    [JsonPropertyName("entry_env_vars")]
+    public Dictionary<string, string> EntryEnvVars { get; set; } = new();
+
     [JsonPropertyName("models_subdir")]
     public string ModelsSubdir { get; set; } = "models";
 
@@ -84,6 +133,26 @@ public class TemplateConfig
     /// </summary>
     [JsonPropertyName("requirements_file")]
     public string RequirementsFile { get; set; } = "";
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-11): env-create 末尾要跑的准备命令(按顺序,任一失败 → env-create
+    /// 整体失败并回滚)。给「源码 clone 下来还不能直接跑」的模板用 —— 典型是 Node/Vite
+    /// 前端工程:入口 <c>server/index.mjs</c> 托管静态产物 <c>dist/</c>,而 <c>dist/</c>
+    /// 是 <c>package.json</c> 的 build 输出、不在 git 里(gitignore),
+    /// 缺它服务直接 <c>process.exit(1)</c>。这种情况单靠「装依赖」按钮的
+    /// <see cref="RequirementsFile"/>(pip)无解,必须跑 <c>npm ci</c> + <c>npm run build</c>。
+    ///
+    /// 执行位置 = <see cref="EntryWorkingDir"/> 解析出的目录(空 = env 根),
+    /// 用系统 shell 跑(Windows <c>cmd /c</c>,Unix <c>/bin/sh -c</c>),这样用户能写
+    /// 带 &amp;&amp; / 管道的组合命令。
+    ///
+    /// 值支持占位符(同 <see cref="EntryEnvVars"/>):
+    /// <c>{port}</c> = env 端口;<c>{env}</c> = env 根绝对路径;<c>{python}</c> = venv python 绝对路径。
+    ///
+    /// 空 = 不跑任何准备命令(绝大多数模板是 clone 即可跑,零迁移成本)。
+    /// </summary>
+    [JsonPropertyName("setup_commands")]
+    public List<string> SetupCommands { get; set; } = new();
 
     /// <summary>
     /// v1.0.0.x (2026-08-31):「已验证 可运行」项目方标记 — 区分项目方已 end-to-end 验证
@@ -149,11 +218,17 @@ public class TemplateConfig
     {
         "ComfyUI" or "Forge"
             or "OpenVoice"
-            or "HunyuanVideo" or "CogVideoX"
+            // v1.0.0.x (2026-12-11): HunyuanVideo 下线,剩 CogVideoX。
+            or "CogVideoX"
             or "HivisionIDPhotos"
             // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板受同款 G13 删除保护。
+            // v1.0.0.x (2026-12-11): YuE 下线,剩 5 个。
             or "ACE-Step" or "ACE-Step-1.5" or "SongGeneration"
-            or "DiffRhythm" or "DiffRhythm-2" or "YuE" => false,
+            or "DiffRhythm" or "DiffRhythm-2"
+            // v1.0.0.x (2026-12-10): MusicVoiceSplit 同款删除保护。
+            or "MusicVoiceSplit"
+            // v1.0.0.x (2026-12-11): GifAnimate 同款删除保护。
+            or "GifAnimate" => false,
         _ => true,
     };
 
@@ -203,18 +278,86 @@ public class TemplateConfig
     }
 
     /// <summary>
-    /// v1.0.0.x:模板管理卡片用本地状态 badge。<see cref="LocalDirBadgeHint"/>
-    /// 没本地目录时显示,提醒用户「在模板管理页点 下载与更新 把模板源码 clone 到本地」。
+    /// 本地目录缺失时的提示文案。
+    ///
+    /// <para>⚠️ v1.0.0.x (2026-12-03) 全量扫描后修正说明:该文案对应的
+    /// 「源码未下载」徽标**已从 TemplateManagementView 移除**(用户决定,见
+    /// CHANGELOG v1.0.0「去掉源码未下载徽标」)。当前 <c>LocalDirBadge</c> 与
+    /// 本常量在生产 UI 上**没有任何消费者**,仅由 TemplateConfigTests 守护。
+    /// 保留是因为它是纯领域方法、无副作用,后续若要做「未下载」提示可复用;
+    /// 但**不要**再按旧注释去 XAML 里找那个琥珀色 badge —— 它不存在了。</para>
+    ///
     /// v1.0.0.x #630: 文字"本地目录为空" → "源码未下载" ——
     /// 2 个 GitHub AI 语音模板(OpenVoice / Whisper)首次使用前没 clone,
-    /// 旧文案容易被误读为「错误」;新文案直白「未下载」配合琥珀 badge 颜色,语义清楚。
+    /// 旧文案容易被误读为「错误」;新文案直白「未下载」,语义清楚。
     /// </summary>
     public const string LocalDirBadgeHint = "源码未下载";
 
     /// <summary>
-    /// 返回本地目录状态文字 — 用于 TemplateManagementView 卡片显示。
-    /// 目录存在 → ""(不显示 badge,卡片自身有 SourceKindBadge 等);
-    /// 目录不存在 → <see cref="LocalDirBadgeHint"/>(红色 badge 提醒用户 clone)。
+    /// v1.0.0.x (2026-12-10): 模板卡片上「环境要求」的内容 ——
+    /// 从 <see cref="Meta"/> 里挑出跟运行环境相关的键,拼成**多行**文本
+    /// (每行一个维度),让用户在选模板之前就知道本机是否合适(用户反馈「不知道是否合适」)。
+    ///
+    /// 行:Python / Node.js / 显存 / 界面 / 另需(deploy 里的关键前置:ffmpeg、uv、espeak、CUDA 等)。
+    /// 全部缺失 → 空串(XAML 用 StringNotEmptyToVisibility 整行隐藏)。
+    /// </summary>
+    [JsonIgnore]
+    public string RequirementsSummary
+    {
+        get
+        {
+            var lines = new List<string>();
+
+            if (Meta.TryGetValue("python", out var py) && !string.IsNullOrWhiteSpace(py))
+                lines.Add($"Python:{py}");
+            if (Meta.TryGetValue("node", out var node) && !string.IsNullOrWhiteSpace(node))
+                lines.Add($"Node.js:{node}");
+            if (Meta.TryGetValue("vram", out var vram) && !string.IsNullOrWhiteSpace(vram))
+                lines.Add($"显存:{vram}");
+            if (Meta.TryGetValue("webui", out var webui) && !string.IsNullOrWhiteSpace(webui))
+                lines.Add($"界面:{webui}");
+
+            // deploy 是长段落,只抽取**关键前置**(ffmpeg / uv / espeak / CUDA / 系统包),
+            // 且跳过已单独成行的维度(python/node),避免重复。
+            var extras = new List<string>();
+            void TryAdd(string? text)
+            {
+                if (string.IsNullOrWhiteSpace(text)) return;
+                var t = text.Trim();
+                if (t.Length == 0 || t.Length > 40) return;
+                if (extras.Any(e => e.Contains(t, StringComparison.OrdinalIgnoreCase)
+                                 || t.Contains(e, StringComparison.OrdinalIgnoreCase))) return;
+                extras.Add(t);
+            }
+
+            if (Meta.TryGetValue("extra", out var extra) && !string.IsNullOrWhiteSpace(extra))
+                TryAdd(extra);
+
+            if (Meta.TryGetValue("deploy", out var deploy) && !string.IsNullOrWhiteSpace(deploy))
+            {
+                foreach (var keyword in new[] { "ffmpeg", "espeak", "CUDA 11", "CUDA 12" })
+                {
+                    var idx = deploy.IndexOf(keyword, StringComparison.OrdinalIgnoreCase);
+                    if (idx < 0) continue;
+                    var start = deploy.LastIndexOfAny(new[] { ';', ';', ',', '。', '、', '|', '(' }, Math.Max(0, idx - 1)) + 1;
+                    var end = deploy.IndexOfAny(new[] { ';', ';', ',', '。', '、', '|', ')' }, idx);
+                    if (end < 0) end = deploy.Length;
+                    TryAdd(deploy[start..end]);
+                }
+            }
+            if (extras.Count > 0)
+                lines.Add("另需:" + string.Join("；", extras));
+
+            return string.Join("\n", lines);
+        }
+    }
+
+    /// <summary>
+    /// 返回本地目录状态文字。
+    /// 目录存在 → "";目录不存在 → <see cref="LocalDirBadgeHint"/>。
+    ///
+    /// <para>⚠️ 同 <see cref="LocalDirBadgeHint"/>:生产 UI 已不消费此方法(2026-12-03 扫描确认),
+    /// 当前仅测试在用。不要误以为它还在驱动卡片徽标。</para>
     /// </summary>
     public string LocalDirBadge(string? systemTemplateLibraryDir)
         => LocalDirExists(systemTemplateLibraryDir) ? "" : LocalDirBadgeHint;
@@ -222,8 +365,13 @@ public class TemplateConfig
     /// <summary>
     /// v1.0.0.x:本地目录缺失标记 — 由 <see cref="ComfyUI.Manager.ViewModels.TemplateManagementViewModel"/>
     /// 在 Add/Edit/构造时根据 <c>Settings.SystemTemplateLibraryDir</c> 计算并写入。
-    /// View 用 <c>BoolToVisibility</c> 转换控制 <see cref="LocalDirBadgeHint"/> 红色
-    /// badge 的可见性。<c>[JsonIgnore]</c> — 运行时状态,不进 settings.json。
+    ///
+    /// <para>⚠️ v1.0.0.x (2026-12-03):原本由 View 用 <c>BoolToVisibility</c> 控制徽标可见性,
+    /// 徽标移除后 **XAML 已无任何绑定**。ViewModel 仍在维护该值(5 处写入/刷新),
+    /// 属于「有状态无消费者」的遗留。清理时需要连带删 ViewModel 里的
+    /// <c>RefreshLocalDirMissing</c> 调用链,故本轮只标注不动。</para>
+    ///
+    /// <c>[JsonIgnore]</c> — 运行时状态,不进 settings.json。
     /// </summary>
     [JsonIgnore]
     public bool LocalDirMissing { get; set; }

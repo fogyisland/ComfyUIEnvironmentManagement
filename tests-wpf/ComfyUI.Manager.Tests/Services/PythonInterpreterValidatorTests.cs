@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,15 +15,30 @@ public class PythonInterpreterValidatorTests
     [Fact]
     public async Task ValidateAsync_ReturnsValid_WhenPathIsPythonExe()
     {
-        var py = ResolveSystemPython();
-        if (py is null) return;  // 机器没 Python 跳过 happy path
+        // 🔴 2026-12-04:原来直接取 PATH 上第一个候选(优先 py.exe),有两个环境相关的坑:
+        //   1) py.exe 是「Python 启动器」,--version 打印 "Python Launcher for Windows Version x.y",
+        //      跟校验器的正则 Python\s+(\d+\.\d+) 对不上 ⇒ 明明能用的路径被判成「不是合法 Python 解释器」;
+        //   2) WindowsApps 下的 python.exe 是 Microsoft Store 的占位 stub,执行 --version 无任何输出 ⇒ 同样判失败。
+        // 改成「逐个候选试,只要有一个能校验通过就算数」,并把每个候选的失败原因写进断言消息 ——
+        // 失败时能直接看出是本机没有可用 Python,还是校验器把可用路径判死了。
+        var candidates = ResolvePythonCandidates();
+        Assert.NotEmpty(candidates);
+
         var sut = new PythonInterpreterValidator();
+        var failures = new List<string>();
+        foreach (var py in candidates)
+        {
+            var result = await sut.ValidateAsync(py);
+            if (result.IsValid)
+            {
+                Assert.Matches(@"^\d+\.\d+(\.\d+)?$", result.Version);
+                Assert.Null(result.Error);
+                return;
+            }
+            failures.Add($"{py} → {result.Error}");
+        }
 
-        var result = await sut.ValidateAsync(py);
-
-        Assert.True(result.IsValid, $"Expected valid Python, got Error={result.Error}");
-        Assert.Matches(@"^\d+\.\d+(\.\d+)?$", result.Version);
-        Assert.Null(result.Error);
+        Assert.Fail("PATH 上没有任何可用的 Python 解释器: " + string.Join(" | ", failures));
     }
 
     [Fact]
@@ -72,6 +89,24 @@ public class PythonInterpreterValidatorTests
 
         var result = await sut.ValidateAsync(dir);
         Assert.False(result.IsValid);
+    }
+
+    /// <summary>
+    /// PATH 上的 Python 候选(全部,而不是只取第一个)—— 逐个试,谁能用算谁。
+    /// </summary>
+    private static List<string> ResolvePythonCandidates()
+    {
+        var names = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+            ? new[] { "python.exe", "python3.exe", "py.exe" }
+            : new[] { "python3", "python" };
+        var result = new List<string>();
+        foreach (var n in names)
+        {
+            var path = FindOnPath(n);
+            if (path is not null && !result.Contains(path, StringComparer.OrdinalIgnoreCase))
+                result.Add(path);
+        }
+        return result;
     }
 
     private static string? ResolveSystemPython()

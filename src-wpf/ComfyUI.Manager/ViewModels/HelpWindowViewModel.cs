@@ -145,7 +145,7 @@ public sealed class HelpWindowViewModel : ViewModelBase
                 "常见失败:环境名重复 / 模板源码目录不存在 / 目标路径非空 / 没配「虚拟环境目录」/ Python 解释器不存在。",
                 "失败会回滚并删掉整个 env 目录,不留半成品。"
             },
-            prerequisite: "已在「模板管理」下载好模板源码;已配置「虚拟环境目录」;有可用的 Python 解释器。",
+            prerequisite: "已在「环境模板库」下载好模板源码;已配置「虚拟环境目录」;有可用的 Python 解释器。",
             routeKey: "Environments"));
 
         env.Guides.Add(new HelpGuide(
@@ -256,7 +256,7 @@ public sealed class HelpWindowViewModel : ViewModelBase
             "把模板对应的上游仓库 clone 到本地,供创建环境使用。",
             new[]
             {
-                "1. 左侧「模板管理」。",
+                "1. 左侧「环境模板库」。",
                 "2. 找到目标模板卡片,点右下角「下载与更新」。",
                 "3. 目标目录不存在 → `git clone --depth=1`;已存在 → 先清空再 clone(等价重新拉取)。",
                 "4. 底部弹出 Console,逐行显示 `[src] $ git clone ...`、走的代理、耗时与体积。",

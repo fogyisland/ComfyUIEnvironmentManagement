@@ -105,24 +105,13 @@ public class LocalNodeCopyInstaller
         }
     }
 
-    private static void TryDelete(string dir)
+    private void TryDelete(string dir)
     {
-        if (!Directory.Exists(dir)) return;
-        for (var attempt = 0; attempt < 3; attempt++)
+        // 回滚尽力删除;重试逻辑统一走 RobustDirectoryDelete,失败仅记日志(不覆盖原始错误)。
+        try { Infrastructure.RobustDirectoryDelete.Delete(dir); }
+        catch (Exception ex)
         {
-            try
-            {
-                foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
-                {
-                    try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
-                }
-                Directory.Delete(dir, recursive: true);
-                return;
-            }
-            catch
-            {
-                Thread.Sleep(50);
-            }
+            _logger?.Warn("local-node-copy", $"回滚删除失败 dir='{dir}': {ex.Message}");
         }
     }
 }

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
 using ComfyUI.Manager.Models;
+using ComfyUI.Manager.Services;
 using ComfyUI.Manager.ViewModels;
 
 namespace ComfyUI.Manager.Views;
@@ -67,9 +68,9 @@ public sealed class InverseNullToVisibilityConverter : IValueConverter
 
 /// <summary>
 /// v0.6.19.x UI polish:WorkflowSourceKind → Brush,工作流卡片 source pill badge。
-/// CommunityJson → PrimaryBrush(主题紫) / CivitAi → SecondaryBrush / OpenArt → SuccessBrush。
-/// 用 Application.Current.TryFindResource 走 palette(light/dark 自动跟随);
-/// 找不到资源时 fallback 到一个固定色,保证 XAML 解析不会 UnsetValue。
+/// CommunityJson → PrimaryBrush / CivitAi → SecondaryBrush / OpenArt → SuccessBrush。
+/// 🔴 v1.0.0.x (2026-12-03):映射与 fallback 已收敛到 <see cref="BadgePalette"/> —— 背景与前景
+/// 转换器共用同一份语义映射,前景由 <see cref="BadgePalette.PickForeground"/> 按对比度决定。
 /// </summary>
 public sealed class WorkflowSourceBadgeBrushConverter : IValueConverter
 {
@@ -77,18 +78,9 @@ public sealed class WorkflowSourceBadgeBrushConverter : IValueConverter
 
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        var key = value switch
-        {
-            WorkflowSourceKind.CommunityJson => "PrimaryBrush",
-            WorkflowSourceKind.CivitAi => "SecondaryBrush",
-            WorkflowSourceKind.OpenArt => "SuccessBrush",
-            _ => "OutlineBrush",
-        };
-        if (System.Windows.Application.Current?.TryFindResource(key) is Brush b)
-        {
-            return b;
-        }
-        return new SolidColorBrush(Color.FromRgb(0xCC, 0xCC, 0xCC));  // 默认灰
+        var spec = BadgePalette.ForWorkflowSource(
+            value is WorkflowSourceKind kind ? kind : (WorkflowSourceKind)(-1));
+        return BadgePalette.ResolveBackground(spec);
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
@@ -124,7 +116,7 @@ public sealed class WorkflowSourceBadgeTextConverter : IValueConverter
 
 /// <summary>
 /// v0.6.20 T7:ModelNsfwKind → Brush。SFW=OutlineBrush(中灰),Mature=WarningBrush(橙),NSFW=ErrorBrush(红)。
-/// palette fallback:ErrorBrush → (0xBA,0x1A,0x1A) 红,WarningBrush → (0xE6,0x7E,0x22) 橙,OutlineBrush → (0xCC,0xCC,0xCC) 灰。
+/// 🔴 v1.0.0.x (2026-12-03):映射与 fallback 已收敛到 <see cref="BadgePalette"/>。
 /// </summary>
 public sealed class ModelNsfwBadgeBrushConverter : IValueConverter
 {
@@ -132,23 +124,9 @@ public sealed class ModelNsfwBadgeBrushConverter : IValueConverter
 
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        var key = value switch
-        {
-            ModelNsfwKind.SFW => "OutlineBrush",
-            ModelNsfwKind.Mature => "WarningBrush",
-            ModelNsfwKind.NSFW => "ErrorBrush",
-            _ => "OutlineBrush",
-        };
-        if (System.Windows.Application.Current?.TryFindResource(key) is Brush b)
-        {
-            return b;
-        }
-        return key switch
-        {
-            "ErrorBrush" => new SolidColorBrush(Color.FromRgb(0xBA, 0x1A, 0x1A)),
-            "WarningBrush" => new SolidColorBrush(Color.FromRgb(0xE6, 0x7E, 0x22)),
-            _ => new SolidColorBrush(Color.FromRgb(0xCC, 0xCC, 0xCC)),
-        };
+        var spec = BadgePalette.ForModelNsfw(
+            value is ModelNsfwKind kind ? kind : (ModelNsfwKind)(-1));
+        return BadgePalette.ResolveBackground(spec);
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
@@ -182,11 +160,12 @@ public sealed class ModelNsfwBadgeTextConverter : IValueConverter
 }
 
 /// <summary>
-/// v0.6.20 T7:ModelKind → Brush(8 kind 各自的 palette 颜色)。
+/// v0.6.20 T7:ModelKind → Brush(9 kind 各自的 palette 颜色)。
 /// Checkpoint=PrimaryBrush,LORA=SecondaryBrush,VAE=TertiaryBrush,Controlnet=SuccessBrush,
-/// TextualInversion=WarningBrush,Upscaler=InfoBrush,Hypernetwork=ErrorBrush,Other/Unknown=OutlineBrush。
-/// v1.0.0 T12:Diffusers=WarningContainerBrush (palette 已定义,在 SettingsView/RateLimitBanner 用过,跟其他 kind 区分明显)。
-/// palette fallback 9 种颜色全部硬编码,确保无 Application.Current 时 XAML 不会 UnsetValue。
+/// TextualInversion=WarningBrush,Upscaler=InfoBrush,Hypernetwork=ErrorBrush,Other/Unknown=OutlineBrush,
+/// Diffusers=WarningContainerBrush。
+/// 🔴 v1.0.0.x (2026-12-03):映射与 fallback 已收敛到 <see cref="BadgePalette"/>;
+/// <c>TertiaryBrush</c> 此前在两套调色板里都<b>没有定义</b>,VAE 一直静默走 fallback 橄榄绿,现已补齐。
 /// </summary>
 public sealed class ModelKindBadgeBrushConverter : IValueConverter
 {
@@ -194,24 +173,8 @@ public sealed class ModelKindBadgeBrushConverter : IValueConverter
 
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        var (key, fallback) = value switch
-        {
-            ModelKind.Checkpoint       => ("PrimaryBrush",         Color.FromRgb(0x67, 0x50, 0xA4)),
-            ModelKind.LORA             => ("SecondaryBrush",       Color.FromRgb(0x4F, 0x6D, 0x8C)),
-            ModelKind.VAE              => ("TertiaryBrush",        Color.FromRgb(0x6B, 0x8E, 0x23)),
-            ModelKind.Controlnet       => ("SuccessBrush",         Color.FromRgb(0x38, 0x8E, 0x3C)),
-            ModelKind.TextualInversion => ("WarningBrush",         Color.FromRgb(0xE6, 0x7E, 0x22)),
-            ModelKind.Upscaler         => ("InfoBrush",            Color.FromRgb(0x19, 0x76, 0xD2)),
-            ModelKind.Hypernetwork     => ("ErrorBrush",           Color.FromRgb(0xBA, 0x1A, 0x1A)),
-            ModelKind.Diffusers        => ("WarningContainerBrush", Color.FromRgb(0xFF, 0xB3, 0x00)),  // amber gold (HF Diffusers 识别色)
-            ModelKind.Other            => ("OutlineBrush",         Color.FromRgb(0x75, 0x75, 0x75)),
-            _                          => ("OutlineBrush",         Color.FromRgb(0xCC, 0xCC, 0xCC)),
-        };
-        if (System.Windows.Application.Current?.TryFindResource(key) is Brush b)
-        {
-            return b;
-        }
-        return new SolidColorBrush(fallback);
+        var spec = BadgePalette.ForModelKind(value is ModelKind kind ? kind : (ModelKind)(-1));
+        return BadgePalette.ResolveBackground(spec);
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
@@ -248,7 +211,8 @@ public sealed class BoolToBrushConverter : IValueConverter
 /// Warn → WarningBrush(橙)
 /// Error → ErrorBrush(红)
 /// Critical → ErrorVariantBrush(深红)
-/// 没找到资源时 fallback 到 ErrorBrush(永远有定义)。
+/// 🔴 v1.0.0.x (2026-12-03):映射与 fallback 已收敛到 <see cref="BadgePalette"/>;
+/// 横幅前景改用 <see cref="SeverityToForegroundConverter"/>(写死 White 在暗色主题下只有 1.9:1)。
 /// </summary>
 public sealed class SeverityToBrushConverter : IValueConverter
 {
@@ -256,25 +220,98 @@ public sealed class SeverityToBrushConverter : IValueConverter
 
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        var key = value switch
-        {
-            ErrorSeverity.Info => "PrimaryBrush",
-            ErrorSeverity.Warn => "WarningBrush",
-            ErrorSeverity.Error => "ErrorBrush",
-            ErrorSeverity.Critical => "ErrorVariantBrush",
-            _ => "ErrorBrush",
-        };
-        if (System.Windows.Application.Current?.TryFindResource(key) is Brush b)
-        {
-            return b;
-        }
-        return new SolidColorBrush(Color.FromRgb(0xBA, 0x1A, 0x1A));  // 默认红
+        var spec = BadgePalette.ForSeverity(
+            value is ErrorSeverity severity ? severity : (ErrorSeverity)(-1));
+        return BadgePalette.ResolveBackground(spec);
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         throw new NotSupportedException();
     }
+}
+
+// ── 前景转换器(v1.0.0.x 2026-12-03)──────────────────────────────────────
+// 背景走 palette 随主题换色,前景必须跟着算 —— 写死 White 在单侧主题下对比度
+// 只有 1.1~2.6:1(见 BadgePalette 的类注释)。这五个转换器与上面的背景转换器
+// 共用同一份语义映射,前景由 BadgePalette.PickForeground 按 WCAG 相对亮度决定。
+
+/// <summary>WorkflowSourceKind → 徽章前景色(白 / 近黑,按背景亮度自动选)。</summary>
+public sealed class WorkflowSourceBadgeForegroundConverter : IValueConverter
+{
+    public static readonly WorkflowSourceBadgeForegroundConverter Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => BadgePalette.ResolveForeground(BadgePalette.ForWorkflowSource(
+            value is WorkflowSourceKind kind ? kind : (WorkflowSourceKind)(-1)));
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
+/// <summary>ModelKind → 徽章前景色。</summary>
+public sealed class ModelKindBadgeForegroundConverter : IValueConverter
+{
+    public static readonly ModelKindBadgeForegroundConverter Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => BadgePalette.ResolveForeground(BadgePalette.ForModelKind(
+            value is ModelKind kind ? kind : (ModelKind)(-1)));
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
+/// <summary>ModelNsfwKind → 徽章前景色。</summary>
+public sealed class ModelNsfwBadgeForegroundConverter : IValueConverter
+{
+    public static readonly ModelNsfwBadgeForegroundConverter Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => BadgePalette.ResolveForeground(BadgePalette.ForModelNsfw(
+            value is ModelNsfwKind kind ? kind : (ModelNsfwKind)(-1)));
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
+/// <summary>ErrorSeverity → 横幅前景色。</summary>
+public sealed class SeverityToForegroundConverter : IValueConverter
+{
+    public static readonly SeverityToForegroundConverter Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => BadgePalette.ResolveForeground(BadgePalette.ForSeverity(
+            value is ErrorSeverity severity ? severity : (ErrorSeverity)(-1)));
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
+/// <summary>BaseEnvStatus → 状态条背景色(补上 BaseEnvProgressDialog 注释里写了却没实现的 G6 状态条)。</summary>
+public sealed class BaseEnvStatusBrushConverter : IValueConverter
+{
+    public static readonly BaseEnvStatusBrushConverter Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => BadgePalette.ResolveBackground(BadgePalette.ForBaseEnvStatus(
+            value is BaseEnvStatus status ? status : BaseEnvStatus.Pending));
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
+/// <summary>BaseEnvStatus → 状态条前景色。</summary>
+public sealed class BaseEnvStatusForegroundConverter : IValueConverter
+{
+    public static readonly BaseEnvStatusForegroundConverter Instance = new();
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => BadgePalette.ResolveForeground(BadgePalette.ForBaseEnvStatus(
+            value is BaseEnvStatus status ? status : BaseEnvStatus.Pending));
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => throw new NotSupportedException();
 }
 
 /// <summary>

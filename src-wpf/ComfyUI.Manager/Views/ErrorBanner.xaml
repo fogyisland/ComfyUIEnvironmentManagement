@@ -1,4 +1,4 @@
-<UserControl x:Class="ComfyUI.Manager.Views.ErrorBanner"
+﻿<UserControl x:Class="ComfyUI.Manager.Views.ErrorBanner"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!-- v0.6.9 T9 fix:Storyboard 从 XAML Resources 搬到 code-behind 构造 — Theme.xaml
@@ -26,17 +26,18 @@
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="{Binding Code}"
                                            FontWeight="Bold"
-                                           Foreground="White" />
+                                           Foreground="{Binding Severity, Converter={StaticResource SeverityToForeground}}" />
                                 <TextBlock Text="{Binding Message}"
-                                           Foreground="White"
+                                           Foreground="{Binding Severity, Converter={StaticResource SeverityToForeground}}"
                                            TextWrapping="Wrap" />
                             </StackPanel>
                             <Button Grid.Column="1"
                                     Content="✕"
+                                    AutomationProperties.Name="关闭提示"
                                     Background="Transparent"
                                     BorderThickness="0"
-                                    Foreground="White"
-                                    FontSize="14"
+                                    Foreground="{Binding Severity, Converter={StaticResource SeverityToForeground}}"
+                                    FontSize="{StaticResource FontSizeBody}"
                                     Padding="6,0"
                                     Cursor="Hand"
                                     VerticalAlignment="Top"

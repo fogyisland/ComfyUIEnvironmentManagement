@@ -51,7 +51,23 @@ public partial class SettingsView : UserControl
         if (string.IsNullOrEmpty(sectionKey)) return;
         UpdateLayout();
         var element = FindName($"Section{sectionKey}") as FrameworkElement;
-        element?.BringIntoView();
+        if (element is null) return;
+        if (FindName("SettingsScrollViewer") is ScrollViewer sv &&
+            FindName("SettingsContentPanel") is FrameworkElement contentPanel)
+        {
+            var top = element.TransformToAncestor(contentPanel).Transform(new System.Windows.Point(0, 0)).Y;
+            sv.ScrollToVerticalOffset(Math.Max(0, top - 12));
+            return;
+        }
+        element.BringIntoView();
+    }
+
+    private void OnAnchorClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is string sectionKey)
+        {
+            OnSectionScrollRequested(sender, sectionKey);
+        }
     }
 
     private void BrowseEnvsDir(object sender, RoutedEventArgs e)

@@ -79,7 +79,7 @@
           <Button Grid.Column="2" Padding="4,2" Margin="0,0,4,0"
                   VerticalAlignment="Center"
                   Command="{Binding ClearSearchCommand}"
-                  ToolTip="清除搜索"
+                  ToolTip="清除搜索" AutomationProperties.Name="清除搜索"
                   Visibility="{Binding HasSearchText, Converter={StaticResource BoolToVisibility}}"
                   Style="{StaticResource MaterialButton}">
             <Viewbox Width="12" Height="12">
@@ -147,12 +147,12 @@
               Background="{DynamicResource SurfaceBrush}"
               Visibility="{Binding ErrorMessage, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
         <DockPanel>
-          <Button DockPanel.Dock="Right" Content="✕" Padding="4,0" Background="Transparent"
+          <Button DockPanel.Dock="Right" Content="✕" ToolTip="关闭" AutomationProperties.Name="关闭提示" Padding="4,0" Background="Transparent"
                   BorderThickness="0" Foreground="{DynamicResource ErrorBrush}"
                   Click="OnErrorBannerCloseClicked" />
           <TextBlock Foreground="{DynamicResource ErrorBrush}" FontWeight="SemiBold"
                      VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-            <Run Text="⚠  " FontSize="14" />
+            <Run Text="⚠  " FontSize="{StaticResource FontSizeBody}" />
             <Run Text="{Binding ErrorMessage, Mode=OneWay}" />
           </TextBlock>
         </DockPanel>
@@ -162,12 +162,12 @@
               Background="{DynamicResource SurfaceBrush}"
               Visibility="{Binding InfoMessage, Converter={StaticResource NullToVisibility}, FallbackValue=Collapsed}">
         <DockPanel>
-          <Button DockPanel.Dock="Right" Content="✕" Padding="4,0" Background="Transparent"
+          <Button DockPanel.Dock="Right" Content="✕" ToolTip="关闭" AutomationProperties.Name="关闭提示" Padding="4,0" Background="Transparent"
                   BorderThickness="0" Foreground="{DynamicResource SuccessBrush}"
                   Click="OnInfoBannerCloseClicked" />
           <TextBlock Foreground="{DynamicResource SuccessBrush}" FontWeight="SemiBold"
                      VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-            <Run Text="✓  " FontSize="14" />
+            <Run Text="✓  " FontSize="{StaticResource FontSizeBody}" />
             <Run Text="{Binding InfoMessage, Mode=OneWay}" />
           </TextBlock>
         </DockPanel>
@@ -206,27 +206,27 @@
                     <Grid>
                       <Image Source="{Binding PreviewImageUrl}" Stretch="Uniform" />
                       <!-- JSON overlay (visible when HoveredEntry == this entry) -->
-                      <Border Background="#CC000000" Padding="8"
+                      <Border Background="{DynamicResource ScrimStrongBrush}" Padding="8"
                               Visibility="{Binding DataContext.IsJsonOverlayVisible, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
                         <Grid>
                           <!-- Loading state -->
                           <StackPanel Visibility="{Binding DataContext.IsJsonOverlayLoading, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
                             <ProgressBar IsIndeterminate="True" Height="4" Width="60" />
-                            <TextBlock Text="加载 JSON..." FontSize="11" Margin="0,4,0,0"
+                            <TextBlock Text="加载 JSON..." FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0"
                                        Foreground="{DynamicResource OnSurfaceBrush}" />
                           </StackPanel>
                           <!-- Loaded state -->
                           <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto"
                                         Visibility="{Binding DataContext.IsJsonOverlayLoading, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource InverseBoolToVisibility}, FallbackValue=Collapsed}">
                             <TextBlock Text="{Binding DataContext.JsonOverlayText, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                       FontFamily="Consolas" FontSize="10"
+                                       FontFamily="Consolas" FontSize="{StaticResource FontSizeCaption}"
                                        TextWrapping="NoWrap"
                                        Foreground="{DynamicResource OnSurfaceBrush}" />
                           </ScrollViewer>
                           <!-- Error state -->
                           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"
                                       Visibility="{Binding DataContext.IsJsonOverlayError, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
-                            <TextBlock Text="无法加载 JSON" FontSize="11" VerticalAlignment="Center"
+                            <TextBlock Text="无法加载 JSON" FontSize="{StaticResource FontSizeCaption}" VerticalAlignment="Center"
                                        Foreground="{DynamicResource ErrorBrush}" />
                             <Button Content="重试" Margin="8,0,0,0" Padding="8,2"
                                     Command="{Binding DataContext.RetryJsonPreviewCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -236,11 +236,11 @@
                       </Border>
                     </Grid>
                   </Border>
-                  <TextBlock Grid.Row="1" Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                  <TextBlock Grid.Row="1" Text="{Binding Title}" FontSize="{StaticResource FontSizeSmall}" FontWeight="SemiBold"
                              Margin="8,4" MaxHeight="60" TextWrapping="Wrap"
                              TextTrimming="CharacterEllipsis"
                              Foreground="{DynamicResource OnSurfaceBrush}" />
-                  <TextBlock Grid.Row="2" Text="{Binding Author}" FontSize="11" Opacity="0.7"
+                  <TextBlock Grid.Row="2" Text="{Binding Author}" FontSize="{StaticResource FontSizeCaption}" Opacity="0.7"
                              Margin="8,0"
                              Foreground="{DynamicResource OnSurfaceBrush}"
                              TextTrimming="CharacterEllipsis" />
@@ -253,7 +253,8 @@
                     <Border Grid.Column="0" CornerRadius="8" Padding="6,2"
                             Background="{Binding Source, Converter={StaticResource WorkflowSourceBadgeBrush}}">
                       <TextBlock Text="{Binding Source, Converter={StaticResource WorkflowSourceBadgeText}}"
-                                 FontSize="10" Foreground="{DynamicResource OnPrimaryBrush}" />
+                                 FontSize="{StaticResource FontSizeCaption}"
+                                 Foreground="{Binding Source, Converter={StaticResource WorkflowSourceBadgeForeground}}" />
                     </Border>
                     <Button Grid.Column="1" Content="下载" Margin="6,0,0,0"
                             HorizontalAlignment="Stretch"
@@ -270,7 +271,7 @@
 
       <!-- Loading overlay (C) -->
       <Grid Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}"
-            Background="#80000000">
+            Background="{DynamicResource ScrimBrush}">
         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
           <ProgressBar IsIndeterminate="True" Width="200" Height="6" />
           <TextBlock Text="加载中…" HorizontalAlignment="Center" Margin="0,12,0,0"
@@ -284,7 +285,7 @@
           <TextBlock Text="—" FontSize="48" Opacity="0.4"
                      Foreground="{DynamicResource OnSurfaceVariantBrush}"
                      HorizontalAlignment="Center" />
-          <TextBlock Text="未找到匹配工作流" FontSize="14"
+          <TextBlock Text="未找到匹配工作流" FontSize="{StaticResource FontSizeBody}"
                      Foreground="{DynamicResource OnSurfaceBrush}"
                      Margin="0,8,0,0" HorizontalAlignment="Center" />
           <Button Content="重新刷新" Command="{Binding RefreshCommand}"

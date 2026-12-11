@@ -119,7 +119,7 @@ public partial class App : Application
         try
         {
             _splashVm = new SplashViewModel(
-                title: "ComfyUI 多环境管理系统",
+                title: "ComfyUI Multiplatform Manager",
                 tagline: "智能管理 ComfyUI 环境、节点、依赖",
                 version: AppVersionInfo.Current);
             _splash = new SplashWindow(_splashVm);
@@ -186,6 +186,7 @@ public partial class App : Application
         // Step 1: settings load
         var settingsRepo = new SettingsRepository(localPaths);
         var (settings, rawJson) = settingsRepo.LoadWithRawJson();
+        LocalizationService.Apply(settings.Language);
 
         // v0.6.7.1 + v0.6.12: 在 logger / launcher 构造前先 Load settings —
         // logger 读 LogDirectory(决定 Logs 父目录),launcher 读 startupTimeoutSeconds / locale / models。
@@ -796,7 +797,7 @@ public partial class App : Application
                 //    ⇒ 与 app 的下载队列走同一个配方(MainViewModel.cs:612 的 downloadAsync)。
                 ModelDownloader = new ModelDownloaderAdapter(
                     new ModelDownloader(
-                        new HttpClient { Timeout = TimeSpan.FromMinutes(30) },
+                        BuildModelDownloadHttpClient(settings),
                         logger,
                         settings.CivitAiApiToken)),
                 // 🔴 app 的同一份下载队列(它的 Dispose 会取消所有在飞下载)。
@@ -1034,17 +1035,21 @@ public partial class App : Application
             if (mcpControl is not null)
             {
                 // ⚠️ 必须在**没有 SynchronizationContext 的线程**上等 ——
-                //    适配器内部的 await 链会捕获当前上下文;UI 线程此刻被 GetResult()
-                //    阻塞着 ⇒ 捕获 UI 上下文 ⇒ 死锁。丢到 Task.Run 里等就没事。
-                Task.Run(async () => await mcpControl.DisposeAsync().ConfigureAwait(false))
-                    .GetAwaiter().GetResult();
+                //    适配器内部的 await 链会捕获当前上下文;UI 线程此刻被阻塞着 ⇒ 死锁。
+                //    加 5s 超时兜底，避免 Kestrel 长连接卡住进程退出。
+                var stopTask = Task.Run(async () => await mcpControl.DisposeAsync().ConfigureAwait(false));
+                if (!stopTask.Wait(TimeSpan.FromSeconds(5)))
+                {
+                    _logger?.Warn(McpServerHost.LogSubsystem, "MCP server 停止超过 5s，强制继续退出");
+                }
             }
         }
         catch (Exception ex)
         {
             _logger?.Warn(McpServerHost.LogSubsystem, $"MCP server 停止失败:{ex.Message}");
         }
-        // kill all env processes we started
+        // kill all env processes we started + 停止下载队列后台循环
+        try { _mainVm?.DownloadsQueueService.Dispose(); } catch { }
         try { _launcher?.Dispose(); } catch { }
     }
 
@@ -1196,6 +1201,13 @@ public partial class App : Application
     /// <c>InternalsVisibleTo("ComfyUI.Manager.Tests")</c>)。
     /// </summary>
     internal const string DefaultUserAgent = "ComfyUI-Manager/0.6.13";
+
+    private static HttpClient BuildModelDownloadHttpClient(Settings settings)
+    {
+        var client = BuildHttpClient(HttpProxyConfig.From(settings));
+        client.Timeout = TimeSpan.FromMinutes(30);
+        return client;
+    }
 
     internal static HttpClient BuildHttpClient(HttpProxyConfig? proxy)
     {

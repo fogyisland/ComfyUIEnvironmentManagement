@@ -184,7 +184,7 @@
                 Margin="12,0,0,0" Padding="12,4"
                 ToolTip="回到上一页(本地缓存,不重新请求)" />
         <TextBlock VerticalAlignment="Center" Margin="8,0,0,0"
-                   Foreground="{DynamicResource OnSurfaceBrush}" FontSize="12">
+                   Foreground="{DynamicResource OnSurfaceBrush}" FontSize="{StaticResource FontSizeSmall}">
           <Run Text="第 " />
           <Run Text="{Binding CurrentPageNumber, Mode=OneWay}" FontWeight="Bold" />
           <Run Text=" / " />
@@ -198,7 +198,7 @@
                 ToolTip="下一页(缓存不足时自动向来源多拉一页)" />
         <!-- 筛选后的条数 — 跟页数同源,勾筛选后跟着变小。-->
         <TextBlock VerticalAlignment="Center" Margin="12,0,0,0"
-                   Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="11">
+                   Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}">
           <Run Text="共 " />
           <Run Text="{Binding TotalFilteredCount, Mode=OneWay}" />
           <Run Text=" 条" />
@@ -388,28 +388,31 @@
                         <StackPanel Grid.Column="0" Orientation="Horizontal">
                           <Border CornerRadius="4" Padding="6,2" Margin="0,0,4,0"
                                   Background="{Binding Kind, Converter={StaticResource ModelKindBadgeBrush}}">
-                            <TextBlock Text="{Binding Kind, Mode=OneWay}" Foreground="White" FontSize="11" />
+                            <TextBlock Text="{Binding Kind, Mode=OneWay}"
+                                       Foreground="{Binding Kind, Converter={StaticResource ModelKindBadgeForeground}}"
+                                       FontSize="{StaticResource FontSizeCaption}" />
                           </Border>
                           <Border CornerRadius="4" Padding="6,2"
                                   Background="{Binding NsfwKind, Converter={StaticResource ModelNsfwBadgeBrush}}">
                             <TextBlock Text="{Binding NsfwKind, Converter={StaticResource ModelNsfwBadgeText}, Mode=OneWay}"
-                                       Foreground="White" FontSize="11" />
+                                       Foreground="{Binding NsfwKind, Converter={StaticResource ModelNsfwBadgeForeground}}"
+                                       FontSize="{StaticResource FontSizeCaption}" />
                           </Border>
                         </StackPanel>
                         <TextBlock Grid.Column="1" VerticalAlignment="Center"
-                                   FontSize="11" Foreground="{DynamicResource OnSurfaceVariantBrush}">
+                                   FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource OnSurfaceVariantBrush}">
                           <Run Text="{Binding Versions.Count, Mode=OneWay}" />
                           <Run Text=" 个版本" />
                         </TextBlock>
                       </Grid>
                       <!-- 标题 — FontSize 15 bold,MaxHeight=36(2 行),CharacterEllipsis 截断 -->
-                      <TextBlock Text="{Binding Title, Mode=OneWay}" FontWeight="Bold" FontSize="15"
+                      <TextBlock Text="{Binding Title, Mode=OneWay}" FontWeight="Bold" FontSize="{StaticResource FontSizeSubtitle}"
                                  TextWrapping="Wrap" MaxHeight="36"
                                  TextTrimming="CharacterEllipsis"
                                  Margin="0,6,0,0"
                                  Foreground="{DynamicResource OnSurfaceBrush}" />
                       <!-- 作者 + baseModel — 1 行,小灰字 -->
-                      <TextBlock FontSize="11" Margin="0,2,0,0"
+                      <TextBlock FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0"
                                  Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                  TextTrimming="CharacterEllipsis">
                         <Run Text="{Binding Author, Mode=OneWay, TargetNullValue=未知}" />
@@ -431,13 +434,13 @@
                                 <ColumnDefinition Width="Auto" />
                               </Grid.ColumnDefinitions>
                               <StackPanel Grid.Column="0" Orientation="Horizontal">
-                                <CheckBox Content="{Binding Name, Mode=OneWay}" FontSize="12"
+                                <CheckBox Content="{Binding Name, Mode=OneWay}" FontSize="{StaticResource FontSizeSmall}"
                                           Foreground="{DynamicResource OnSurfaceBrush}"
                                           VerticalAlignment="Center"
                                           Command="{Binding DataContext.ToggleVersionSelectionCommand,
                                                     RelativeSource={RelativeSource AncestorType=UserControl}}"
                                           CommandParameter="{Binding}" />
-                                <TextBlock FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"
+                                <TextBlock FontSize="{StaticResource FontSizeCaption}" Margin="4,0,0,0" VerticalAlignment="Center"
                                            Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                            TextTrimming="CharacterEllipsis">
                                   <Run Text="{Binding PrimaryFileName, Mode=OneWay}" />
@@ -450,7 +453,7 @@
                                    偷偷换成了 CopyModelJsonCommand(整张 ModelEntry JSON)。
                                    CommandParameter 绑 {Binding} 拿行级 ModelVersionEntry;
                                    CopyDownloadUrlCommand 取 PrimaryDownloadUrl(或 Files[0].DownloadUrl fallback)。-->
-                              <Button Grid.Column="1" Content="📋"
+                              <Button Grid.Column="1" Content="📋" AutomationProperties.Name="复制下载链接"
                                       Style="{StaticResource MaterialButton}"
                                       Padding="4,0" Margin="2,0,0,0"
                                       VerticalAlignment="Center"
@@ -482,7 +485,7 @@
         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
           <ProgressBar IsIndeterminate="True" Width="180" Height="4" />
           <TextBlock Text="加载中…" HorizontalAlignment="Center" Margin="0,14,0,0"
-                     FontSize="13"
+                     FontSize="{StaticResource FontSizeSmall}"
                      Foreground="{DynamicResource OnSurfaceVariantBrush}" />
         </StackPanel>
       </Grid>
@@ -490,11 +493,17 @@
       <!-- Empty state overlay -->
       <Grid Visibility="{Binding IsEmptyAndNotBusy, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}">
         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-          <TextBlock Text="没有匹配的模型" FontSize="15" FontWeight="SemiBold"
+          <TextBlock Text="没有匹配的模型" FontSize="{StaticResource FontSizeSubtitle}" FontWeight="SemiBold"
                      Foreground="{DynamicResource OnSurfaceBrush}"
                      HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding LastError}"
+                     FontSize="{StaticResource FontSizeSmall}" Margin="0,6,0,0"
+                     Foreground="{DynamicResource ErrorBrush}"
+                     TextWrapping="Wrap" MaxWidth="460"
+                     HorizontalAlignment="Center"
+                     Visibility="{Binding HasLastError, Converter={StaticResource BoolToVisibility}, FallbackValue=Collapsed}" />
           <TextBlock Text="换个关键词、基础模型或数据源试试"
-                     FontSize="12" Margin="0,6,0,0"
+                     FontSize="{StaticResource FontSizeSmall}" Margin="0,6,0,0"
                      Foreground="{DynamicResource OnSurfaceVariantBrush}"
                      HorizontalAlignment="Center" />
           <Button Content="重新加载" Command="{Binding RefreshCommand}"

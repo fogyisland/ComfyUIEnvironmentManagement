@@ -28,15 +28,18 @@ public class WorkflowMarketplaceService
 
     /// <summary>v0.6.22 T3: exposed for card-hover JSON fetch. Null when service constructed without HTTP.</summary>
     public HttpClient? HttpClient => _http;
+    public string? LastError { get; private set; }
 
     /// <summary>并行调每个 IsEnabled 的 source。返回 deduped 列表;
     /// 任一 source 失败仅 log,不影响其他 source 的结果。</summary>
     public virtual async Task<IReadOnlyList<WorkflowEntry>> LoadAllAsync(
         string query, int maxResultsPerSource, CancellationToken ct = default)
     {
+        LastError = null;
         var enabled = _sources.Where(s => s.IsEnabled).ToList();
         if (enabled.Count == 0)
         {
+            LastError = "未启用任何工作流数据源";
             _logger?.Warn("workflow-marketplace", "no enabled sources");
             return Array.Empty<WorkflowEntry>();
         }
@@ -44,15 +47,22 @@ public class WorkflowMarketplaceService
         _logger?.Info("workflow-marketplace",
             $"LoadAllAsync sources={enabled.Count} query='{query}' maxPerSource={maxResultsPerSource}");
 
+        var sourceErrors = new List<string>();
         // parallel fetch — 每个 source 一个 task,exception 单独 catch
         var tasks = enabled.Select(async s =>
         {
             try
             {
-                return await s.SearchAsync(query, maxResultsPerSource, ct).ConfigureAwait(false);
+                var list = await s.SearchAsync(query, maxResultsPerSource, ct).ConfigureAwait(false);
+                if (s is CivitAiSource civit && !string.IsNullOrEmpty(civit.LastFetchError))
+                {
+                    lock (sourceErrors) sourceErrors.Add(civit.LastFetchError);
+                }
+                return list;
             }
             catch (Exception ex)
             {
+                lock (sourceErrors) sourceErrors.Add($"{s.DisplayName}: {ex.Message}");
                 _logger?.Error("workflow-marketplace",
                     $"source {s.SourceKind} threw: {ex.Message}", ex);
                 return Array.Empty<WorkflowEntry>();
@@ -74,6 +84,11 @@ public class WorkflowMarketplaceService
                     merged.Add(entry);
                 }
             }
+        }
+
+        if (merged.Count == 0 && sourceErrors.Count > 0)
+        {
+            LastError = string.Join("；", sourceErrors);
         }
 
         _logger?.Info("workflow-marketplace", $"aggregated {merged.Count} unique entries");

@@ -35,7 +35,7 @@ public class ConsolePanelTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        thread.Join();
+        StaJoin.Bounded(thread);
 
         if (caught is not null)
         {

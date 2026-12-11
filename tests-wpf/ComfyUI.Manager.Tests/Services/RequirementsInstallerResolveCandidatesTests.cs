@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using ComfyUI.Manager.Models;
@@ -75,22 +75,12 @@ public sealed class RequirementsInstallerResolveCandidatesTests : IDisposable
     }
 
     [Fact]
-    public void HunyuanVideo_RequirementsFile_Txt_AddsFourthCandidate()
-    {
-        // v1.0.0.x (2026-09-01): HunyuanVideo factory RequirementsFile = "requirements.txt"
-        // → ResolveRequirementsCandidates 返 3 个 candidates(2 fallback paths +
-        // 1 RequirementsFile 路径;ComfyuiSource 留空)
-        var env = SeedEnv("HunyuanVideo", "requirements.txt");
-
-        var candidates = InvokeResolveCandidates(env);
-
-        Assert.Equal(3, candidates.Count);
-        Assert.Contains(Path.Combine(env.RootPath, "requirements.txt"), candidates);
-    }
-
-    [Fact]
     public void CogVideoX_RequirementsFile_Txt_AddsFourthCandidate()
     {
+        // v1.0.0.x (2026-09-01): CogVideoX factory RequirementsFile = "requirements.txt"
+        // → ResolveRequirementsCandidates 返 3 个 candidates(2 fallback paths +
+        // 1 RequirementsFile 路径;ComfyuiSource 留空)
+        // v1.0.0.x (2026-12-11): 原 HunyuanVideo 测试已合并到本方法(该模板下线)。
         var env = SeedEnv("CogVideoX", "requirements.txt");
 
         var candidates = InvokeResolveCandidates(env);

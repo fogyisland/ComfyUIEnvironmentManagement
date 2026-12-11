@@ -20,6 +20,9 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# src/ 布局:让 `python -m pytest` 不用先 `poetry install` / 手动设 PYTHONPATH 就能找到 comfy_mgr。
+# (2026-12-03 实测:不设时 conftest.py 直接 ModuleNotFoundError: No module named 'comfy_mgr'。)
+pythonpath = ["src"]
 markers = [
     "integration: marks tests as integration (deselect with '-m \"not integration\"')",
 ]

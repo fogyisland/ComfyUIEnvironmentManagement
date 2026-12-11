@@ -1,4 +1,4 @@
-<Window x:Class="ComfyUI.Manager.Views.BaseEnvProgressDialog"
+﻿<Window x:Class="ComfyUI.Manager.Views.BaseEnvProgressDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:ComfyUI.Manager.ViewModels"
@@ -7,16 +7,20 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
         Title="基础环境部署" Height="520" Width="640"
-        Background="{StaticResource BackgroundBrush}"
+        Background="{DynamicResource BackgroundBrush}"
         WindowStartupLocation="CenterOwner"
         Icon="pack://siteoforigin:,,,/assets/comfyuiLogo.png">
     <DockPanel Margin="16">
-        <!-- 顶部状态条:G6 红色 / 绿色 / 黄色 状态条 -->
+        <!-- 顶部状态条:G6 红色 / 绿色 / 黄色 状态条。
+             🔴 2026-12-03:注释里写了这三种状态,但实现一直是写死的 #2A2A2A 深灰条 + Gray 边框 ——
+             浅色主题下深灰底配近黑字(隐式 style 绑 OnSurfaceBrush),对比度 ≈1.1:1,整条看不见;
+             状态色也从未接上 OverallStatus。现在背景/前景都走 BaseEnvStatus* 转换器。 -->
         <Border DockPanel.Dock="Top" Padding="8" Margin="0,0,0,12"
-                Background="#2A2A2A"
-                BorderBrush="Gray" BorderThickness="1">
+                Background="{Binding OverallStatus, Converter={StaticResource BaseEnvStatusBrush}}"
+                BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1">
             <TextBlock Text="{Binding StatusText}"
-                       FontSize="14" FontWeight="Bold" />
+                       Foreground="{Binding OverallStatus, Converter={StaticResource BaseEnvStatusForeground}}"
+                       FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" />
         </Border>
 
         <!-- 底部按钮 -->

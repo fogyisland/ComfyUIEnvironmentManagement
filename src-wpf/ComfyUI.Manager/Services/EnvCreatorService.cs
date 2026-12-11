@@ -72,6 +72,20 @@ public sealed class EnvCreatorService
     /// </summary>
     private readonly Func<string, CancellationToken, Task>? _pipInstallWheelAsync;
 
+    /// <summary>
+    /// v1.0.0.x (2026-12-11):env-create step 6.9 —— 执行 <see cref="TemplateConfig.SetupCommands"/>。
+    /// 签名 = (命令行, 工作目录, 注入的环境变量, CancellationToken) → Task;非 0 exit code → 抛异常。
+    /// 默认 = <see cref="RunShellCommandAsync"/>(Windows <c>cmd /c</c> / Unix <c>sh -c</c>);
+    /// 测试可注入 fake 记录命令 + 模拟失败,避免真实跑 npm。
+    ///
+    /// 为什么要传环境变量:模板的 <see cref="TemplateConfig.EntryEnvVars"/> 在**启动**时
+    /// 注入(ProcessLauncher),但准备命令是**创建期**跑的 —— 不注入的话
+    /// <c>npm run download-models</c> 这类命令拿不到 <c>MODELS_DIR</c>,会把权重
+    /// 下载到默认的 <c>./models</c>(而那个目录很可能是 env-create 建的共享模型库
+    /// junction),污染用户的 SD 模型库。
+    /// </summary>
+    private readonly Func<string, string, IReadOnlyDictionary<string, string>, CancellationToken, Task>? _setupCommandRunner;
+
     public EnvCreatorService(
         SqliteConnectionFactory dbFactory,
         VenvCreator venvCreator,
@@ -79,7 +93,8 @@ public sealed class EnvCreatorService
         Models.Settings settings,
         string projectRoot,
         Func<string, CancellationToken, Task>? pipUpgradeAsync = null,
-        Func<string, CancellationToken, Task>? pipInstallWheelAsync = null)
+        Func<string, CancellationToken, Task>? pipInstallWheelAsync = null,
+        Func<string, string, IReadOnlyDictionary<string, string>, CancellationToken, Task>? setupCommandRunner = null)
     {
         _dbFactory = dbFactory;
         _venvCreator = venvCreator;
@@ -88,6 +103,7 @@ public sealed class EnvCreatorService
         _projectRoot = projectRoot;
         _pipUpgradeAsync = pipUpgradeAsync;
         _pipInstallWheelAsync = pipInstallWheelAsync;
+        _setupCommandRunner = setupCommandRunner;
     }
 
     public sealed class CreateEnvException : Exception
@@ -224,12 +240,12 @@ public sealed class EnvCreatorService
                 // 取消被误报成失败是比「不给错误码」更糟的错误:AI 读到
                 // MODELS_LINK_FAILED 会去重试 junction,而那永远不会被取消解决。
                 // 回滚 env 根目录后原样上抛,让 caller 走取消语义。
-                try { Directory.Delete(rootPath, recursive: true); } catch { }
+                TryRollbackDelete(rootPath);
                 throw;
             }
             catch (Exception ex)
             {
-                try { Directory.Delete(rootPath, recursive: true); } catch { }
+                TryRollbackDelete(rootPath);
                 throw new CreateEnvException("MODELS_LINK_FAILED",
                     $"Models junction 创建失败: {ex.Message}");
             }
@@ -249,7 +265,7 @@ public sealed class EnvCreatorService
         catch (VenvCreator.VenvCreationException ex)
         {
             // 回滚:删 env 根目录
-            try { Directory.Delete(rootPath, recursive: true); } catch { }
+            TryRollbackDelete(rootPath);
             throw new CreateEnvException("VENV_CREATE_FAILED", ex.Message);
         }
 
@@ -271,7 +287,7 @@ public sealed class EnvCreatorService
         catch (OperationCanceledException)
         {
             // 用户取消 → 上抛,caller 自己处理(env-create 整体取消)
-            try { Directory.Delete(rootPath, recursive: true); } catch { }
+            TryRollbackDelete(rootPath);
             throw;
         }
         catch (Exception ex)
@@ -299,15 +315,76 @@ public sealed class EnvCreatorService
         catch (OperationCanceledException)
         {
             // 用户取消 → 上抛,caller 自己处理(env-create 整体取消 + 回滚)
-            try { Directory.Delete(rootPath, recursive: true); } catch { }
+            TryRollbackDelete(rootPath);
             throw;
         }
         catch (Exception ex)
         {
             // required:env-create 整体失败 — 回滚 env 根目录,跟 step 6 venv 创建失败同语义。
-            try { Directory.Delete(rootPath, recursive: true); } catch { }
+            TryRollbackDelete(rootPath);
             throw new CreateEnvException("VENV_WHEEL_SEED_FAILED",
                 $"venv 内 wheel 包安装失败(后续 setup.py 包 install 必跑不通): {ex.Message}");
+        }
+
+        // 6.9 v1.0.0.x (2026-12-11):模板准备命令(SetupCommands)。
+        // 给「源码 clone 下来还不能直接跑」的模板用 —— 典型是 Node/Vite 工程:
+        // 入口 server/index.mjs 托管 dist/ 静态产物,dist/ 是 build 输出(repo 里
+        // gitignore 掉了),缺失时服务直接 exit(1)。这类模板必须在启用前跑
+        // `npm ci` + `npm run build`。
+        //
+        // 为什么放 env-create 而不是「装依赖」按钮:
+        //   - dist/ 缺失 = 模板根本起不来,属于「创建完就该可用」的范畴;
+        //   - 装依赖按钮的 RequirementsFile 是 pip 语义,覆盖不了 npm 构建。
+        //
+        // 失败语义 = required:命令跑挂 → 回滚 env 根目录 + 抛 CreateEnvException
+        // (半成品 env 留着只会让用户点启动后看到一堆 Node 报错)。
+        // 失败信息带上命令原文 + stderr 尾部,让用户能直接定位是哪一步挂了。
+        var setupCommands = templateConfig.SetupCommands ?? new List<string>();
+        if (setupCommands.Count > 0)
+        {
+            // 执行目录 = EntryWorkingDir(相对 env 根;空 = env 根)。
+            // 跟启动时 ProcessLauncher.ResolveModuleWorkingDir 用同一个解析规则,
+            // 保证 npm 在「构建产物被服务端读到的那个目录」里跑。
+            var setupWorkDir = string.IsNullOrWhiteSpace(templateConfig.EntryWorkingDir)
+                ? rootPath
+                : Path.Combine(rootPath, templateConfig.EntryWorkingDir);
+            if (!Directory.Exists(setupWorkDir))
+            {
+                // EntryWorkingDir 指错 = 模板配置问题,早点炸掉比跑到一半再炸清楚
+                TryRollbackDelete(rootPath);
+                throw new CreateEnvException("SETUP_WORKDIR_MISSING",
+                    $"准备命令的工作目录不存在: {setupWorkDir}(由 EntryWorkingDir='{templateConfig.EntryWorkingDir}' 算出)");
+            }
+
+            // 准备命令也要吃到模板的 EntryEnvVars —— 值里的 {port}/{env}/{python}
+            // 用与启动时相同的规则展开,保证创建期与运行期看到同一套变量。
+            var setupEnvVars = ExpandSetupEnvVars(
+                templateConfig.EntryEnvVars, allocatedPort.ToString(), rootPath, venvPython);
+            foreach (var rawCommand in setupCommands)
+            {
+                if (string.IsNullOrWhiteSpace(rawCommand)) continue;
+
+                var command = ExpandSetupPlaceholders(
+                    rawCommand, allocatedPort.ToString(), rootPath, venvPython);
+                progress?.Report(new CreateStepReport("执行模板准备命令", command));
+                try
+                {
+                    var runSetup = _setupCommandRunner ?? RunShellCommandAsync;
+                    await runSetup(command, setupWorkDir, setupEnvVars, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    // 用户取消 → 上抛,caller 走取消语义(同 step 5 models 链接分支)
+                    TryRollbackDelete(rootPath);
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    TryRollbackDelete(rootPath);
+                    throw new CreateEnvException("SETUP_COMMAND_FAILED",
+                        $"模板准备命令失败: {command}\n工作目录: {setupWorkDir}\n{ex.Message}");
+                }
+            }
         }
 
         // 7. 构造 Environment 写库
@@ -370,6 +447,16 @@ public sealed class EnvCreatorService
     /// 确保后续用户编辑 <c>Settings.Templates</c> 不会 mutate 已存在 env 的 snapshot。
     /// 跟 EnvironmentRepository 持久化 snapshot 用相同的 JsonSerializer 选项(default,无 converter)。
     /// </summary>
+    /// <summary>回滚时尽力删除半成品 env 目录;失败不阻断错误上报,但留 Trace 方便排查残留目录。</summary>
+    private static void TryRollbackDelete(string path)
+    {
+        try { Directory.Delete(path, recursive: true); }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning($"EnvCreator 回滚删除失败 '{path}': {ex.Message}");
+        }
+    }
+
     private static TemplateConfig CloneTemplateConfig(TemplateConfig source)
     {
         var json = JsonSerializer.Serialize(source);
@@ -544,4 +631,155 @@ public sealed class EnvCreatorService
     /// 2 静态方法 (`RunUvSyncAsync` + `RunWhisperInstallAsync`) 全部删除 —
     /// LTXVideo + Whisper 纯 CLI 模板已下线。
     /// </summary>
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-11):展开 <see cref="TemplateConfig.SetupCommands"/> 里的占位符。
+    /// 跟 <c>ProcessLauncher.ExpandEnvPlaceholder</c> 同一套语义,但这里不能直接复用 ——
+    /// 那个方法位于 Infrastructure 层且签名要 (port, envRoot, venvPython) 三个字符串,
+    /// 复用会把 Services 依赖拉向 Infrastructure(已有的情况是反向)。实现保持 8 行,
+    /// 重复成本远低于跨层依赖。
+    /// </summary>
+    internal static string ExpandSetupPlaceholders(
+        string command, string port, string envRoot, string venvPython)
+        => command
+            .Replace("{port}", port, StringComparison.Ordinal)
+            .Replace("{env}", envRoot, StringComparison.Ordinal)
+            .Replace("{python}", venvPython, StringComparison.Ordinal);
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-11):展开 <see cref="TemplateConfig.EntryEnvVars"/> 里的占位符,
+    /// 供准备命令注入用。与 <see cref="ExpandSetupPlaceholders"/> 同规则,
+    /// 保证「创建期 setup」与「运行期启动」看到一致的变量值。
+    /// 空 / null → 空字典(调用方无需判空)。
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string> ExpandSetupEnvVars(
+        Dictionary<string, string>? envVars, string port, string envRoot, string venvPython)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (envVars is null) return result;
+        foreach (var kvp in envVars)
+        {
+            if (string.IsNullOrWhiteSpace(kvp.Key)) continue;
+            result[kvp.Key] = ExpandSetupPlaceholders(kvp.Value ?? "", port, envRoot, venvPython);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-11):env-create step 6.9 默认实现 —— 用系统 shell 跑一条准备命令。
+    ///
+    /// 为什么用 shell 而不是直接 <c>Process.Start("npm", args)</c>:
+    /// <list type="bullet">
+    ///   <item>Windows 上 <c>npm</c> 是 <c>npm.cmd</c>,不走 shell 时 Process 找不到可执行文件
+    ///     (报 "系统找不到指定的文件")— 这是 .NET 在 Windows 上的老坑;</item>
+    ///   <item>模板作者需要写 <c>npm ci &amp;&amp; npm run build</c> 这类组合命令,
+    ///     只有 shell 才能解析 <c>&amp;&amp;</c> / 管道 / 重定向。</item>
+    /// </list>
+    ///
+    /// stdout / stderr 全量捕获(并发读,免 pipe buffer 撑爆),失败时把**尾部 20 行**塞进
+    /// 异常消息 —— npm / vite 的报错都在最后几行,全量塞进 UI 反而看不清。
+    ///
+    /// 抛异常的语义(由 step 6.9 catch 处理):
+    /// <see cref="OperationCanceledException"/> → 上抛(取消);其他异常(启动失败 / 非 0 exit)
+    /// → 包成 <see cref="CreateEnvException"/>。
+    /// </summary>
+    internal static async Task RunShellCommandAsync(
+        string command, string workingDirectory,
+        IReadOnlyDictionary<string, string>? environmentVariables, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+            throw new ArgumentException("command 不能为空", nameof(command));
+        if (string.IsNullOrWhiteSpace(workingDirectory))
+            throw new ArgumentException("workingDirectory 不能为空", nameof(workingDirectory));
+        if (!Directory.Exists(workingDirectory))
+            throw new DirectoryNotFoundException($"工作目录不存在: {workingDirectory}");
+
+        var isWindows = OperatingSystem.IsWindows();
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = isWindows ? "cmd.exe" : "/bin/sh",
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        // 模板的 EntryEnvVars 注入(如 MODELS_DIR → {env}/idphoto-models)。
+        // 必须逐条 set,不能用 EnvironmentVariables = xxx(那会清空继承的系统环境,
+        // 连 PATH 都没了 → npm / node 直接找不到)。
+        if (environmentVariables is not null)
+        {
+            foreach (var kvp in environmentVariables)
+            {
+                if (string.IsNullOrWhiteSpace(kvp.Key)) continue;
+                psi.EnvironmentVariables[kvp.Key] = kvp.Value;
+            }
+        }
+        if (isWindows)
+        {
+            // /d = 跳过 AutoRun 注册表项(有些机器 AutoRun 会 cd 到别处,坑过)
+            // /s /c + 外层引号 = 整串交给 cmd 解析,保留 && 语义
+            psi.ArgumentList.Add("/d");
+            psi.ArgumentList.Add("/s");
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add(command);
+        }
+        else
+        {
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(command);
+        }
+
+        using var process = System.Diagnostics.Process.Start(psi)
+            ?? throw new InvalidOperationException($"准备命令进程启动失败: {command}");
+
+        // stdout / stderr 并发读 + 各自留尾部若干行(报错定位用)
+        var tail = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void Record(string? line)
+        {
+            if (line is null) return;
+            tail.Enqueue(line);
+            while (tail.Count > MaxCapturedTailLines) tail.TryDequeue(out _);
+        }
+
+        var stdoutDone = new TaskCompletionSource<bool>();
+        var stderrDone = new TaskCompletionSource<bool>();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+                    Record(line);
+            }
+            catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"[env-create] 读 stdout 失败: {ex.Message}"); }
+            finally { stdoutDone.TrySetResult(true); }
+        });
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (await process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
+                    Record(line);
+            }
+            catch (Exception ex) { System.Diagnostics.Trace.TraceWarning($"[env-create] 读 stderr 失败: {ex.Message}"); }
+            finally { stderrDone.TrySetResult(true); }
+        });
+
+        await process.WaitForExitAsync(ct).ConfigureAwait(false);
+        // 等 reader 线程退出,免 pipe 没消费完就 Dispose 进程句柄
+        await Task.WhenAll(stdoutDone.Task, stderrDone.Task).ConfigureAwait(false);
+
+        if (process.ExitCode != 0)
+        {
+            var detail = string.Join("\n", tail);
+            throw new InvalidOperationException(
+                $"exit={process.ExitCode};最后 {tail.Count} 行输出:\n{detail}");
+        }
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-11):准备命令失败时保留的输出行数上限。
+    /// npm / vite 的报错集中在最后几行,20 行足够定位且不会把 UI 撑爆。
+    /// </summary>
+    internal const int MaxCapturedTailLines = 20;
 }

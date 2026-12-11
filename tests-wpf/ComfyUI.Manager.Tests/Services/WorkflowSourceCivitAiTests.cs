@@ -132,6 +132,36 @@ public class WorkflowSourceCivitAiTests
         Assert.Equal("2", result[0].SourceId);
     }
 
+    [Fact]
+    public async Task SearchAsync_UsesValidWorkflowsTypeAndSortAndPopulatesStats()
+    {
+        var json = """
+{"items":[{"id":77,"name":"Flux Flow","creator":{"username":"c"},"tags":[],"stats":{"downloadCount":420},"modelVersions":[{"id":1,"publishedAt":"2026-10-01T12:00:00Z","files":[{"name":"wf.json","downloadUrl":"https://x/77.json"}],"images":[]}]}]}
+""";
+        var handler = new StubHandler(json, HttpStatusCode.OK);
+        var src = new CivitAiSource(new HttpClient(handler));
+
+        var result = await src.SearchAsync(query: "flux", maxResults: 10);
+
+        Assert.Single(result);
+        Assert.Equal(420, result[0].DownloadCount);
+        Assert.NotNull(result[0].PublishedAt);
+        Assert.Contains("types=Workflows", handler.LastUri);
+        Assert.Contains("sort=Newest", handler.LastUri);
+        Assert.Contains("query=flux", handler.LastUri);
+    }
+
+    [Fact]
+    public async Task SearchAsync_Http400_RecordsLastFetchError()
+    {
+        var src = new CivitAiSource(MockHttp("{\"error\":\"bad\"}", HttpStatusCode.BadRequest));
+
+        var result = await src.SearchAsync(query: "", maxResults: 10);
+
+        Assert.Empty(result);
+        Assert.False(string.IsNullOrWhiteSpace(src.LastFetchError));
+    }
+
     [Fact(Skip = "Integration: hits real CivitAI /api/v1/models?types=WORKFLOW")]
     public async Task LiveFetch_CivitAi_RealEndpoint_ReturnsEntries()
     {
@@ -145,8 +175,12 @@ public class WorkflowSourceCivitAiTests
     {
         private readonly string _body;
         private readonly HttpStatusCode _status;
+        public string? LastUri { get; private set; }
         public StubHandler(string body, HttpStatusCode status) { _body = body; _status = status; }
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
-            => Task.FromResult(new HttpResponseMessage(_status) { Content = new StringContent(_body) });
+        {
+            LastUri = req.RequestUri?.ToString();
+            return Task.FromResult(new HttpResponseMessage(_status) { Content = new StringContent(_body) });
+        }
     }
 }

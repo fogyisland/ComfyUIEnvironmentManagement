@@ -397,9 +397,28 @@ public sealed class EnvLifecycleTools
             LocalSourceDir = template.LocalSourceDir,
             EntryScript = template.EntryScript,
             EntryArgs = template.EntryArgs,
+            // v1.0.0.x (2026-12-11): Node / 模块入口字段必须一起带过来 ——
+            // 否则 Node 模板(如 GifAnimate / MusicVoiceSplit)经 MCP 创建后会丢掉
+            // EntryRuntime,退化成用 venv python 跑 .mjs,启动必挂。
+            EntryModule = template.EntryModule,
+            EntryWorkingDir = template.EntryWorkingDir,
+            EntryRuntime = template.EntryRuntime,
+            // 字典 / 列表要深拷贝,免 MCP 侧生成的环境与 Settings 里的模板共享引用
+            EntryEnvVars = template.EntryEnvVars is null
+                ? new Dictionary<string, string>()
+                : new Dictionary<string, string>(template.EntryEnvVars),
+            SetupCommands = template.SetupCommands is null
+                ? new List<string>()
+                : new List<string>(template.SetupCommands),
+            RequirementsFile = template.RequirementsFile,
             ModelsSubdir = template.ModelsSubdir,
             ExtraJunctionTargets = new List<string>(template.ExtraJunctionTargets ?? new List<string>()),
             UserExtraArgs = template.UserExtraArgs,
+            // Meta 只用于 UI 展示,但带上让 MCP 侧生成的 env 卡片也有「环境要求」信息
+            Meta = template.Meta is null
+                ? new Dictionary<string, string>()
+                : new Dictionary<string, string>(template.Meta),
+            Verified = template.Verified,
         };
     }
 }

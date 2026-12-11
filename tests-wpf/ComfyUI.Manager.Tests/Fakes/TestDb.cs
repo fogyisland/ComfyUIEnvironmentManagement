@@ -23,13 +23,10 @@ public sealed class TestDb : IDisposable
 
     public TestDb()
     {
+        var dir = ResolveDbDirectory();
         var baseName = $"comfy-mgr-test-{Guid.NewGuid():N}";
-        Path = System.IO.Path.Combine(
-            System.IO.Path.GetTempPath(),
-            $"{baseName}.db");
-        ModelPath = System.IO.Path.Combine(
-            System.IO.Path.GetTempPath(),
-            $"{baseName}-model.db");
+        Path = System.IO.Path.Combine(dir, $"{baseName}.db");
+        ModelPath = System.IO.Path.Combine(dir, $"{baseName}-model.db");
 
         // v1.0.0.x T45:state factory 默认走 SchemaKind.State —— 跟老 wire 一致,
         // 现有 env/node/catalog 测试不动 factory 类型。
@@ -40,6 +37,37 @@ public sealed class TestDb : IDisposable
         InitStateSchema();
         // Model factory 的 InitSchema 在 SqliteConnectionFactory.Open() 内自跑,
         // 不用这里手动建表(保持跟生产路径一致 —— 让 factory 自己负责 schema)。
+    }
+
+    /// <summary>
+    /// 解析测试数据库所在目录。
+    ///
+    /// <para>🔴 v1.0.0.x (2026-12-03):新增 <c>COMFY_TEST_DB_DIR</c> 逃生口。
+    /// 原实现固定用 <see cref="System.IO.Path.GetTempPath"/>;在本机「TEMP 指向慢盘
+    /// + 多项目并发 I/O」的情况下,SQLite 单次建库会从 122ms 放大到 ~30s
+    /// (实测 C 盘 122ms / D 盘 30795ms,与 WAL 无关),导致整套测试跑不完。</para>
+    ///
+    /// <para>默认行为不变(仍取系统 TEMP),慢盘用户可设
+    /// <c>COMFY_TEST_DB_DIR=C:\some\ssd\dir</c> 直接规避。
+    /// 环境变量指向不存在/不可写的目录时回退到 TEMP,不让测试因配置问题全红。</para>
+    /// </summary>
+    private static string ResolveDbDirectory()
+    {
+        var overrideDir = System.Environment.GetEnvironmentVariable("COMFY_TEST_DB_DIR");
+        if (!string.IsNullOrWhiteSpace(overrideDir))
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(overrideDir);
+                return overrideDir;
+            }
+            catch
+            {
+                // 配置错误不应让全部用例失败 —— 回退到 TEMP 并继续。
+            }
+        }
+
+        return System.IO.Path.GetTempPath();
     }
 
     private void InitStateSchema()

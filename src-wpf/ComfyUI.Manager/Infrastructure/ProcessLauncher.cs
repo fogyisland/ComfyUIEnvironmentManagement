@@ -382,7 +382,9 @@ public sealed class ProcessLauncher : IDisposable
             var psi = new ProcessStartInfo
             {
                 FileName = pythonExe,
-                WorkingDirectory = Path.GetDirectoryName(entryFile)!,
+                // v1.0.0.x (2026-12-10): 模块 / node 模式用自己的工作目录
+                // (脚本模式下 = 入口脚本所在目录,行为不变)。
+                WorkingDirectory = ResolveWorkingDirectory(env, settings, _projectRoot, entryFile),
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -396,13 +398,28 @@ public sealed class ProcessLauncher : IDisposable
                 StandardOutputEncoding = System.Text.Encoding.UTF8,
                 StandardErrorEncoding = System.Text.Encoding.UTF8,
             };
-            psi.ArgumentList.Add(entryFile);
-            // entryArgs 是一段命令行参数(包含 {port} 已替换的 --port / --listen / UserExtraArgs),
-            // 用 ArgumentList.Add 拆分 — 但里面 --preview-method auto 是两个独立 token,所以原样
-            // 用空格分隔字符串追加到 ArgumentList。ProcessStartInfo.ArgumentList 会按空格拆。
-            foreach (var token in entryArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            // v1.0.0.x (2026-12-10): 模块模式 —— entryFile 是 "-m" 标记,
+            // 真正要跑的是 `python -m <module> <args>`;node 模式 —— entryFile 是
+            // 脚本路径,exe 已经是 node,参数照旧追加在脚本后面。
+            if (string.Equals(entryFile, ModuleEntryMarker, StringComparison.Ordinal))
             {
-                psi.ArgumentList.Add(token);
+                psi.ArgumentList.Clear();
+                psi.ArgumentList.Add(ModuleEntryMarker);
+                foreach (var token in entryArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    psi.ArgumentList.Add(token);
+                }
+            }
+            else
+            {
+                psi.ArgumentList.Add(entryFile);
+                // entryArgs 是一段命令行参数(包含 {port} 已替换的 --port / --listen / UserExtraArgs),
+                // 用 ArgumentList.Add 拆分 — 但里面 --preview-method auto 是两个独立 token,所以原样
+                // 用空格分隔字符串追加到 ArgumentList。ProcessStartInfo.ArgumentList 会按空格拆。
+                foreach (var token in entryArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    psi.ArgumentList.Add(token);
+                }
             }
             psi.EnvironmentVariables["PYTHONPATH"] =
                 $"{_projectRoot};{Path.Combine(_projectRoot, "src")}";
@@ -410,6 +427,14 @@ public sealed class ProcessLauncher : IDisposable
             // 默认 GBK → UTF-8 编码,跟 .NET 端 StandardOutputEncoding=UTF8 配对。
             // 跟 T21 PYTHONUTF8=1 互补。
             foreach (var kvp in PythonEncodingEnvironmentVariables())
+            {
+                psi.EnvironmentVariables[kvp.Key] = kvp.Value;
+            }
+
+            // v1.0.0.x (2026-12-10): 模板自定义环境变量 ——
+            // 让 Node 工具把自己的子进程指向本 env 的 venv
+            // (例:MUSICSPLIT_PYTHON={python} → 网关拉起引擎时用模板 venv 的 python)。
+            foreach (var kvp in ResolveTemplateEnvVars(env, settings, _projectRoot))
             {
                 psi.EnvironmentVariables[kvp.Key] = kvp.Value;
             }
@@ -1161,6 +1186,99 @@ public sealed class ProcessLauncher : IDisposable
     /// env 既无 TemplateConfigSnapshot 也找不到 Settings.Templates[TemplateKind] ——
     /// 即 template 已被用户在 Settings 中删除,且 env row 没快照。
     /// </exception>
+    /// <summary>
+    /// v1.0.0.x (2026-12-10): 模板自定义环境变量(占位符已展开)。
+    /// 快照优先,退回 Settings.Templates[Kind]。
+    /// </summary>
+    public static Dictionary<string, string> ResolveTemplateEnvVars(
+        Environment env, Settings settings, string projectRoot)
+    {
+        var snapshot = env.TemplateConfigSnapshot
+            ?? settings.Templates.GetValueOrDefault(env.TemplateKind);
+        if (snapshot is null || snapshot.EntryEnvVars.Count == 0)
+            return new Dictionary<string, string>();
+
+        var envRoot = ResolveEnvRoot(env, settings, projectRoot);
+        var venvPython = !string.IsNullOrWhiteSpace(env.PythonExecutable) && File.Exists(env.PythonExecutable)
+            ? env.PythonExecutable
+            : Path.Combine(envRoot, "venv", "Scripts", "python.exe");
+        var port = env.Port?.ToString() ?? "8000";
+
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var kvp in snapshot.EntryEnvVars)
+        {
+            if (string.IsNullOrWhiteSpace(kvp.Key)) continue;
+            result[kvp.Key] = ExpandEnvPlaceholder(kvp.Value ?? "", port, envRoot, venvPython);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-10): 启动进程的工作目录 ——
+    /// 模块 / node 模式用模板指定的 <c>EntryWorkingDir</c>(相对 env 根),
+    /// 脚本模式沿用「入口脚本所在目录」(行为不变)。
+    /// </summary>
+    public static string ResolveWorkingDirectory(
+        Environment env, Settings settings, string projectRoot, string entryFile)
+    {
+        if (string.Equals(entryFile, ModuleEntryMarker, StringComparison.Ordinal))
+        {
+            var snapshot = env.TemplateConfigSnapshot
+                ?? settings.Templates.GetValueOrDefault(env.TemplateKind);
+            var envRoot = ResolveEnvRoot(env, settings, projectRoot);
+            return ResolveModuleWorkingDir(envRoot, snapshot?.EntryWorkingDir);
+        }
+
+        var template = env.TemplateConfigSnapshot
+            ?? settings.Templates.GetValueOrDefault(env.TemplateKind);
+        if (template is not null
+            && string.Equals(template.EntryRuntime, "node", StringComparison.OrdinalIgnoreCase))
+        {
+            var envRoot = ResolveEnvRoot(env, settings, projectRoot);
+            return ResolveModuleWorkingDir(envRoot, template.EntryWorkingDir);
+        }
+
+        return Path.GetDirectoryName(entryFile)!;
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-10): env 根目录解析(env.RootPath 优先,空则 projectRoot/envs/name)。
+    /// </summary>
+    public static string ResolveEnvRoot(Environment env, Settings settings, string projectRoot)
+        => !string.IsNullOrWhiteSpace(env.RootPath)
+            ? env.RootPath
+            : Path.Combine(
+                projectRoot,
+                string.IsNullOrEmpty(settings.EnvsDir) ? "envs" : settings.EnvsDir,
+                env.Name);
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-10): Python 模块模式在 <see cref="BuildStartCommand"/> 返回值里
+    /// 用这个标记占位 <c>args.File</c> —— 调用方看到它就知道要拼 <c>-m &lt;module&gt;</c>
+    /// 而不是执行一个脚本文件。
+    /// </summary>
+    public const string ModuleEntryMarker = "-m";
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-10): 解析模块 / node 模式的工作目录。
+    /// 相对路径锚到 env 根;空 = env 根本身。
+    /// </summary>
+    public static string ResolveModuleWorkingDir(string envRoot, string? workdir)
+    {
+        if (string.IsNullOrWhiteSpace(workdir)) return envRoot;
+        return Path.IsPathRooted(workdir) ? workdir : Path.Combine(envRoot, workdir);
+    }
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-10): 模板自定义环境变量里的占位符替换。
+    /// <c>{port}</c> = env 端口;<c>{env}</c> = env 根绝对路径;<c>{python}</c> = venv python 绝对路径。
+    /// </summary>
+    public static string ExpandEnvPlaceholder(string value, string port, string envRoot, string venvPython)
+        => value
+            .Replace("{port}", port, StringComparison.Ordinal)
+            .Replace("{env}", envRoot, StringComparison.Ordinal)
+            .Replace("{python}", venvPython, StringComparison.Ordinal);
+
     public static (string exe, (string File, string ArgsString) args) BuildStartCommand(
         Environment env, Settings settings, string projectRoot)
     {
@@ -1185,12 +1303,48 @@ public sealed class ProcessLauncher : IDisposable
             ? env.PythonExecutable
             : Path.Combine(envRoot, "venv", "Scripts", "python.exe");
         var entryScript = Path.Combine(envRoot, snapshot.EntryScript);
+        var port = env.Port?.ToString() ?? "8000";
+        // v1.0.0.x (2026-12-10): Node 运行时 ——
+        // 工具入口是 Node 应用(如 MusicVoiceSplit 的 Web 网关),用 PATH 上的 node 跑,
+        // 而不是 env 的 venv python。工作目录由 EntryWorkingDir 指定。
+        if (string.Equals(snapshot.EntryRuntime, "node", StringComparison.OrdinalIgnoreCase))
+        {
+            var nodeWorkdir = ResolveModuleWorkingDir(envRoot, snapshot.EntryWorkingDir);
+            if (!Directory.Exists(nodeWorkdir))
+                throw new InvalidOperationException(
+                    $"工作目录不存在: {nodeWorkdir}(node 运行时需要它作为 cwd)");
+            if (!File.Exists(entryScript))
+                throw new InvalidOperationException(
+                    $"入口脚本不存在: {entryScript}");
+            var nodeArgs = snapshot.EntryArgs.Replace("{port}", port);
+            if (!string.IsNullOrWhiteSpace(snapshot.UserExtraArgs))
+                nodeArgs += " " + snapshot.UserExtraArgs;
+            return ("node", (entryScript, nodeArgs));
+        }
+        // v1.0.0.x (2026-12-10): Python 模块模式(`python -m pkg`)——
+        // 入口是包内 __main__.py,用相对 import,直接跑文件会 ImportError。
+        // 这种项目没有"入口脚本文件",改用 -m 启动 + 单独指定工作目录
+        // (sys.path[0] = cwd,包必须在这个目录下)。
+        if (!string.IsNullOrWhiteSpace(snapshot.EntryModule))
+        {
+            var moduleWorkdir = ResolveModuleWorkingDir(envRoot, snapshot.EntryWorkingDir);
+            if (!Directory.Exists(moduleWorkdir))
+                throw new InvalidOperationException(
+                    $"工作目录不存在: {moduleWorkdir}(entry_module={snapshot.EntryModule} 模式需要它作为 cwd," +
+                    "包必须位于该目录下)");
+            var moduleArgs = snapshot.EntryModule;
+            var moduleExtra = snapshot.EntryArgs.Replace("{port}", port);
+            if (!string.IsNullOrWhiteSpace(snapshot.UserExtraArgs))
+                moduleExtra += " " + snapshot.UserExtraArgs;
+            if (!string.IsNullOrWhiteSpace(moduleExtra))
+                moduleArgs += " " + moduleExtra;
+            return (venvPython, (ModuleEntryMarker, moduleArgs));
+        }
         // Spec §9: 入口脚本不存在时 throw 清晰指示,而不是 spawn python 然后看到
         // "ModuleNotFoundError: No module named 'main.py'" 之类的晦涩错。
         if (!File.Exists(entryScript))
             throw new InvalidOperationException(
                 $"入口脚本不存在: {entryScript}");
-        var port = env.Port?.ToString() ?? "8000";
         var entryArgs = snapshot.EntryArgs.Replace("{port}", port);
         // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 纯 CLI 已下线,
         // {models} / {env} 占位符不再使用 — 删两行 Replace。Whisper 模板本身已删

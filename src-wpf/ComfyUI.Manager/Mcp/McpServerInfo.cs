@@ -17,7 +17,7 @@ public sealed class McpServerInfo
     /// 当单个 tool 的 description 不够用时,AI 可以靠这段话理解整体能力边界。
     /// </summary>
     public const string ServerInstructions = """
-        ComfyUI Environment Management 的进程内 MCP server(仅监听 127.0.0.1)。
+        ComfyUI Multiplatform Manager 的进程内 MCP server(仅监听 127.0.0.1)。
         所有 tool 都直接操作本机 ComfyUI 环境:环境/节点/模型/工作流。
         返回值一律是 JSON 字符串;失败时返回结构化错误对象(见 error 字段)。
         """;

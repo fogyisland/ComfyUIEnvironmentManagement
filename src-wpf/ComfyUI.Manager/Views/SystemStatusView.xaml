@@ -11,22 +11,22 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16">
         <StackPanel>
             <DockPanel Margin="0,0,0,16">
-                <TextBlock Text="系统状态" FontSize="{DynamicResource FontSizePageTitle}" FontWeight="SemiBold"
+                <TextBlock Text="{x:Static models:CoreViewsLocalizable.SysStatusTitle}" FontSize="{DynamicResource FontSizePageTitle}" FontWeight="SemiBold"
                            VerticalAlignment="Center" />
-                <Button DockPanel.Dock="Right" Content="刷新"
+                <Button DockPanel.Dock="Right" Content="{x:Static models:CoreViewsLocalizable.SysStatusRefresh}"
                         Command="{Binding RefreshCommand}"
                         HorizontalAlignment="Right"
                         Style="{StaticResource MaterialButton}"
                         MinWidth="80" />
                 <TextBlock Text="{Binding Info.CollectedAt, StringFormat='上次刷新:{0:yyyy-MM-dd HH:mm:ss}'}"
-                           Foreground="Gray" Margin="16,0,0,0" VerticalAlignment="Center" />
+                           Foreground="{DynamicResource OnSurfaceVariantBrush}" Margin="16,0,0,0" VerticalAlignment="Center" />
             </DockPanel>
 
-            <TextBlock Text="{Binding LastError}" Foreground="#FF6B6B"
+            <TextBlock Text="{Binding LastError}" Foreground="{DynamicResource ErrorBrush}"
                        Margin="0,0,0,8"
                        Visibility="{Binding LastError, Converter={StaticResource NullToVisibility}}" />
 
-            <TextBlock Text="加载中..." Foreground="Gray"
+            <TextBlock Text="{x:Static models:CoreViewsLocalizable.SysStatusLoading}" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                        Visibility="{Binding IsLoading, Converter={StaticResource BoolToVisibility}}" />
 
             <!-- 加载完成后显示面板 -->
@@ -35,9 +35,9 @@
                 <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="4"
                         Padding="12" Margin="0,0,0,8">
                     <StackPanel>
-                        <TextBlock Text="操作系统" FontSize="14" FontWeight="Bold" Margin="0,0,0,4" />
+                        <TextBlock Text="{x:Static models:CoreViewsLocalizable.SysStatusOs}" FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" Margin="0,0,0,4" />
                         <TextBlock Text="{Binding Info.OsBuild}" />
-                        <TextBlock Text="{Binding Info.OsVersion}" Foreground="Gray" />
+                        <TextBlock Text="{Binding Info.OsVersion}" Foreground="{DynamicResource OnSurfaceVariantBrush}" />
                     </StackPanel>
                 </Border>
 
@@ -45,9 +45,9 @@
                 <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="4"
                         Padding="12" Margin="0,0,0,8">
                     <StackPanel>
-                        <TextBlock Text="CPU" FontSize="14" FontWeight="Bold" Margin="0,0,0,4" />
+                        <TextBlock Text="CPU" FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" Margin="0,0,0,4" />
                         <TextBlock Text="{Binding Info.CpuName}" TextWrapping="Wrap" />
-                        <TextBlock Foreground="Gray">
+                        <TextBlock Foreground="{DynamicResource OnSurfaceVariantBrush}">
                             <Run Text="核心数:" />
                             <Run Text="{Binding Info.CpuCores, Mode=OneWay}" />
                         </TextBlock>
@@ -58,7 +58,7 @@
                 <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="4"
                         Padding="12" Margin="0,0,0,8">
                     <StackPanel>
-                        <TextBlock Text="内存" FontSize="14" FontWeight="Bold" Margin="0,0,0,4" />
+                        <TextBlock Text="{x:Static models:CoreViewsLocalizable.SysStatusMemory}" FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" Margin="0,0,0,4" />
                         <TextBlock>
                             <Run Text="总:" />
                             <Run Text="{Binding Info.TotalMemoryDisplay, Mode=OneWay}" />
@@ -67,7 +67,7 @@
                             <Run Text="可用:" />
                             <Run Text="{Binding Info.AvailableMemoryDisplay, Mode=OneWay}" />
                         </TextBlock>
-                        <TextBlock Foreground="Gray"
+                        <TextBlock Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                    Text="{Binding Info.MemoryUsagePercent, StringFormat='使用率:{0}'}" />
                     </StackPanel>
                 </Border>
@@ -76,7 +76,7 @@
                 <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="4"
                         Padding="12" Margin="0,0,0,8">
                     <StackPanel>
-                        <TextBlock Text="磁盘" FontSize="14" FontWeight="Bold" Margin="0,0,0,4" />
+                        <TextBlock Text="{x:Static models:CoreViewsLocalizable.SysStatusDisks}" FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" Margin="0,0,0,4" />
                         <ItemsControl ItemsSource="{Binding Info.Disks}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
@@ -93,7 +93,7 @@
                                             <Run Text="  可用:" />
                                             <Run Text="{Binding AvailableDisplay, Mode=OneWay}" />
                                         </TextBlock>
-                                        <TextBlock Grid.Column="2" Foreground="Gray"
+                                        <TextBlock Grid.Column="2" Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                                    Text="{Binding UsagePercent, StringFormat='使用率:{0}'}" />
                                     </Grid>
                                 </DataTemplate>
@@ -106,9 +106,9 @@
                 <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="4"
                         Padding="12" Margin="0,0,0,8">
                     <StackPanel>
-                        <TextBlock Text="GPU" FontSize="14" FontWeight="Bold" Margin="0,0,0,4" />
-                        <TextBlock Text="未检测到 Nvidia GPU(需要 nvidia-smi 在 PATH)"
-                                   Foreground="Gray"
+                        <TextBlock Text="GPU" FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" Margin="0,0,0,4" />
+                        <TextBlock Text="{x:Static models:CoreViewsLocalizable.SysStatusGpuNotFound}"
+                                   Foreground="{DynamicResource OnSurfaceVariantBrush}"
                                    Visibility="{Binding Info.Gpus.Count, Converter={StaticResource ZeroCountToVisibility}}" />
                         <ItemsControl ItemsSource="{Binding Info.Gpus}">
                             <ItemsControl.ItemTemplate>
@@ -137,12 +137,12 @@
                 <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="4"
                         Padding="12" Margin="0,0,0,8">
                     <StackPanel>
-                        <TextBlock Text="CUDA" FontSize="14" FontWeight="Bold" Margin="0,0,0,4" />
+                        <TextBlock Text="CUDA" FontSize="{StaticResource FontSizeBody}" FontWeight="Bold" Margin="0,0,0,4" />
                         <TextBlock>
                             <Run Text="CUDA 版本:" />
                             <Run Text="{Binding Info.CudaVersion, TargetNullValue='未安装', Mode=OneWay}" FontWeight="Bold" />
                         </TextBlock>
-                        <TextBlock Foreground="Gray" FontSize="11"
+                        <TextBlock Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}"
                                    Text="取自 nvidia-smi 驱动最高支持的 CUDA 版本(无需 nvcc 在 PATH)" />
 
                         <!-- v1.0.0.x (2026-11-05) 用户原话:「在 cuda 推荐的 torch 版本下两个版本即可,
@@ -151,17 +151,17 @@
                         <Border Background="{DynamicResource BackgroundBrush}" CornerRadius="4"
                                 Padding="10" Margin="0,10,0,0">
                             <StackPanel>
-                                <TextBlock Text="建议安装的基础环境" FontWeight="Bold" Margin="0,0,0,6" />
+                                <TextBlock Text="{x:Static models:CoreViewsLocalizable.SysStatusCudaRecommend}" FontWeight="Bold" Margin="0,0,0,6" />
 
-                                <TextBlock Foreground="Gray" FontSize="11" TextWrapping="Wrap"
+                                <TextBlock Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap"
                                            Margin="0,0,0,6"
                                            Text="{Binding Recommendation.Reason}" />
 
                                 <StackPanel Orientation="Horizontal"
                                             Visibility="{Binding Recommendation.HasRecommendation, Converter={StaticResource BoolToVisibility}}">
-                                    <Border Background="#1E88E5" CornerRadius="4"
+                                    <Border Background="{DynamicResource InfoBrush}" CornerRadius="4"
                                             Padding="6,2" VerticalAlignment="Center">
-                                        <TextBlock Text="推荐" Foreground="White" FontSize="11" FontWeight="Bold" />
+                                        <TextBlock Text="{x:Static models:CoreViewsLocalizable.SysStatusRecommended}" Foreground="{DynamicResource OnPrimaryBrush}" FontSize="{StaticResource FontSizeCaption}" FontWeight="Bold" />
                                     </Border>
                                     <TextBlock Text="{Binding Recommendation.RecommendedDisplay}"
                                                FontWeight="Bold" Margin="8,0,0,0"
@@ -170,16 +170,18 @@
 
                                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0"
                                             Visibility="{Binding Recommendation.AlternativeDisplay, Converter={StaticResource StringNotEmptyToVisibility}}">
-                                    <Border Background="Gray" CornerRadius="4"
+                                    <Border Background="{DynamicResource SurfaceVariantBrush}"
+                                            BorderBrush="{DynamicResource OutlineBrush}" BorderThickness="1"
+                                            CornerRadius="4"
                                             Padding="6,2" VerticalAlignment="Center">
-                                        <TextBlock Text="备选" Foreground="White" FontSize="11" FontWeight="Bold" />
+                                        <TextBlock Text="{x:Static models:CoreViewsLocalizable.SysStatusAlternative}" Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" FontWeight="Bold" />
                                     </Border>
                                     <TextBlock Text="{Binding Recommendation.AlternativeDisplay}"
                                                Margin="8,0,0,0" VerticalAlignment="Center" />
                                 </StackPanel>
 
                                 <!-- 说明 torch 版本号的来源,免得用户以为是「最新 stable」 -->
-                                <TextBlock Foreground="Gray" FontSize="11" TextWrapping="Wrap"
+                                <TextBlock Foreground="{DynamicResource OnSurfaceVariantBrush}" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap"
                                            Margin="0,8,0,0"
                                            Text="torch 版本取该 CUDA 索引页上实际可装的最高 stable(各索引覆盖不同,例如 cu128 最高只到 2.11.0)。"
                                            Visibility="{Binding Recommendation.HasRecommendation, Converter={StaticResource BoolToVisibility}}" />

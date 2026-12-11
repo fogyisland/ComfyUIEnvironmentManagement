@@ -55,7 +55,12 @@ public class GitRunnerProgressTests : IDisposable
         // 直接克隆到 bare 目录:gitg 会顺手带出 remote-tracking,足够当 clone 源。
         await _runner.RunAsync(_tmpDir, new[] { "clone", "-q", "--bare", workDir, bareDir }, ct: default);
 
-        return "file:///" + bareDir.Replace('\\', '/');
+        // 🔴 v1.0.0.x (2026-12-03):不要写成 "file:///" + path。
+        // 实测 Windows 原生 git(2.55.0.windows.3)会把 `file:///C:/x` 解析成 `/C:/x`
+        // —— 多了前导斜杠 ⇒ `fatal: '/C:/x' does not appear to be a git repository`,
+        // 于是本文件 3 条用例恒红(与磁盘快慢、路径是否含中文都无关)。
+        // 直接给文件系统路径:本地 clone 语义完全等价,Windows / CI 都稳。
+        return bareDir.Replace('\\', '/');
     }
 
     [Fact]

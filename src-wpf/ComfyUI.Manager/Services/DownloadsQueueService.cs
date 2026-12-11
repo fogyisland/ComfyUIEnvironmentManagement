@@ -46,6 +46,7 @@ public sealed class DownloadsQueueService : IDisposable
     internal bool IsDisposed { get; private set; }
 
     private readonly Func<ModelVersionEntry, string, IProgress<string>?, IProgress<ModelDownloadProgress>?, ModelKind?, CancellationToken, Task<ModelDownloadResult>> _downloadAsync;
+    private readonly Func<ModelVersionEntry, string, string?, IProgress<string>?, IProgress<ModelDownloadProgress>?, ModelKind?, CancellationToken, Task<ModelDownloadResult>>? _downloadToTargetAsync;
     // v1.0.0.x (2026-09-23) T57:可选 size probe 委托 — Enqueue 时若 version.SizeBytes=0
     // 用 HEAD 拿 Content-Length。null 时跳过 probe 走原 Enqueue 路径。
     private readonly Func<string, CancellationToken, Task<long?>>? _probeSizeAsync;
@@ -70,12 +71,15 @@ public sealed class DownloadsQueueService : IDisposable
         string modelsDir,
         int maxConcurrent = 2,
         AppLogger? logger = null,
-        Func<string, CancellationToken, Task<long?>>? probeSizeAsync = null)
+        Func<string, CancellationToken, Task<long?>>? probeSizeAsync = null,
+        Func<ModelVersionEntry, string, string?, IProgress<string>?, IProgress<ModelDownloadProgress>?, ModelKind?, CancellationToken, Task<ModelDownloadResult>>? downloadToTargetAsync = null)
     {
         _downloadAsync = downloadAsync ?? throw new ArgumentNullException(nameof(downloadAsync));
+        _downloadToTargetAsync = downloadToTargetAsync;
         _repo = repo ?? throw new ArgumentNullException(nameof(repo));
         _modelsDir = modelsDir ?? throw new ArgumentNullException(nameof(modelsDir));
-        _slots = new SemaphoreSlim(Math.Clamp(maxConcurrent, 1, 4));
+        _currentLimit = Math.Clamp(maxConcurrent, 1, 4);
+        _slots = new SemaphoreSlim(_currentLimit);
         _logger = logger;
         _probeSizeAsync = probeSizeAsync;
         _workerTask = Task.Run(() => RunWorkerLoopAsync(_shutdownCts.Token));
@@ -149,7 +153,7 @@ public sealed class DownloadsQueueService : IDisposable
         await Task.Delay(500, ct).ConfigureAwait(false);
         Interlocked.Exchange(ref _savePending, 0);
 
-        var all = Active.Concat(Completed).Concat(Failed).Concat(Cancelled).ToList();
+        var all = _lookup.Values.Where(x => x.Status != DownloadStatus.Stale).ToList();
         await _repo.SaveAsync(all, ct).ConfigureAwait(false);
     }
 
@@ -311,7 +315,7 @@ public sealed class DownloadsQueueService : IDisposable
             catch (OperationCanceledException) { return; }
 
             DownloadItem? next = null;
-            foreach (var candidate in Active)
+            foreach (var candidate in _lookup.Values.OrderBy(x => x.CreatedAtUtc))
             {
                 if (candidate.Status == DownloadStatus.Queued && !_inFlight.ContainsKey(candidate.Id))
                 {
@@ -373,15 +377,37 @@ public sealed class DownloadsQueueService : IDisposable
                 return;
             }
 
-            var result = await _downloadAsync(
-                item.Version,
-                _modelsDir,
-                null,
-                progress,
-                item.Kind,
-                itemCts.Token).ConfigureAwait(false);
+            var result = _downloadToTargetAsync is not null
+                ? await _downloadToTargetAsync(
+                    item.Version,
+                    _modelsDir,
+                    item.TargetPath,
+                    null,
+                    progress,
+                    item.Kind,
+                    itemCts.Token).ConfigureAwait(false)
+                : await _downloadAsync(
+                    item.Version,
+                    _modelsDir,
+                    null,
+                    progress,
+                    item.Kind,
+                    itemCts.Token).ConfigureAwait(false);
 
             if (itemCts.IsCancellationRequested) return;
+            if (!result.Success)
+            {
+                if (item.Status == DownloadStatus.Cancelled || item.Status == DownloadStatus.Paused) return;
+                item.Status = DownloadStatus.Failed;
+                item.ErrorMessage = string.IsNullOrWhiteSpace(result.FailureReason) ? "下载失败" : result.FailureReason;
+                _logger?.Error("downloads", $"FAIL {item.Title} {item.VersionName}: {item.ErrorMessage}");
+                MoveTo(item, Active, Failed);
+                return;
+            }
+            if (!string.IsNullOrEmpty(result.FilePath) && result.FilePath != item.TargetPath)
+            {
+                item.TargetPath = result.FilePath;
+            }
             // v1.0.0.x (2026-09-22):用真实下载字节数反写 TotalBytes,触发 SizeDisplay INPC。
             // 此前 TotalBytes init-only,直链 fallback entry (SizeBytes=0) 或 API size 缺失的
             // entry,Completed tab 永远显示 0b。

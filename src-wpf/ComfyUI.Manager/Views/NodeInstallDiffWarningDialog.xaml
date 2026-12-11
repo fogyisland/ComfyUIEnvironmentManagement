@@ -1,8 +1,8 @@
-<Window x:Class="ComfyUI.Manager.Views.NodeInstallDiffWarningDialog"
+﻿<Window x:Class="ComfyUI.Manager.Views.NodeInstallDiffWarningDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="依赖变更警告" Height="380" Width="600"
-        Background="{StaticResource BackgroundBrush}"
+        Background="{DynamicResource BackgroundBrush}"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Icon="pack://siteoforigin:,,,/assets/comfyuiLogo.png">
@@ -14,8 +14,8 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-            <TextBlock Text="依赖变更警告" FontSize="16" FontWeight="Bold"
-                       Foreground="#FFC62828" Margin="0,0,0,8" />
+            <TextBlock Text="依赖变更警告" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="Bold"
+                       Foreground="{DynamicResource ErrorBrush}" Margin="0,0,0,8" />
             <TextBlock TextWrapping="Wrap">
                 <Run Text="即将安装节点 " />
                 <Run Text="{Binding NodePackage}" FontWeight="Bold" />

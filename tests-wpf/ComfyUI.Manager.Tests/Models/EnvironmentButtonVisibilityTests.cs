@@ -1,4 +1,4 @@
-using ComfyUI.Manager.Models;
+﻿using ComfyUI.Manager.Models;
 using Xunit;
 
 namespace ComfyUI.Manager.Tests.Models;
@@ -20,7 +20,6 @@ public sealed class EnvironmentButtonVisibilityTests
 {
     [Theory]
     [InlineData("OpenVoice")]
-    [InlineData("HunyuanVideo")]
     [InlineData("CogVideoX")]
     [InlineData("HivisionIDPhotos")]
     public void GenericActionsVisible_TrueForFourNonComfyUiForgeBuiltInKinds(string kind)
@@ -86,7 +85,6 @@ public sealed class EnvironmentButtonVisibilityTests
     // --- v1.0.0.x (2026-09-01): BaseEnv / Requirements 按钮显示条件 ---
 
     [Theory]
-    [InlineData("HunyuanVideo")]
     [InlineData("CogVideoX")]
     public void BaseEnvButtonVisible_TrueForHunyuanVideoAndCogVideoX(string kind)
     {
@@ -117,7 +115,6 @@ public sealed class EnvironmentButtonVisibilityTests
     }
 
     [Theory]
-    [InlineData("HunyuanVideo")] // requirements.txt
     [InlineData("CogVideoX")]    // requirements.txt
     public void RequirementsFileButtonVisible_TrueWhenBothBaseEnvAndRequirementsFileSet(string kind)
     {

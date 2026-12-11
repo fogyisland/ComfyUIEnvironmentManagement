@@ -71,7 +71,7 @@
                     <ItemsControl ItemsSource="{Binding LogLines}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding}" FontFamily="Consolas" FontSize="11"
+                                <TextBlock Text="{Binding}" FontFamily="Consolas" FontSize="{StaticResource FontSizeCaption}"
                                            TextWrapping="NoWrap" />
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
@@ -88,7 +88,7 @@
                 HorizontalAlignment="Center" VerticalAlignment="Center"
                 Visibility="{Binding Items.Count, Converter={StaticResource ZeroCountToVisibility}}">
             <StackPanel HorizontalAlignment="Center">
-                <TextBlock Text="本地节点目录为空" FontSize="16" HorizontalAlignment="Center" Margin="0,0,0,8" />
+                <TextBlock Text="本地节点目录为空" FontSize="{StaticResource FontSizeCardTitle}" HorizontalAlignment="Center" Margin="0,0,0,8" />
                 <TextBlock HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="400"
                            TextAlignment="Center" Foreground="{DynamicResource OnSurfaceVariantBrush}">
                     <Run Text="从节点目录下载节点后会出现在这里;或" />
@@ -125,18 +125,18 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="{Binding DisplayName}"
-                                           FontSize="14" FontWeight="SemiBold" />
+                                           FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
                                 <TextBlock Grid.Column="1" Text="{Binding BadgeText}"
                                            Foreground="{DynamicResource PrimaryBrush}"
-                                           FontSize="12" VerticalAlignment="Center" />
+                                           FontSize="{StaticResource FontSizeSmall}" VerticalAlignment="Center" />
                             </Grid>
                             <TextBlock Grid.Row="1" Margin="0,4,0,0"
-                                       FontSize="11" Opacity="0.7">
+                                       FontSize="{StaticResource FontSizeCaption}" Opacity="0.7">
                                 <Run Text="HEAD: " />
                                 <Run Text="{Binding HeadShaDisplay, Mode=OneWay}" />
                             </TextBlock>
                             <TextBlock Grid.Row="2" Margin="0,2,0,0"
-                                       FontSize="11" Opacity="0.7"
+                                       FontSize="{StaticResource FontSizeCaption}" Opacity="0.7"
                                        TextTrimming="CharacterEllipsis"
                                        ToolTip="{Binding Info.RepositoryUrl}"
                                        Visibility="{Binding RepositoryUrlDisplay, Converter={StaticResource StringNotEmptyToVisibility}}">

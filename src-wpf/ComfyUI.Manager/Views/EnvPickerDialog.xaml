@@ -1,4 +1,4 @@
-<Window x:Class="ComfyUI.Manager.Views.EnvPickerDialog"
+﻿<Window x:Class="ComfyUI.Manager.Views.EnvPickerDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="选择环境" Height="360" Width="420"
@@ -12,7 +12,7 @@
         </Grid.RowDefinitions>
         <TextBlock Grid.Row="0" Margin="0,0,0,8"
                    Text="{Binding TitleText}"
-                   FontSize="14" FontWeight="SemiBold" />
+                   FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" />
         <ListBox Grid.Row="1" x:Name="EnvList"
                  ItemsSource="{Binding Environments}"
                  SelectedItem="{Binding Selected, Mode=TwoWay}"

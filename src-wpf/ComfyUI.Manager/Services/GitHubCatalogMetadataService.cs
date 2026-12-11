@@ -167,13 +167,17 @@ public class GitHubCatalogMetadataService
         var releasesTask = TryGetLatestReleaseAsync(owner, repo, ct);
         await Task.WhenAll(readmeTask, commitsTask, releasesTask).ConfigureAwait(false);
 
-        if (readmeTask.Result is not null) entry.ReadmeMarkdown = readmeTask.Result;
-        if (commitsTask.Result is not null) entry.LastCommit = commitsTask.Result;
-        if (releasesTask.Result is not null)
+        var readme = await readmeTask.ConfigureAwait(false);
+        var latestCommit = await commitsTask.ConfigureAwait(false);
+        var release = await releasesTask.ConfigureAwait(false);
+
+        if (readme is not null) entry.ReadmeMarkdown = readme;
+        if (latestCommit is not null) entry.LastCommit = latestCommit;
+        if (release is not null)
         {
-            entry.LatestChangelog = releasesTask.Result.Value.body;
-            entry.Downloads = releasesTask.Result.Value.downloads;
-            entry.ReleaseTag = releasesTask.Result.Value.tag;  // v0.6.14
+            entry.LatestChangelog = release.Value.body;
+            entry.Downloads = release.Value.downloads;
+            entry.ReleaseTag = release.Value.tag;  // v0.6.14
         }
 
         var fetchedAt = DateTime.UtcNow;

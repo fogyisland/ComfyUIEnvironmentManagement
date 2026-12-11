@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -72,13 +72,13 @@ public class CreateEnvDialogTemplateOptionsTests
             ["ComfyUI"]          = new TemplateConfig { Name = "ComfyUI", Verified = true },
             ["Forge"]            = new TemplateConfig { Name = "Forge", Verified = true },
             ["OpenVoice"]        = new TemplateConfig { Name = "OpenVoice", Verified = false },
-            ["HunyuanVideo"]     = new TemplateConfig { Name = "HunyuanVideo", Verified = false },
             ["CogVideoX"]        = new TemplateConfig { Name = "CogVideoX", Verified = false },
             ["HivisionIDPhotos"] = new TemplateConfig { Name = "HivisionIDPhotos", Verified = false },
             ["MyCustom"]         = new TemplateConfig { Name = "MyCustom", Verified = false },
         });
 
-        // 期望:ComfyUI + Forge + MyCustom = 3 项(2 Verified built-in + 用户自定义)
+        // 期望:ComfyUI + Forge + MyCustom = 3 项(2 Verified built-in + 用户自定义)。
+        // v1.0.0.x (2026-12-11): HunyuanVideo 已下线,从测试夹具移除(不再是 built-in)。
         Assert.Equal(3, vm.TemplateOptions.Count);
         var vmKinds = new HashSet<string>(System.StringComparer.Ordinal);
         foreach (var t in vm.TemplateOptions) vmKinds.Add(t.Kind);
@@ -86,7 +86,6 @@ public class CreateEnvDialogTemplateOptionsTests
         Assert.Contains("Forge", vmKinds);
         Assert.Contains("MyCustom", vmKinds);
         Assert.DoesNotContain("OpenVoice", vmKinds);
-        Assert.DoesNotContain("HunyuanVideo", vmKinds);
         Assert.DoesNotContain("CogVideoX", vmKinds);
         Assert.DoesNotContain("HivisionIDPhotos", vmKinds);
     }

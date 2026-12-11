@@ -180,7 +180,7 @@ public class ThemeToggleButtonTests
         });
         t.SetApartmentState(System.Threading.ApartmentState.STA);
         t.Start();
-        t.Join();
+        StaJoin.Bounded(t);
 
         if (caught is not null) throw caught;
     }

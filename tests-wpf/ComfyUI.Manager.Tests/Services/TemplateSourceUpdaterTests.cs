@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -70,7 +70,7 @@ public class TemplateSourceUpdaterTests : IDisposable
     [Fact]
     public void UpdateAsync_EmptyTargetDir_Validates()
     {
-        var updater = new TemplateSourceUpdater("git", null, null);
+        var updater = new TemplateSourceUpdater("/no/such/git", null, null);
         var result = updater.UpdateAsync(
             targetDir: "",
             repoUrl: "https://github.com/comfyanonymous/ComfyUI.git",
@@ -83,7 +83,7 @@ public class TemplateSourceUpdaterTests : IDisposable
     [Fact]
     public void UpdateAsync_EmptyRepoUrl_Validates()
     {
-        var updater = new TemplateSourceUpdater("git", null, null);
+        var updater = new TemplateSourceUpdater("/no/such/git", null, null);
         var result = updater.UpdateAsync(
             targetDir: Path.Combine(_workRoot, "x"),
             repoUrl: "",
@@ -98,7 +98,7 @@ public class TemplateSourceUpdaterTests : IDisposable
     {
         // Smoke test: doesn't actually clone (no network in test), but verifies the
         // method doesn't throw and returns a result object.
-        var updater = new TemplateSourceUpdater("git", null, null);
+        var updater = new TemplateSourceUpdater("/no/such/git", null, null);
         var result = updater.UpdateAsync(
             targetDir: Path.Combine(_workRoot, "template"),
             repoUrl: "https://github.com/comfyanonymous/ComfyUI.git",
@@ -111,7 +111,7 @@ public class TemplateSourceUpdaterTests : IDisposable
     [Fact]
     public void CloneAsync_EmptyRepoUrl_Validates()
     {
-        var updater = new TemplateSourceUpdater("git", null, null);
+        var updater = new TemplateSourceUpdater("/no/such/git", null, null);
         var result = updater.CloneAsync(
             repoUrl: "",
             targetDir: Path.Combine(_workRoot, "fresh-clone"),
@@ -130,7 +130,7 @@ public class TemplateSourceUpdaterTests : IDisposable
         Directory.CreateDirectory(existing);
         File.WriteAllText(Path.Combine(existing, "marker.txt"), "x");
 
-        var updater = new TemplateSourceUpdater("git", null, null);
+        var updater = new TemplateSourceUpdater("/no/such/git", null, null);
         var result = updater.CloneAsync(
             repoUrl: "https://github.com/comfyanonymous/ComfyUI.git",
             targetDir: existing,
@@ -145,17 +145,27 @@ public class TemplateSourceUpdaterTests : IDisposable
     [Fact]
     public void CloneAsync_ValidInputs_ReturnsResult()
     {
-        // Smoke: doesn't actually clone (no network), but verifies no throw
-        // and result object is well-formed.
-        var updater = new TemplateSourceUpdater("git", null, null);
+        // 🔴 v1.0.0.x (2026-12-03):原实现用真 "git" + 真 GitHub URL,注释写的是
+        // "Smoke: doesn't actually clone (no network)",但实际会真的发起
+        // `git clone --depth=1 https://github.com/comfyanonymous/ComfyUI.git`。
+        // 无网/网络被拦时 git 无限等待,把整个 testhost 拖死(实测卡死 6+ 分钟,
+        // CPU 0%,必须人工 kill)—— 全量套件跑不完的真凶之一。
+        //
+        // 改用同文件其它用例一致的 fake git path:`/no/such/git` 不存在 ⇒
+        // Process.Start 抛 Win32Exception ⇒ RunAsync 包成 InvalidOperationException
+        // ⇒ CloneAsync 内部 catch 成 result.Success=false。
+        // 断言意图不变(方法不抛异常 + 返回合式 result),但零网络副作用。
+        var updater = new TemplateSourceUpdater("/no/such/git", null, null);
         var result = updater.CloneAsync(
             repoUrl: "https://github.com/comfyanonymous/ComfyUI.git",
             targetDir: Path.Combine(_workRoot, "template-clone"),
             progress: null,
             ct: default).GetAwaiter().GetResult();
         Assert.NotNull(result);
-        // Reason may be null (success path, Ok(null)) or non-null (git network fail).
-        // The intent is "method doesn't throw, returns a well-formed result record".
+        // git 必然失败(fake path)—— 关键是"不抛异常且返回合式 result record"
+        Assert.False(result.Success);
+        Assert.NotNull(result.Reason);
+        Assert.Contains("git", result.Reason);
     }
 
     public void Dispose()
@@ -182,7 +192,7 @@ public class TemplateSourceUpdaterTests : IDisposable
         try
         {
             // 触发 wipe 但 git clone 会失败(无 git 网络),但 wipe 阶段已完成不留残留
-            var updater = new TemplateSourceUpdater("git", null, null);
+            var updater = new TemplateSourceUpdater("/no/such/git", null, null);
             var _ = updater.UpdateAsync(dir, "https://example.com/repo.git", null, default).GetAwaiter().GetResult();
 
             Assert.False(File.Exists(roFile), "ReadOnly file 应当被清属性后删除");
@@ -212,7 +222,7 @@ public class TemplateSourceUpdaterTests : IDisposable
         Directory.CreateDirectory(stub);
         File.WriteAllText(Path.Combine(stub, "a.txt"), "x");
 
-        var updater = new TemplateSourceUpdater("git", null, null);
+        var updater = new TemplateSourceUpdater("/no/such/git", null, null);
         var result = updater.UpdateAsync(dir, "https://example.com/repo.git", null, default).GetAwaiter().GetResult();
 
         // Result 可能是 Ok (git 网络碰巧 OK,极不可能) 或 Fail。关键是 dir 在 wipe 后不应再
@@ -320,7 +330,7 @@ public class TemplateSourceUpdaterTests : IDisposable
     [Fact]
     public void FormatProxyInfo_NullProxy_Returns直连()
     {
-        var updater = new TemplateSourceUpdater("git", gitProxy: null, logger: null);
+        var updater = new TemplateSourceUpdater("/no/such/git", gitProxy: null, logger: null);
         Assert.Equal("直连", updater.FormatProxyInfo());
     }
 
@@ -328,7 +338,7 @@ public class TemplateSourceUpdaterTests : IDisposable
     public void FormatProxyInfo_DisabledProxy_Returns直连()
     {
         var proxy = new HttpProxyConfig { Enabled = false };
-        var updater = new TemplateSourceUpdater("git", gitProxy: proxy, logger: null);
+        var updater = new TemplateSourceUpdater("/no/such/git", gitProxy: proxy, logger: null);
         Assert.Equal("直连", updater.FormatProxyInfo());
     }
 
@@ -336,7 +346,7 @@ public class TemplateSourceUpdaterTests : IDisposable
     public void FormatProxyInfo_UseSystemProxy_Returns系统代理()
     {
         var proxy = new HttpProxyConfig { Enabled = true, UseSystemProxy = true };
-        var updater = new TemplateSourceUpdater("git", gitProxy: proxy, logger: null);
+        var updater = new TemplateSourceUpdater("/no/such/git", gitProxy: proxy, logger: null);
         Assert.Equal("系统代理", updater.FormatProxyInfo());
     }
 
@@ -344,7 +354,7 @@ public class TemplateSourceUpdaterTests : IDisposable
     public void FormatProxyInfo_CustomProxy_Returns代理UrlPort()
     {
         var proxy = new HttpProxyConfig { Enabled = true, UseSystemProxy = false, Url = "127.0.0.1", Port = 10808 };
-        var updater = new TemplateSourceUpdater("git", gitProxy: proxy, logger: null);
+        var updater = new TemplateSourceUpdater("/no/such/git", gitProxy: proxy, logger: null);
         Assert.Equal("代理=127.0.0.1:10808", updater.FormatProxyInfo());
     }
 
@@ -353,11 +363,11 @@ public class TemplateSourceUpdaterTests : IDisposable
     {
         // UI 修复前/输错端口 = 0 时仍给出 placeholder,而不是抛异常
         var proxy1 = new HttpProxyConfig { Enabled = true, UseSystemProxy = false, Url = "", Port = 10808 };
-        var u1 = new TemplateSourceUpdater("git", gitProxy: proxy1, logger: null);
+        var u1 = new TemplateSourceUpdater("/no/such/git", gitProxy: proxy1, logger: null);
         Assert.Equal("代理=?:10808", u1.FormatProxyInfo());
 
         var proxy2 = new HttpProxyConfig { Enabled = true, UseSystemProxy = false, Url = "127.0.0.1", Port = 0 };
-        var u2 = new TemplateSourceUpdater("git", gitProxy: proxy2, logger: null);
+        var u2 = new TemplateSourceUpdater("/no/such/git", gitProxy: proxy2, logger: null);
         Assert.Equal("代理=127.0.0.1:?", u2.FormatProxyInfo());
     }
 
@@ -482,7 +492,10 @@ public class TemplateSourceUpdaterTests : IDisposable
         var recorder = new SyncListProgress();
 
         // 把 GitRunner 换成 Fake — emit 一次 Receiving objects line 后 exit 0
-        var updater = new CapturingUpdater("git", "67.89 MiB");
+        // 注:gitExe 传伪路径。本类的 CloneAsync 已被 override 成只发假 progress 行,
+        // 从不启动 git;但静态守卫只看"裸命令名 + 调 CloneAsync"这个组合,会报违规。
+        // 传伪路径既不改变行为,又让守卫保持零容忍(守的是 gitExe 恒为真实可执行文件的形态)。
+        var updater = new CapturingUpdater("/no/such/git", "67.89 MiB");
         var result = updater.CloneAsync(
             repoUrl: "https://github.com/comfyanonymous/ComfyUI.git",
             targetDir: Path.Combine(_workRoot, "size-test"),
