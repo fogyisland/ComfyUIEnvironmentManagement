@@ -170,7 +170,6 @@ public class SettingsDefaultsTemplateSeedTests
 
     [Theory]
     [InlineData("CogVideoX")]
-    [InlineData("HivisionIDPhotos")]
     public void Apply_EmptySettings_NonImageBuiltInTemplate_VerifiedDefaultsToFalse(string kind)
     {
         // v1.0.0.x (2026-08-31):非 ComfyUI/Forge built-in 默认 Verified=false ——
@@ -179,11 +178,30 @@ public class SettingsDefaultsTemplateSeedTests
         // v1.0.0.x (2026-09-01) T30:CoquiTTS + Bark 已下线。
         // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 已下线。
         // v1.0.0.x (2026-11-29):OpenVoice 实测部署成功 → 已移出本列表,Verified=true。
+        // v1.0.0.x (2026-12-11):HivisionIDPhotos / GifAnimate / MusicVoiceSplit
+        // 实测通过 → 也移出本列表(见下面的 VerifiedNodeTemplates 断言)。
         var s = new Settings();
         SettingsDefaults.Apply(s, ProjectRoot);
 
         Assert.True(s.Templates.ContainsKey(kind), $"built-in '{kind}' should be seeded");
         Assert.False(s.Templates[kind].Verified);
+    }
+
+    [Theory]
+    [InlineData("HivisionIDPhotos")]
+    [InlineData("GifAnimate")]
+    [InlineData("MusicVoiceSplit")]
+    public void Apply_EmptySettings_VerifiedNodeTemplate_IsTrue(string kind)
+    {
+        // v1.0.0.x (2026-12-11): 三个 Node 模板项目方已端到端实测,
+        // 空 settings 里 seed 出来就该是 Verified=true。
+        // 注意 InlineData 用的是 Kind 字符串(HivisionIDPhotos 大写 ID),
+        // 跟工厂方法名 HivisionIdPhotos 不同。
+        var s = new Settings();
+        SettingsDefaults.Apply(s, ProjectRoot);
+
+        Assert.True(s.Templates.ContainsKey(kind), $"built-in '{kind}' should be seeded");
+        Assert.True(s.Templates[kind].Verified, $"{kind}: 已实测通过,应 Verified=true");
     }
 
     [Fact]

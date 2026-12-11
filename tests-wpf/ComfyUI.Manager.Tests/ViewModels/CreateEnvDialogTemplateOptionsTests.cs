@@ -66,7 +66,9 @@ public class CreateEnvDialogTemplateOptionsTests
     [Fact]
     public void TemplateOptions_FiltersOutNotDevelopedBuiltIns()
     {
-        // 给 6 个 built-in (2 Verified + 4 未验证) + 1 个用户自定义 — 都 LocalDirExists=true
+        // 合成夹具:2 个 Verified built-in + 3 个 NotDeveloped built-in + 1 个用户自定义,
+        // 都 LocalDirExists=true。这里刻意用 Verified=false 模拟「未开发」状态,
+        // 与真实工厂的默认值无关(真实世界里 HivisionIDPhotos 已经是 true)。
         var (vm, settings) = BuildVm(templates: new Dictionary<string, TemplateConfig>
         {
             ["ComfyUI"]          = new TemplateConfig { Name = "ComfyUI", Verified = true },

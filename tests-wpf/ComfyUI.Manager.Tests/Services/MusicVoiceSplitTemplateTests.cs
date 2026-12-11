@@ -36,8 +36,8 @@ public sealed class MusicVoiceSplitTemplateTests
         Assert.Equal("nodejs", cfg.EntryWorkingDir);
         // Python 依赖在 server/requirements.txt
         Assert.Equal("server/requirements.txt", cfg.RequirementsFile);
-        // 未实测 → 不标已验证
-        Assert.False(cfg.Verified);
+        // v1.0.0.x (2026-12-11): 已实测(网关 HTTP 200 + /api/health engine ready)
+        Assert.True(cfg.Verified, "已实测通过,应 Verified=true");
     }
 
     [Fact]

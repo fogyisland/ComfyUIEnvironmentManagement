@@ -269,14 +269,26 @@ public class TemplateConfigTests
     }
 
     [Theory]
-    [InlineData("OpenVoice")]
     [InlineData("CogVideoX")]
-    [InlineData("HivisionIDPhotos")]
-    public void NotDeveloped_TrueForAllFourBuiltInUnverified(string kind)
+    public void NotDeveloped_TrueForBuiltInUnverified(string kind)
     {
-        // 4 个未 dev 验证 built-in → NotDeveloped=true
+        // v1.0.0.x (2026-12-11): 仅剩 CogVideoX 未实测 → NotDeveloped=true。
+        // OpenVoice / HivisionIDPhotos / GifAnimate / MusicVoiceSplit 已实测
+        // 通过(Verified=true),不再属于此列。
         var cfg = new TemplateConfig { Kind = kind, Verified = false };
         Assert.True(cfg.NotDeveloped);
+    }
+
+    [Theory]
+    [InlineData("OpenVoice")]
+    [InlineData("HivisionIDPhotos")]
+    [InlineData("GifAnimate")]
+    [InlineData("MusicVoiceSplit")]
+    public void NotDeveloped_FalseForVerifiedBuiltIn(string kind)
+    {
+        // 已实测通过 → 不进 NotDeveloped 徽标 / 新建环境下拉也不再过滤。
+        var cfg = new TemplateConfig { Kind = kind, Verified = true };
+        Assert.False(cfg.NotDeveloped);
     }
 
     [Fact]

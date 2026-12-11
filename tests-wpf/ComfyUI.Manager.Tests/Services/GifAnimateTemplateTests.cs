@@ -91,8 +91,8 @@ public sealed class GifAnimateTemplateTests : IDisposable
         Assert.Equal("", cfg.EntryWorkingDir);
         // 不是 pip 项目 —— 全程 Node + 浏览器 wasm
         Assert.Equal("", cfg.RequirementsFile);
-        // 仓库私有,项目方未实测
-        Assert.False(cfg.Verified);
+        // v1.0.0.x (2026-12-11): 已实测(env-create + build + 启动 + 页面 200)
+        Assert.True(cfg.Verified, "已实测通过,应 Verified=true");
         // 内置模板删除保护
         Assert.False(cfg.CanDelete);
     }

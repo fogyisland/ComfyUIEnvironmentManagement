@@ -253,6 +253,10 @@ public static class TemplateConfigDefaults
             ["deploy"] = "入口是 Node 服务(dist/server/main.js),需本机 Node.js ≥20.11;创建环境时自动跑 npm ci + npm run build + download-models(约 1 分钟,装 235 个包 + 拉 155MB 模型权重),之后点「启动」即用。模型落在 env 的默认模型目录(junction 到你的默认模型库),与其它模板共享。",
             ["extra"] = "创建时自动 npm ci + build + download-models;需 npm 在 PATH",
         },
+        // v1.0.0.x (2026-12-11): 项目方已端到端实测 —— env-create 走完
+        // npm ci + build + download-models,启动后 / 返回 200、「Hivision 证件照」,
+        // /health ready:true,三个模型齐全,/idphoto 真实推理返回 HTTP 200。
+        Verified = true,
     };
 
     // =====================================================================
@@ -471,6 +475,9 @@ public static class TemplateConfigDefaults
             ["node"] = "≥20",
             ["extra"] = "ffmpeg 需在 PATH;安卓端可用局域网地址访问",
         },
+        // v1.0.0.x (2026-12-11): 项目方已实测 —— Node 网关启动后 HTTP 200,
+        // /api/health 返回 engine.running=true / ready=true / device=cuda。
+        Verified = true,
     };
 
     /// <summary>
@@ -540,5 +547,11 @@ public static class TemplateConfigDefaults
             ["node"] = "^20.19 或 ≥22.12",
             ["extra"] = "创建时自动 npm ci + build;需 npm 在 PATH",
         },
+        // v1.0.0.x (2026-12-11): 项目方已实测 —— env-create 走完 npm ci(14.5s)
+        // + npm run build(13.3s),dist/index.html 生成,启动后 / 返回 200、
+        // 页面标题「原色 GIF 工坊 · ColorTrue」,COOP/COEP 跨源隔离头正常。
+        // 注:浏览器内导出 GIF 的完整链路(需 SharedArrayBuffer + gifski wasm)
+        // 尚未逐档对拍,但那属于功能层验证,不影响「能启动且界面可用」这一判定。
+        Verified = true,
     };
 }

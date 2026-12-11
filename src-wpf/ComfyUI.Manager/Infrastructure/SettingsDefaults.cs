@@ -654,6 +654,10 @@ public static class SettingsDefaults
     private static readonly string[] VerifiedBuiltInKinds =
     {
         "ComfyUI", "Forge", "OpenVoice",
+        // v1.0.0.x (2026-12-11): 这 3 个 Node 模板项目方已实测通过
+        // (env-create 全流程 + 启动 + 接口/界面可达),老 settings.inf 里的
+        // Verified=false 条目由 MarkVerifiedBuiltIns 一次性升为 true。
+        "HivisionIDPhotos", "GifAnimate", "MusicVoiceSplit",
     };
 
     private static void MarkVerifiedBuiltIns(Settings s)

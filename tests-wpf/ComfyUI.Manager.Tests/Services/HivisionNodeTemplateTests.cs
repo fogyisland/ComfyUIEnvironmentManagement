@@ -105,8 +105,9 @@ public sealed class HivisionNodeTemplateTests : IDisposable
         Assert.Equal("", cfg.RequirementsFile);
         // 内置模板删除保护仍在
         Assert.False(cfg.CanDelete);
-        // 仓库私有,项目方未在本机实测整套流程 → 不标已验证
-        Assert.False(cfg.Verified);
+        // v1.0.0.x (2026-12-11): 项目方已端到端实测(env-create + 启动 + /health
+        // ready:true + /idphoto 200)→ Verified=true
+        Assert.True(cfg.Verified, "已实测通过,应 Verified=true");
     }
 
     [Fact]
