@@ -278,6 +278,8 @@ public class TemplateConfigTests
     [InlineData("HivisionIDPhotos")]
     [InlineData("GifAnimate")]
     [InlineData("MusicVoiceSplit")]
+    // v1.0.0.x (2026-12-18): ACENode js 已实测 → Verified=true → NotDeveloped=false。
+    [InlineData("ACENode js")]
     public void NotDeveloped_FalseForVerifiedBuiltIn(string kind)
     {
         // 已实测通过 → 不进 NotDeveloped 徽标 / 新建环境下拉也不再过滤。

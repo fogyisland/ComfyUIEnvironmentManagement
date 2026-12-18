@@ -47,6 +47,8 @@ public sealed class TemplateConfigDefaultsVerifiedTests
     [InlineData("HivisionIdPhotos")]
     [InlineData("GifAnimate")]
     [InlineData("MusicVoiceSplit")]
+    // v1.0.0.x (2026-12-18): ACENode js(ACE-Step 1.5 Node.js 平台)。
+    [InlineData("AceNodeJs")]
     public void VerifiedNodeTemplates_AreTrue(string factoryName)
     {
         // v1.0.0.x (2026-12-11): 这三个 Node 模板项目方已端到端实测 ——

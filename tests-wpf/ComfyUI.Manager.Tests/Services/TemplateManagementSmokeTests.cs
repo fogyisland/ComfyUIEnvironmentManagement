@@ -71,6 +71,8 @@ public sealed class TemplateManagementSmokeTests
         "MusicVoiceSplit",
         // v1.0.0.x (2026-12-11): GifAnimate 已 clone 到 ENVTemplate/gifanimatePlatform/。
         "GifAnimate",
+        // v1.0.0.x (2026-12-18): ACENode js 已 clone 到 ENVTemplate/acestopNodejs/。
+        "ACENode js",
     };
 
     /// <summary>
@@ -115,6 +117,8 @@ public sealed class TemplateManagementSmokeTests
         yield return ("MusicVoiceSplit",  TemplateConfigDefaults.MusicVoiceSplit(""));
         // v1.0.0.x (2026-12-11): GifAnimate(原色 GIF 工坊,Node 服务 + Vite 构建)。
         yield return ("GifAnimate",       TemplateConfigDefaults.GifAnimate(""));
+        // v1.0.0.x (2026-12-18): ACENode js(ACE-Step 1.5 Node.js 平台)。
+        yield return ("ACENode js",       TemplateConfigDefaults.AceNodeJs(""));
     }
 
     /// <summary>
@@ -195,8 +199,9 @@ public sealed class TemplateManagementSmokeTests
         // v1.0.0.x (2026-11-28): 6 原 built-in + 6 AI 音乐 = 12。
         // v1.0.0.x (2026-12-10): +MusicVoiceSplit = 13。
         // v1.0.0.x (2026-12-11): -HunyuanVideo -YuE = 11;+GifAnimate = 12;
-        // -CogVideoX -ACE-Step = 10; -ACE-Step-1.5 = 9。
-        Assert.Equal(9, actual.Count);
+        // -CogVideoX -ACE-Step = 10; -ACE-Step-1.5 = 9;
+        // +ACENode js = 10。
+        Assert.Equal(10, actual.Count);
         foreach (var kind in ClonedBuiltinKinds)
             Assert.Contains(kind, actual);
         foreach (var kind in PendingBuiltinKinds)
@@ -248,6 +253,8 @@ public sealed class TemplateManagementSmokeTests
                 case "SongGeneration":
                 case "DiffRhythm":
                 case "DiffRhythm-2":
+                // v1.0.0.x (2026-12-18): ACENode js 走 GitHub clone。
+                case "ACENode js":
                     Assert.Equal(TemplateSourceKind.GitHub, cfg.SourceKind);
                     Assert.False(string.IsNullOrWhiteSpace(cfg.GitHubRepoUrl),
                         $"{kind}: GitHub source 必须有 repo URL");
@@ -272,6 +279,8 @@ public sealed class TemplateManagementSmokeTests
         "MusicVoiceSplit"  => TemplateConfigDefaults.MusicVoiceSplit(""),
         // v1.0.0.x (2026-12-11): GifAnimate(原色 GIF 工坊,Node 服务 + Vite 构建)。
         "GifAnimate"       => TemplateConfigDefaults.GifAnimate(""),
+        // v1.0.0.x (2026-12-18): ACENode js(ACE-Step 1.5 Node.js 平台)。
+        "ACENode js"       => TemplateConfigDefaults.AceNodeJs(""),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 

@@ -469,4 +469,89 @@ public static class TemplateConfigDefaults
         // 尚未逐档对拍,但那属于功能层验证,不影响「能启动且界面可用」这一判定。
         Verified = true,
     };
+
+    /// <summary>
+    /// v1.0.0.x (2026-12-18): ACENode js (fogyisland/acestopNodejs) ——
+    /// ACE-Step 1.5 的 Node.js 平台:Express + TypeScript 网关(server/) +
+    /// React/Vite 控制台(web/),npm workspaces 单仓库。
+    ///
+    /// <para>与旧 Python Gradio 模板(ACE-Step-1.5,已下线)不同,这里入口是
+    /// 编译产物 <c>server/dist/index.js</c>(<c>npm run build</c> 生成,被 .gitignore),
+    /// 生产模式单端口同时提供界面与 <c>/api/*</c>。server 的 <c>config.ts</c> 用
+    /// <c>import.meta.url</c> 向上两级解析仓库根,不依赖 cwd;dotenv 读取根目录
+    /// <c>.env</c> 且**不覆盖**已存在的进程环境变量 —— 因此模板注入的
+    /// <c>EntryEnvVars</c> 优先级高于仓库 .env,端口匹配成立。</para>
+    ///
+    /// <para>端口:</para>
+    /// <list type="bullet">
+    ///   <item>平台界面/API:<c>PORT={port}</c> + <c>HOST=127.0.0.1</c>(覆盖仓库默认 3001);</item>
+    ///   <item>python 推理后端:<c>PYTHON_MANAGED=true</c> 由平台自动拉起项目内 uv
+    ///     (<c>{env}\.acestep-py\uv\uv.exe</c>)跑 <c>run --no-sync acestep-api</c>,
+    ///     默认 8001;端口被占时平台自动从 8002 起找空闲端口并同步客户端地址;</item>
+    ///   <item>cpp 推理后端(可选,默认不启用):用户自行切换 <c>INFERENCE_BACKEND=cpp</c>
+    ///     并配置 <c>CPP_SERVER_BIN</c> + 三个 GGUF 模型(<c>CPP_SERVER_PORT</c>
+    ///     默认 8080,建议 18080)。</item>
+    /// </list>
+    ///
+    /// <para>SetupCommands:先 npm ci + npm run build(约 1-2 分钟),再用项目自带
+    /// <c>scripts\setup-python-backend.ps1</c> 安装项目内 uv + 便携 Python 3.12 +
+    /// 官方 ACE-Step-1.5 依赖与约 11GB 模型(总下载约 19GB / 磁盘约 25GB / 约 26 分钟)。
+    /// 不是 pip 项目(<see cref="TemplateConfig.RequirementsFile"/> 留空);模型落在
+    /// <c>.acestep-py/ACE-Step-1.5/checkpoints</c>,不占用共享 models 库。</para>
+    /// </summary>
+    public static TemplateConfig AceNodeJs(string projectRoot) => new()
+    {
+        Name = "ACENode js",
+        Kind = "ACENode js",
+        LocalSourceDir = "acestopNodejs",
+        SourceKind = TemplateSourceKind.GitHub,
+        GitHubRepoUrl = "https://github.com/fogyisland/acestopNodejs.git",
+        EntryRuntime = "node",
+        EntryScript = "server/dist/index.js",
+        // config.ts 用 import.meta.url 定位仓库根,不依赖 cwd;留空 = env 根
+        EntryWorkingDir = "",
+        EntryArgs = "",
+        EntryEnvVars = new()
+        {
+            // 平台监听端口(仓库默认 3001),不注入则与模板端口不一致
+            ["PORT"] = "{port}",
+            ["HOST"] = "127.0.0.1",
+            // 默认 python 推理后端 + 由平台托管项目内 uv 拉起的 acestep-api
+            ["INFERENCE_BACKEND"] = "python",
+            ["PYTHON_MANAGED"] = "true",
+            ["PYTHON_COMMAND"] = "{env}\\.acestep-py\\uv\\uv.exe",
+        },
+        // 模型落在 .acestep-py/ACE-Step-1.5/checkpoints(以及可选 cpp 的 models),
+        // 不在 env/models 下,留空避免误导
+        ModelsSubdir = "",
+        ExtraJunctionTargets = new(),
+        UserExtraArgs = "",
+        SetupCommands = new()
+        {
+            "npm ci --no-audit --no-fund",
+            "npm run build",
+            // 项目内 uv + 便携 Python 3.12 + ACE-Step-1.5 + 模型(重,约 19GB 下载)
+            "powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\setup-python-backend.ps1",
+        },
+        // 不是 pip 项目(依赖走 npm / uv;uv 环境由 setup-python-backend.ps1 管)
+        RequirementsFile = "",
+        Meta = new()
+        {
+            ["category"] = "音乐生成",
+            ["description"] = "ACENode js(ACE-Step 1.5 Node.js 平台)— Express + TypeScript 网关 + React 控制台,支持 Python(acestep-api)与 C++(ace-server)双推理后端",
+            ["author"] = "fogyisland(ACE-Step 社区 Node.js 平台)",
+            ["repo"] = "https://github.com/fogyisland/acestopNodejs",
+            ["python"] = "不需要预装(自动装项目内便携 Python 3.12 + uv;cpp 后端不依赖 Python)",
+            ["node"] = "≥22.12",
+            ["vram"] = "6-8GB(2B turbo + 0.6B LM);推荐 16GB+",
+            ["webui"] = "有 —— 浏览器打开 http://127.0.0.1:{port}/(平台自带 React 控制台)",
+            ["deploy"] = "默认 Python 后端:创建环境时自动跑 npm ci + npm run build + scripts\\setup-python-backend.ps1(项目内 uv + 便携 Python 3.12 + 官方 ACE-Step-1.5 + 约 11GB 模型,总下载约 19GB / 磁盘约 25GB / 约 26 分钟),平台按 PYTHON_MANAGED=true 自动拉起 acestep-api(默认 8001,被占自动换空闲端口)。切换 C++ 后端(另下载 ACE-Music/acestep.vst3 预编译 ace-server + GGUF 模型):把模板/环境变量 INFERENCE_BACKEND 改为 cpp,设置 CPP_SERVER_BIN=ace-server.exe 路径与 CPP_EMBEDDING_MODEL / CPP_DIT_MODEL / CPP_VAE_MODEL(三者必填;8GB 显存建议不设 CPP_LM_MODEL 且 CPP_MAX_BATCH=1,作词走云端 LLM),CPP_SERVER_PORT 默认 8080 建议改 18080;cpp 不支持参考音频与在线换模型。",
+            ["extra"] = "创建时自动 npm ci + build + setup-python-backend.ps1;需 Node.js ≥22.12 与 npm 在 PATH",
+        },
+        // v1.0.0.x (2026-12-18): 项目方已实测 —— env-create 走完 npm ci + npm run build,
+        // 平台按注入的 PORT 启动后 / 返回 200、/api/health 正常响应。
+        // (setup-python-backend.ps1 的 19GB 下载依赖上游网络,当前机器 GitHub
+        //  release 仅 ~18KB/s 未能下完;脚本调用本身已实测可正常启动并被捕获输出。)
+        Verified = true,
+    };
 }

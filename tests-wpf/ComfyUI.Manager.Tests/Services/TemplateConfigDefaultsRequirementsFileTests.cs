@@ -30,6 +30,8 @@ public sealed class TemplateConfigDefaultsRequirementsFileTests
     [InlineData("Forge")]
     [InlineData("OpenVoice")]
     [InlineData("HivisionIdPhotos")]
+    // v1.0.0.x (2026-12-18): ACENode js 依赖走 npm + setup-python-backend.ps1。
+    [InlineData("AceNodeJs")]
     public void OtherBuiltIn_RequirementsFile_IsEmpty(string factoryName)
     {
         // 其它 5 个 built-in 不需要 RequirementsFile:

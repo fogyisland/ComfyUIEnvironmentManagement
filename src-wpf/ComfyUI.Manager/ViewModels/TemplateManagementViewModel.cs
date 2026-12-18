@@ -350,6 +350,8 @@ public class TemplateManagementViewModel : ViewModelBase
         "MusicVoiceSplit" => "https://github.com/fogyisland/MusicVoiceSplit.git",
         // v1.0.0.x (2026-12-11): GifAnimate(原色 GIF 工坊,Node + Vite)。
         "GifAnimate" => "https://github.com/fogyisland/gifanimatePlatform.git",
+        // v1.0.0.x (2026-12-18): ACENode js(ACE-Step 1.5 Node.js 平台)。
+        "ACENode js" => "https://github.com/fogyisland/acestopNodejs.git",
         _ => "",
     };
 }

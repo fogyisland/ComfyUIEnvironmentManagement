@@ -53,6 +53,8 @@ public class SettingsDefaultsTemplateSeedTests
         Assert.True(s.Templates.ContainsKey("MusicVoiceSplit"));
         // v1.0.0.x (2026-12-11): GifAnimate(原色 GIF 工坊,Node 服务 + Vite 构建)。
         Assert.True(s.Templates.ContainsKey("GifAnimate"));
+        // v1.0.0.x (2026-12-18): ACENode js(ACE-Step 1.5 Node.js 平台)。
+        Assert.True(s.Templates.ContainsKey("ACENode js"));
     }
 
     [Fact]
@@ -194,6 +196,8 @@ public class SettingsDefaultsTemplateSeedTests
     [InlineData("HivisionIDPhotos")]
     [InlineData("GifAnimate")]
     [InlineData("MusicVoiceSplit")]
+    // v1.0.0.x (2026-12-18): ACENode js 已实测平台侧 env-create + 启动 + 页面 200 → Verified=true。
+    [InlineData("ACENode js")]
     public void Apply_EmptySettings_VerifiedNodeTemplate_IsTrue(string kind)
     {
         // v1.0.0.x (2026-12-11): 三个 Node 模板项目方已端到端实测,

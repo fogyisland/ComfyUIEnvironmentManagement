@@ -228,7 +228,9 @@ public class TemplateConfig
             // v1.0.0.x (2026-12-10): MusicVoiceSplit 同款删除保护。
             or "MusicVoiceSplit"
             // v1.0.0.x (2026-12-11): GifAnimate 同款删除保护。
-            or "GifAnimate" => false,
+            or "GifAnimate"
+            // v1.0.0.x (2026-12-18): ACENode js 同款删除保护。
+            or "ACENode js" => false,
         _ => true,
     };
 

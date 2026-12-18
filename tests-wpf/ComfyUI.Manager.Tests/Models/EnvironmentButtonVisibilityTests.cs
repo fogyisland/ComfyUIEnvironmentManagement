@@ -98,6 +98,8 @@ public sealed class EnvironmentButtonVisibilityTests
     [InlineData("MusicVoiceSplit")]
     [InlineData("GifAnimate")]
     [InlineData("SongGeneration")]
+    // v1.0.0.x (2026-12-18): ACENode js(ACE-Step 1.5 Node.js 平台)。
+    [InlineData("ACENode js")]
     public void BaseEnvButtonVisible_FalseForAllCurrentKinds(string kind)
     {
         // 当前没有任何模板需要 BaseEnvProfilePickerDialog。

@@ -556,6 +556,13 @@ public static class SettingsDefaults
         {
             s.Templates["GifAnimate"] = TemplateConfigDefaults.GifAnimate(projectRoot);
         }
+
+        // v1.0.0.x (2026-12-18): ACENode js —— ACE-Step 1.5 的 Node.js 平台
+        // (Express 网关 + React 控制台,默认托管 Python 推理后端,可选 cpp)。
+        if (!s.Templates.ContainsKey("ACENode js"))
+        {
+            s.Templates["ACENode js"] = TemplateConfigDefaults.AceNodeJs(projectRoot);
+        }
     }
 
     // v1.0.0.x bug #509: 跟 TemplateConfigDefaults 里 6 个 built-in 同步。
@@ -586,6 +593,8 @@ public static class SettingsDefaults
         "MusicVoiceSplit",
         // v1.0.0.x (2026-12-11): GifAnimate(原色 GIF 工坊,Node 服务 + Vite 构建)。
         "GifAnimate",
+        // v1.0.0.x (2026-12-18): ACENode js(ACE-Step 1.5 Node.js 平台)。
+        "ACENode js",
     };
 
     /// <summary>
@@ -657,6 +666,8 @@ public static class SettingsDefaults
         // (env-create 全流程 + 启动 + 接口/界面可达),老 settings.inf 里的
         // Verified=false 条目由 MarkVerifiedBuiltIns 一次性升为 true。
         "HivisionIDPhotos", "GifAnimate", "MusicVoiceSplit",
+        // v1.0.0.x (2026-12-18): ACENode js(ACE-Step 1.5 Node.js 平台)。
+        "ACENode js",
     };
 
     private static void MarkVerifiedBuiltIns(Settings s)
@@ -817,6 +828,8 @@ public static class SettingsDefaults
         yield return ("DiffRhythm-2", TemplateConfigDefaults.DiffRhythm2(""));
         yield return ("MusicVoiceSplit", TemplateConfigDefaults.MusicVoiceSplit(""));
         yield return ("GifAnimate", TemplateConfigDefaults.GifAnimate(""));
+        // v1.0.0.x (2026-12-18): ACENode js(ACE-Step 1.5 Node.js 平台)。
+        yield return ("ACENode js", TemplateConfigDefaults.AceNodeJs(""));
     }
 
     /// <summary>

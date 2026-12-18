@@ -75,6 +75,8 @@ public static class StartupPathProbe
         new("MusicVoiceSplit", "MusicVoiceSplit"),
         // v1.0.0.x (2026-12-11): GifAnimate(原色 GIF 工坊,Node 服务 + Vite 构建)。
         new("GifAnimate", "gifanimatePlatform"),
+        // v1.0.0.x (2026-12-18): ACENode js(ACE-Step 1.5 Node.js 平台)。
+        new("ACENode js", "acestopNodejs"),
     };
 
     public static IReadOnlyList<PathMigrationItem> Detect(Settings s, string projectRoot)
