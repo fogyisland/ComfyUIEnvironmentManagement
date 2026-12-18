@@ -263,7 +263,6 @@ public class TemplateConfigTests
     }
 
     [Theory]
-    [InlineData("ACE-Step-1.5")]
     [InlineData("SongGeneration")]
     public void NotDeveloped_TrueForBuiltInUnverified(string kind)
     {

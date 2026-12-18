@@ -41,9 +41,11 @@ public class SettingsDefaultsTemplateSeedTests
         Assert.False(s.Templates.ContainsKey("YuE"));
         Assert.False(s.Templates.ContainsKey("CogVideoX"));
         Assert.False(s.Templates.ContainsKey("ACE-Step"));
+        // v1.0.0.x (2026-12-18): ACE-Step-1.5 也已下线。
+        Assert.False(s.Templates.ContainsKey("ACE-Step-1.5"));
 
-        // v1.0.0.x (2026-11-28): 6 个 AI 音乐模板也要 seed(2026-12-11 YuE 下线后剩 5 个)。
-        Assert.True(s.Templates.ContainsKey("ACE-Step-1.5"));
+        // v1.0.0.x (2026-11-28): AI 音乐模板也要 seed(2026-12-11 YuE 下线后剩 5 个;
+        // 2026-12-18 ACE-Step-1.5 下线后剩 3 个)。
         Assert.True(s.Templates.ContainsKey("SongGeneration"));
         Assert.True(s.Templates.ContainsKey("DiffRhythm"));
         Assert.True(s.Templates.ContainsKey("DiffRhythm-2"));
@@ -131,7 +133,6 @@ public class SettingsDefaultsTemplateSeedTests
     /// Meta 写明 deploy/vram/python/webui 四项(把本地部署的核查结论固化进代码)。
     /// </summary>
     [Theory]
-    [InlineData("ACE-Step-1.5", "3.11-3.12 + uv", "app.py / uv run acestep (Gradio, 7860)")]
     [InlineData("SongGeneration", "3.8.12+", "tools/gradio/app.py (需先备权重)")]
     [InlineData("DiffRhythm", "3.10", "无官方 WebUI(CLI 推理)")]
     [InlineData("DiffRhythm-2", "3.8+", "无官方 WebUI(CLI 推理)")]
@@ -168,7 +169,6 @@ public class SettingsDefaultsTemplateSeedTests
     }
 
     [Theory]
-    [InlineData("ACE-Step-1.5")]
     [InlineData("SongGeneration")]
     [InlineData("DiffRhythm")]
     [InlineData("DiffRhythm-2")]

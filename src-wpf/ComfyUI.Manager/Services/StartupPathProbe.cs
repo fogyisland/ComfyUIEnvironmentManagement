@@ -67,7 +67,7 @@ public static class StartupPathProbe
         // v1.0.0.x (2026-11-28): AI 音乐模板 — 加入 probe 让启动期
         // 路径错位检测覆盖它们(sourceKind=GitHub,LocalSourceDir=Kind)。
         // v1.0.0.x (2026-12-11): ACE-Step v1 下线,剩 ACE-Step-1.5。
-        new("ACE-Step-1.5", "ACE-Step-1.5"),
+        // v1.0.0.x (2026-12-18): ACE-Step-1.5 下线。
         new("SongGeneration", "SongGeneration"),
         new("DiffRhythm", "DiffRhythm"),
         new("DiffRhythm-2", "DiffRhythm-2"),

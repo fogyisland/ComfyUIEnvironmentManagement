@@ -97,7 +97,7 @@ public sealed class EnvironmentButtonVisibilityTests
     [InlineData("HivisionIDPhotos")]
     [InlineData("MusicVoiceSplit")]
     [InlineData("GifAnimate")]
-    [InlineData("ACE-Step-1.5")]
+    [InlineData("SongGeneration")]
     public void BaseEnvButtonVisible_FalseForAllCurrentKinds(string kind)
     {
         // 当前没有任何模板需要 BaseEnvProfilePickerDialog。

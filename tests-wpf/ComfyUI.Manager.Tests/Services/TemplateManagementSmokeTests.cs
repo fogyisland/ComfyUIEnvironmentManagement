@@ -84,7 +84,8 @@ public sealed class TemplateManagementSmokeTests
     private static readonly string[] PendingBuiltinKinds =
     {
         // v1.0.0.x (2026-12-11): ACE-Step v1 下线(保留 1.5),从 pending 列表移除。
-        "ACE-Step-1.5", "SongGeneration",
+        // v1.0.0.x (2026-12-18): ACE-Step-1.5 下线,从 pending 列表移除。
+        "SongGeneration",
         "DiffRhythm", "DiffRhythm-2",
     };
 
@@ -106,7 +107,7 @@ public sealed class TemplateManagementSmokeTests
         yield return ("HivisionIDPhotos", TemplateConfigDefaults.HivisionIdPhotos(""));
         // v1.0.0.x (2026-11-28): AI 音乐模板(Verified=false,用户自下载源码)。
         // v1.0.0.x (2026-12-11): ACE-Step v1 下线,剩 ACE-Step-1.5。
-        yield return ("ACE-Step-1.5",     TemplateConfigDefaults.AceStep15(""));
+        // v1.0.0.x (2026-12-18): ACE-Step-1.5 下线。
         yield return ("SongGeneration",   TemplateConfigDefaults.SongGeneration(""));
         yield return ("DiffRhythm",       TemplateConfigDefaults.DiffRhythm(""));
         yield return ("DiffRhythm-2",     TemplateConfigDefaults.DiffRhythm2(""));
@@ -194,8 +195,8 @@ public sealed class TemplateManagementSmokeTests
         // v1.0.0.x (2026-11-28): 6 原 built-in + 6 AI 音乐 = 12。
         // v1.0.0.x (2026-12-10): +MusicVoiceSplit = 13。
         // v1.0.0.x (2026-12-11): -HunyuanVideo -YuE = 11;+GifAnimate = 12;
-        // -CogVideoX -ACE-Step = 10。
-        Assert.Equal(10, actual.Count);
+        // -CogVideoX -ACE-Step = 10; -ACE-Step-1.5 = 9。
+        Assert.Equal(9, actual.Count);
         foreach (var kind in ClonedBuiltinKinds)
             Assert.Contains(kind, actual);
         foreach (var kind in PendingBuiltinKinds)
@@ -243,7 +244,7 @@ public sealed class TemplateManagementSmokeTests
                 case "HivisionIDPhotos":
                 // v1.0.0.x (2026-11-28): AI 音乐模板同样走 GitHub clone。
                 // v1.0.0.x (2026-12-11): ACE-Step v1 下线,case 删除。
-                case "ACE-Step-1.5":
+                // v1.0.0.x (2026-12-18): ACE-Step-1.5 下线,case 删除。
                 case "SongGeneration":
                 case "DiffRhythm":
                 case "DiffRhythm-2":
@@ -264,7 +265,6 @@ public sealed class TemplateManagementSmokeTests
         // v1.0.0.x (2026-09-02) T31:Whisper + LTXVideo 已下线,factory 删,switch case 删。
         // v1.0.0.x (2026-12-11): CogVideoX + ACE-Step v1 下线,factory 删,case 删。
         "HivisionIDPhotos" => TemplateConfigDefaults.HivisionIdPhotos(""),
-        "ACE-Step-1.5"     => TemplateConfigDefaults.AceStep15(""),
         "SongGeneration"   => TemplateConfigDefaults.SongGeneration(""),
         "DiffRhythm"       => TemplateConfigDefaults.DiffRhythm(""),
         "DiffRhythm-2"     => TemplateConfigDefaults.DiffRhythm2(""),

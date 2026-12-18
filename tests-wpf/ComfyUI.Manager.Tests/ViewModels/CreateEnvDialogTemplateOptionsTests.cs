@@ -74,7 +74,7 @@ public class CreateEnvDialogTemplateOptionsTests
             ["ComfyUI"]          = new TemplateConfig { Name = "ComfyUI", Verified = true },
             ["Forge"]            = new TemplateConfig { Name = "Forge", Verified = true },
             ["OpenVoice"]        = new TemplateConfig { Name = "OpenVoice", Verified = false },
-            ["ACE-Step-1.5"]     = new TemplateConfig { Name = "ACE-Step-1.5", Verified = false },
+            ["SongGeneration"]   = new TemplateConfig { Name = "SongGeneration", Verified = false },
             ["HivisionIDPhotos"] = new TemplateConfig { Name = "HivisionIDPhotos", Verified = false },
             ["MyCustom"]         = new TemplateConfig { Name = "MyCustom", Verified = false },
         });
@@ -88,7 +88,7 @@ public class CreateEnvDialogTemplateOptionsTests
         Assert.Contains("Forge", vmKinds);
         Assert.Contains("MyCustom", vmKinds);
         Assert.DoesNotContain("OpenVoice", vmKinds);
-        Assert.DoesNotContain("ACE-Step-1.5", vmKinds);
+        Assert.DoesNotContain("SongGeneration", vmKinds);
         Assert.DoesNotContain("HivisionIDPhotos", vmKinds);
     }
 

@@ -342,7 +342,7 @@ public class TemplateManagementViewModel : ViewModelBase
         // v1.0.0.x (2026-11-28): AI 音乐模板默认值(用户改 URL 后不回退,seed-only 语义)。
         // SongGeneration 用保留镜像 fork —— 官方 tencent-ailab/SongGeneration 已 404。
         // v1.0.0.x (2026-12-11): ACE-Step v1 下线,case 删除(保留 1.5)。
-        "ACE-Step-1.5" => "https://github.com/ACE-Step/ACE-Step-1.5.git",
+        // v1.0.0.x (2026-12-18): ACE-Step-1.5 下线,case 删除。
         "SongGeneration" => "https://github.com/6Morpheus6/songgeneration-tencent.git",
         "DiffRhythm" => "https://github.com/ASLP-lab/DiffRhythm.git",
         "DiffRhythm-2" => "https://github.com/ASLP-lab/DiffRhythm2.git",

@@ -248,35 +248,10 @@ public static class TemplateConfigDefaults
     // =====================================================================
 
     // =====================================================================
-    // v1.0.0.x (2026-12-11): ACE-Step v1 已下线(用户要求,保留 ACE-Step-1.5),
-    // 工厂方法 AceStep() 整段删除 —— 老配置由 PruneDeprecatedBuiltInKinds 清理。
-
-    /// <summary>ACE-Step 1.5 (ACE-Step/ACE-Step-1.5) — v1.5 强版,uv + Python 3.11-3.12。
-    /// 官方 console 入口 `uv run acestep`(app.py 也在),默认 7860。</summary>
-    public static TemplateConfig AceStep15(string projectRoot) => new()
-    {
-        Name = "ACE-Step-1.5",
-        Kind = "ACE-Step-1.5",
-        LocalSourceDir = "ACE-Step-1.5",
-        SourceKind = TemplateSourceKind.GitHub,
-        GitHubRepoUrl = "https://github.com/ACE-Step/ACE-Step-1.5.git",
-        EntryScript = "app.py",
-        EntryArgs = "--port {port}",
-        ModelsSubdir = "models",
-        ExtraJunctionTargets = new(),
-        UserExtraArgs = "",
-        Meta = new()
-        {
-            ["category"] = "音乐生成",
-            ["description"] = "ACE-Step v1.5 — 新一代音乐基础模型(2B/XL,官方 uv 管理,首启自动下权重)",
-            ["author"] = "ACE-Step",
-            ["repo"] = "https://github.com/ACE-Step/ACE-Step-1.5",
-            ["deploy"] = "⚠ 需 Python 3.11-3.12 + uv(随包 venv 是 3.10,需自备);官方:uv sync && uv run acestep(console 脚本,默认 7860,也可 python app.py --port)。2B 约 4.7GB / XL 约 9GB 权重",
-            ["vram"] = "4GB(DiT-only), 推荐 16GB+",
-            ["python"] = "3.11-3.12 + uv",
-            ["webui"] = "app.py / uv run acestep (Gradio, 7860)",
-        },
-    };
+    // v1.0.0.x (2026-12-11): ACE-Step v1 已下线(用户要求)。
+    // v1.0.0.x (2026-12-18): ACE-Step-1.5 也已下线(用户要求,将由新的 Node.js
+    // 平台模板替代)—— 工厂方法 AceStep15() 整段删除,老配置由
+    // PruneDeprecatedBuiltInKinds 清理。
 
     /// <summary>SongGeneration (腾讯 AI Lab,LeVo) — 官方仓库已删除(404),用保留的
     /// 完整镜像 fork。权重需手动从 HF 下载 ckpt + third_party + new_prompt.pt。</summary>

@@ -525,12 +525,8 @@ public static class SettingsDefaults
         // 注意:其中 3 个(DiffRhythm/DiffRhythm2/YuE)官方无 WebUI,2 个需
         // Python 3.11/3.12(本机 3.10 跑不了),SongGeneration 官方仓库已删
         // 用镜像 fork —— 都在各自工厂的 Meta.deploy 里写清,seed 时照原样登记。
-        // v1.0.0.x (2026-12-11): ACE-Step v1 下线(用户要求,保留 1.5),
-        // 从 seed 移除,老配置由 PruneDeprecatedBuiltInKinds 清理。
-        if (!s.Templates.ContainsKey("ACE-Step-1.5"))
-        {
-            s.Templates["ACE-Step-1.5"] = TemplateConfigDefaults.AceStep15(projectRoot);
-        }
+        // v1.0.0.x (2026-12-11): ACE-Step v1 下线(用户要求)。
+        // v1.0.0.x (2026-12-18): ACE-Step-1.5 也下线(用户要求)。
         if (!s.Templates.ContainsKey("SongGeneration"))
         {
             s.Templates["SongGeneration"] = TemplateConfigDefaults.SongGeneration(projectRoot);
@@ -583,7 +579,8 @@ public static class SettingsDefaults
         // NotDeveloped 徽标生效(Verified=false ⇒ CreateEnvDialog 默认过滤),
         // 且 NormalizeBuiltInTemplatePaths 会归一化它们的 LocalSourceDir。
         // v1.0.0.x (2026-12-11): YuE 下线;ACE-Step v1 也下线(保留 1.5)→ 剩 4 个。
-        "ACE-Step-1.5", "SongGeneration",
+        // v1.0.0.x (2026-12-18): ACE-Step-1.5 下线 → 剩 3 个。
+        "SongGeneration",
         "DiffRhythm", "DiffRhythm-2",
         // v1.0.0.x (2026-12-10): MusicVoiceSplit(本地音乐分离,Node 网关入口)。
         "MusicVoiceSplit",
@@ -622,6 +619,8 @@ public static class SettingsDefaults
         "CogVideoX",
         // v1.0.0.x (2026-12-11): ACE-Step v1 下线(用户要求,保留 ACE-Step-1.5)。
         "ACE-Step",
+        // v1.0.0.x (2026-12-18): ACE-Step-1.5 下线(用户要求)。
+        "ACE-Step-1.5",
     };
 
     /// <summary>
@@ -811,7 +810,7 @@ public static class SettingsDefaults
         yield return ("OpenVoice", TemplateConfigDefaults.OpenVoice(""));
         yield return ("HivisionIDPhotos", TemplateConfigDefaults.HivisionIdPhotos(""));
         // v1.0.0.x (2026-12-11): CogVideoX 下线,从 Meta 回填列表移除。
-        yield return ("ACE-Step-1.5", TemplateConfigDefaults.AceStep15(""));
+        // v1.0.0.x (2026-12-18): ACE-Step-1.5 下线,从 Meta 回填列表移除。
         // v1.0.0.x (2026-12-11): ACE-Step v1 下线,从 Meta 回填列表移除。
         yield return ("SongGeneration", TemplateConfigDefaults.SongGeneration(""));
         yield return ("DiffRhythm", TemplateConfigDefaults.DiffRhythm(""));
